@@ -12,6 +12,7 @@ struct vec3
 };
 static vec3 operator*(vec3 a, float s) { return { a.x * s, a.y * s, a.z * s }; }
 static vec3 operator+(vec3 a, vec3 b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
+static float abs(float a) { return std::fabs(a); } // C has one for whole numbers only
 static float dot(vec3 a, vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
 #include "../../openmw/files/shaders/lib/light/skylight.glsl"
@@ -106,6 +107,68 @@ int main()
             prev = r;
         }
         CHECK(mono, "the shadow ratio falls monotonically from d = 1 to d = 0");
+    }
+
+    // OT3-2884: the shape of the ambient light. The fourth number is 1 wherever nobody asked: exactly no change.
+    {
+        const vec3 beam{ 0.6f, 0, 0.8f };
+        const vec3 normals[] = { { 0, 0, 1 }, { 0, 0, -1 }, { 1, 0, 0 }, { -1, 0, 0 }, { 0.6f, 0, 0.8f }, { 0, -0.8f, -0.6f } };
+        bool same = true;
+        for (vec3 n : normals)
+            for (float d : { 0.f, 0.25f, 1.f })
+                same = same && bitEq(shadeShape(1.f, d, n, up, beam), 1.f) && bitEq(0.537f * shadeShape(1.f, d, n, up, beam), 0.537f);
+        CHECK(same, "w = 1 leaves the ambient light bit for bit");
+
+        const auto at = [&](vec3 n, float d = 1.f, float w = 2.f) { return shadeShape(w, d, n, up, beam); };
+        CHECK(std::fabs(at({ 0, 0, 1 }) - 1.f) < 1e-6f, "the ground stays as bright as it was (%.3f)", at({ 0, 0, 1 }));
+        CHECK(std::fabs(at({ 0, 0, -1 }) - 2.f / 3) < 1e-6f, "an underside gets a third less (%.3f)", at({ 0, 0, -1 }));
+        const float side = at({ 0, 1, 0 }), toward = at({ 1, 0, 0 }), away = at({ -1, 0, 0 });
+        CHECK(toward > side && side > away && away > 1.f && toward < 1.2f, "walls: %.3f toward the sun, %.3f beside it, %.3f away", toward, side, away);
+        CHECK(std::fabs(at({ 0, 1, 0 }, 0.f) - (1.f + (side - 1.f) / 2)) < 1e-6f && bitEq(at({ 1, 0, 0 }, 0.f), at({ -1, 0, 0 }, 0.f)),
+            "no sun: half as strong, and no side of a wall is the sun's");
+
+        // The mean over all directions, by equal areas, for a sun high, low and below, and under every weather.
+        const vec3 suns[] = { { 0.6f, 0, 0.8f }, { 0.995f, 0, 0.1f }, { 0, 0, 1 }, { 0.8f, 0, -0.6f } };
+        for (vec3 s : suns)
+            for (float d : { 1.f, 0.f })
+            {
+                double sum = 0;
+                float least = 9;
+                const int rows = 200, columns = 64;
+                for (int i = 0; i < rows; ++i)
+                    for (int k = 0; k < columns; ++k)
+                    {
+                        const double z = -1 + (2 * i + 1.0) / rows, r = std::sqrt(1 - z * z), a = 6.283185307179586 * k / columns;
+                        const float v = shadeShape(2.f, d, { float(r * std::cos(a)), float(r * std::sin(a)), float(z) }, up, s);
+                        sum += v;
+                        least = std::fmin(least, v);
+                    }
+                CHECK(std::fabs(sum / (rows * columns) - 1) < 1e-4 && least > 0.6f, "sun z %.1f, d %.0f: the mean is %.5f, the least %.3f", s.z, d,
+                    sum / (rows * columns), least);
+            }
+
+        // In the water's mirror `up` as the main camera's matrix gives it points down, and the fourth number is below zero.
+        const vec3 down{ 0, 0, -1 };
+        const vec3 mirrored = skyOverhead(-2.f, down);
+        bool mirror = true;
+        for (vec3 n : normals)
+            mirror = mirror && std::fabs(shadeShape(-2.f, 1.f, n, mirrored, beam) - at(n)) < 1e-6f;
+        CHECK(mirror, "what is mirrored in water has the shape of what stands above it");
+        CHECK(shadeShape(3.f, 1.f, down, up, beam) > 0.3f, "at the setting's most an underside is not black (%.3f)", shadeShape(3.f, 1.f, down, up, beam));
+    }
+
+    // OT3-3579: under a sunless sky the mirrored land is lit from above like the land itself.
+    {
+        const vec3 down{ 0, 0, -1 }, none{ 0, 0, 0 };
+        const vec3 normals[] = { { 0, 0, 1 }, { 0, 0, -1 }, { 1, 0, 0 }, { 0, -0.8f, -0.6f } };
+        const auto sky = [&](vec3 n, vec3 toward) { return ambient + luma(sunSkySplit(none, sun, 1.f, 0.f, n, toward)); };
+        bool same = true;
+        for (vec3 n : normals)
+            same = same && std::fabs(sky(n, skyOverhead(-2.f, down)) - sky(n, up)) < 1e-6f;
+        CHECK(same, "the ground in the mirror %.3f, above it %.3f (it was %.3f)", sky(up, skyOverhead(-2.f, down)), sky(up, up), sky(up, down));
+        const vec3 off = skyOverhead(1.f, down), seen = skyOverhead(2.f, up);
+        CHECK(bitEq(off.x, down.x) && bitEq(off.y, down.y) && bitEq(off.z, down.z), "the switch off: what came in goes out, bit for bit");
+        CHECK(bitEq(seen.z, up.z), "the main camera's up is right as it is");
     }
 
     std::printf("%d failure(s)\n", failures);

@@ -52,23 +52,11 @@ namespace
         }
     };
 
-    void grow(QuadTreeNode* parent)
+    QuadTree::Land everywhere()
     {
-        const float size = parent->getSize() / 2;
-        osg::BoundingBox all;
-        for (int i = 0; i < 4; ++i)
-        {
-            const osg::Vec2f c = parent->getCenter() + osg::Vec2f((i & 1 ? .5f : -.5f) * size, (i & 2 ? -.5f : .5f) * size);
-            auto* child = new QuadTreeNode(parent, static_cast<ChildDirection>(i), size, c);
-            if (size > leaf)
-                grow(child);
-            else
-                child->setBoundingBox(osg::BoundingBox({ (c.x() - size / 2) * cell, (c.y() - size / 2) * cell, -FLT_MAX },
-                    { (c.x() + size / 2) * cell, (c.y() + size / 2) * cell, FLT_MAX }));
-            all.expandBy(child->getBoundingBox());
-            parent->addChildNode(child);
-        }
-        parent->setBoundingBox(all);
+        QuadTree::Land land{ -16, 16, -16, 16, leaf, cell, {} };
+        land.mHasData = [](int, int) { return true; };
+        return land;
     }
 
     // Ten frames of one camera, as QuadTreeWorld::accept asks for them.
@@ -103,8 +91,8 @@ int main()
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const float inf = std::numeric_limits<float>::infinity();
 
-    QuadTreeNode root(nullptr, Root, 32, osg::Vec2f(0, 0));
-    grow(&root);
+    QuadTree tree(32, osg::Vec2f(0, 0), everywhere());
+    QuadTreeNode& root = tree.getRoot();
     const unsigned all = 256 * 256;
     const osg::Vec3f seydaNeen(-12288, -69632, 300);
     Frames good;

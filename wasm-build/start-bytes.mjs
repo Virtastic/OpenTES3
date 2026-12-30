@@ -3,7 +3,7 @@
 // Finding 1930: the table OMW_START_BYTES in play/index.html: which bytes of the archives a start reads before its first picture.
 // Record: start the game with ?startrec=1 (retail files, an empty profile, the asset pack that ships), and once the first picture is
 // there save JSON.stringify(StreamFS.startReads()) to a file. Kinds: new (online, new character), room (online, a character that exists),
-// menu (single player, hosted files, to the title menu). Several files of a kind are put together; an old table is replaced per kind.
+// menu (single player, hosted files, to the title menu). s1683's own file (OMW_BOOTSET_OUT) serves as a `new` one. Several files of a kind are put together; an old table is replaced per kind.
 //   node wasm-build/start-bytes.mjs <data dir with mwdata/ and moddata/> new=a.json new=b.json room=c.json ... [--write]
 import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -11,6 +11,12 @@ import { pathToFileURL } from 'node:url';
 import { bsaFiles, bsaHead } from './mp-scenarios/_bootset.mjs';
 
 export const UNIT = 4096;
+/** The reads in a recording: StreamFS.startReads() as it is, or s1683's file, which holds them among others. */
+export function readsOf(recording) {
+  const reads = Array.isArray(recording) ? recording : recording?.startReads;
+  if (!reads?.length) throw new Error('no start reads in this recording: was the game started with ?startrec=1?');
+  return reads;
+}
 /** Two ranges closer than this are asked for as one: on 25 Mbit/s 128 KB take as long as one more request. */
 export const GAP = 128 * 1024;
 const FILES = { '/mwdata/Morrowind.bsa': 'mwdata/Morrowind.bsa', '/mwdata/Tribunal.bsa': 'mwdata/Tribunal.bsa', '/mwdata/Bloodmoon.bsa': 'mwdata/Bloodmoon.bsa', '/mods/openmw-web-assets.bsa': 'moddata/openmw-web-assets.bsa' };
@@ -82,7 +88,7 @@ export const TABLE = /var OMW_START_BYTES = \{[\s\S]*?\};/;
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [, , dir, ...rest] = process.argv, page = join(import.meta.dirname, '..', 'play', 'index.html'), html = readFileSync(page, 'utf8'), kinds = {};
-  for (const a of rest.filter((x) => x.includes('='))) { const [k, f] = a.split('='); (kinds[k] ??= []).push(...JSON.parse(readFileSync(f, 'utf8'))); }
+  for (const a of rest.filter((x) => x.includes('='))) { const [k, f] = a.split('='); (kinds[k] ??= []).push(...readsOf(JSON.parse(readFileSync(f, 'utf8')))); }
   const t = /\/\*TABLE\*\//.test(html) ? {} : new Function(`${TABLE.exec(html)[0]} return OMW_START_BYTES;`)();
   for (const [k, r] of Object.entries(kinds)) t[k] = table(r, dir);
   bare(t, dir);

@@ -2,6 +2,7 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "shadervisitor.hpp"
 
+#include <array>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -33,8 +34,10 @@
 #include <components/sceneutil/pbrlite.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/riggeometryosgaextension.hpp>
+#include <components/sceneutil/softrim.hpp>
 #include <components/sceneutil/texturetype.hpp>
 #include <components/sceneutil/util.hpp>
+#include <components/sceneutil/whitewater.hpp>
 #include <components/settings/values.hpp>
 #include <components/stereo/stereomanager.hpp>
 #include <components/vfs/manager.hpp>
@@ -427,10 +430,30 @@ namespace Shader
             {
                 const Resource::Material m
                     = Resource::sharedMaterials(mImageManager.getVFS()).lookup(diffuseMap->getImage(0)->getFileName());
-                const osg::Vec4f f0(m.mF0[0], m.mF0[1], m.mF0[2], m.mGlass ? 1.f : 0.f);
-                const osg::Vec4f params(Resource::effectiveRoughness(m, mPbrPainted), m.mMetal,
+                osg::Vec4f f0(m.mF0[0], m.mF0[1], m.mF0[2], m.mGlass ? 1.f : 0.f);
+                osg::Vec4f params(Resource::effectiveRoughness(m, mPbrPainted), m.mMetal,
                     Resource::effectivePainted(m, mPbrPainted), m.mWet ? 1.f : 0.f);
-                if (f0 != SceneUtil::kPbrDefaultF0 || params != SceneUtil::kPbrDefaultParams)
+                // OT3-1264: falling water lets light through and glints. Written where it changes, in both directions,
+                // as selfGrain below.
+                const float white = mWhiteWater ? SceneUtil::WhiteWater::amount(
+                                        Resource::MaterialTable::baseName(diffuseMap->getImage(0)->getFileName()))
+                                                : 0.f;
+                if (white > 0.f)
+                {
+                    constexpr float f = SceneUtil::WhiteWater::sReflectance;
+                    f0 = osg::Vec4f(f, f, f, 0.f);
+                    params = osg::Vec4f(SceneUtil::WhiteWater::sRoughness, 0.f, 1.f, 0.f);
+                }
+                const bool whiteChanged = white != mRequirements.back().mWhiteWater;
+                if (whiteChanged)
+                {
+                    if (!writableStateSet)
+                        writableStateSet = getWritableStateSet(node);
+                    writableStateSet->addUniform(new osg::Uniform("whiteWater", white));
+                    mRequirements.back().mWhiteWater = white;
+                }
+                // A plain part below a fall takes back the fall's material as well.
+                if (whiteChanged || f0 != SceneUtil::kPbrDefaultF0 || params != SceneUtil::kPbrDefaultParams)
                 {
                     if (!writableStateSet)
                         writableStateSet = getWritableStateSet(node);
@@ -449,7 +472,8 @@ namespace Shader
                            .hasGrain(diffuseMap->getImage(0)->getFileName());
                 if (grain != mRequirements.back().mGrain)
                 {
-                    static const osg::ref_ptr<osg::Uniform> sGrainOn = new osg::Uniform("selfGrain", 1.f);
+                    // One amount for the whole session: the settings are read at startup.
+                    static const osg::ref_ptr<osg::Uniform> sGrainOn = new osg::Uniform("selfGrain", mGrainAmount);
                     static const osg::ref_ptr<osg::Uniform> sGrainOff = new osg::Uniform("selfGrain", 0.f);
                     if (!writableStateSet)
                         writableStateSet = getWritableStateSet(node);
@@ -626,6 +650,9 @@ namespace Shader
                         const osg::AlphaFunc* alpha = static_cast<const osg::AlphaFunc*>(it->second.first.get());
                         mRequirements.back().mAlphaFunc = alpha->getFunction();
                         mRequirements.back().mAlphaRef = alpha->getReferenceValue();
+                        bool wasBlended = false;
+                        stateset->getUserValue(Misc::OsgUserValues::sWasBlended, wasBlended);
+                        mRequirements.back().mWasBlended = wasBlended;
                     }
                 }
                 else if (it->first.first == osg::StateAttribute::BLENDFUNC)
@@ -855,6 +882,11 @@ namespace Shader
         if (simpleLighting)
             defineMap["simpleLighting"] = "1";
 
+        bool rainPointLighting = false; // OT3-1232: lamps, for the rain alone
+        node.getUserValue("rainPointLighting", rainPointLighting);
+        if (rainPointLighting)
+            defineMap["rainPointLighting"] = "1";
+
         if (simpleLighting || isParticle)
             defineMap["forcePPL"] = "0";
 
@@ -928,6 +960,30 @@ namespace Shader
         std::string shaderPrefix;
         if (!node.getUserValue("shaderPrefix", shaderPrefix))
             shaderPrefix = mDefaultShaderPrefix;
+
+        // OT3-3651: what a mesh fix cut out can be drawn once more for its soft rim: with the shader of a blended shape that is
+        // tested too, which is in the WebGPU bake already.
+        static const bool softRims = Settings::shaders().mWebSoftRim;
+        if (softRims && reqs.mWasBlended && reqs.mAlphaFunc == osg::AlphaFunc::GREATER && !reqs.mAlphaBlend && !isParticle)
+        {
+            ShaderManager::DefineMap rimDefines = defineMap;
+            rimDefines["alphaToCoverage"] = "0";
+            rimDefines["adjustCoverage"] = "0";
+            std::array<osg::ref_ptr<osg::Uniform>, SceneUtil::SoftRims::sSteps> thresholds;
+            for (int i = 0; i < SceneUtil::SoftRims::sSteps; ++i)
+                thresholds[i] = mShaderManager.getConstUniform(
+                    "alphaRef", SceneUtil::SoftRims::threshold(i, static_cast<float>(reqs.mAlphaRef)));
+            const osg::ref_ptr<SceneUtil::SoftRim> rim = new SceneUtil::SoftRim(
+                mShaderManager.getProgram(shaderPrefix, rimDefines, mProgramTemplate), thresholds, mSupportsNormalsRT);
+            osg::UserDataContainer* const userData = mAllowedToModifyStateSets
+                ? writableStateSet->getOrCreateUserDataContainer()
+                : getWritableUserDataContainer(*writableStateSet);
+            const unsigned int index = userData->getUserObjectIndex(rim->getName());
+            if (index < userData->getNumUserObjects())
+                userData->setUserObject(index, rim);
+            else
+                userData->addUserObject(rim);
+        }
 
         auto program = mShaderManager.getProgram(shaderPrefix, defineMap, mProgramTemplate);
         writableStateSet->setAttributeAndModes(program, osg::StateAttribute::ON);

@@ -40,7 +40,7 @@ test('row 45: [Groundcover] procedural exists, defaults to false, and wires the 
   srcMatch(gc, /recreateShaders\(group, "groundcover", mProgramTemplate\)/);
   srcMatch(read('wasm-build/webgpu/permutations.mjs'), /program\('groundcover', materialDefines\(m\)/, 'groundcover is in the WGSL corpus');
   srcMatch(read('wasm-build/webgpu/permutations.mjs'), /groundcoverFadeEnd: f\(6144\)/, 'corpus fade = the default rendering distance');
-  srcMatch(read('openmw/apps/openmw/CMakeLists.txt'), /objectpaging groundcover proceduralgroundcover\n/);
+  srcMatch(read('openmw/apps/openmw/CMakeLists.txt'), /objectpaging groundcover proceduralgroundcover\b/);
 });
 
 test('row 45: only small vanilla flora meshes, each present in the retail Morrowind.bsa when available', engine, () => {

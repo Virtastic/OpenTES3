@@ -24,3 +24,5 @@
   heap and several MB of every first download. It needs a test against a native ICU 68.2 first.
 - **Proof:** `server/test/packtrim1661.test.ts`: the page's own code over MEMFS's rules, with the garbage collector asked
   whether the package is gone, a file that a thread is reading, and a map that was given back.
+- **Since OT3-1865** the engine's build packs the shader texts itself (one file, each line once), so the package is that much
+  smaller from the first moment, and there is next to nothing left here to pack. Unproven until a build has run.

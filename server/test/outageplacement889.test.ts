@@ -1,8 +1,8 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Finding 889, the page's half: AN ACTOR A SCRIPT PLACES WHILE THE SIMULATOR IS DOWN IS ASKED FOR, NOT BUILT HERE.
-// In an outage the page's scripts turn localSpawns on (avatars.lua localSummonsTick: the body's fall damage and
-// drowning, its own summons). The script placements read the same switch, so hunterScript's hunter was built on that
+// In an outage the page's scripts turned localSpawns on (the body's fall damage and drowning, its own summons; since
+// finding 2138 it stays off on a page). The script placements read the same switch, so hunterScript's hunter was built on that
 // page alone and no ask left it: the server had nothing to keep (s2032 on 65b8c54f, 2026-12-23).
 // holderActorRecord and placeActorThroughHolder are taken from the source as they are and compiled against stand-ins
 // for the engine around them. The opcodes themselves, and a page in an outage, only the real game shows (s2032, 889).
@@ -90,7 +90,7 @@ test('finding 889: in an outage a page asks for the actor a script places, and b
     ]);
   });
 
-test('finding 889: PlaceAtMe and PlaceAtPC go by it too, and the switch does go on in an outage', { skip: skipEngine }, () => {
+test('finding 889: PlaceAtMe and PlaceAtPC go by it too, and the page does know of an outage', { skip: skipEngine }, () => {
   const src = readFileSync(CPP, 'utf8');
   const at = src.slice(src.indexOf('class OpPlaceAt '), src.indexOf('class OpRotate '));
   assert.ok(at.indexOf('holderActorRecord(ref.getPtr(), itemID)') > 0);

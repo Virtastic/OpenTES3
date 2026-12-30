@@ -63,6 +63,11 @@ test('finding 636 wired: a living hunter the quest counts waits for its owner; a
   await settle();
   assert.deepEqual(await standing(), ['skaal_hunter'], 'the living hunter still counts');
   assert.notEqual(Object.values(await doc())[0]!.netId, dead, 'and it is the one that lives');
+  // Finding 2677: nor after two months: their count of the living is still in their record.
+  for (const sp of server.world['privateSpawns'].values()) sp.at -= 61 * 86_400_000;
+  server.world.sweepPrivateSpawns();
+  await settle();
+  assert.deepEqual(await standing(), ['skaal_hunter'], 'it waits for as long as there is an Avis');
   // Finding 903: nor does it go with the sim peer (a crash, any deploy): the next one builds it again.
   peer.close();
   await peer.closed;

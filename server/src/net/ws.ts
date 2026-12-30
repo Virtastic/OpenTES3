@@ -3,6 +3,7 @@
 // WebSocket layer: subprotocol enforcement, permessage-deflate, protocol-level ping
 // keepalive (2 missed pongs -> drop), client IP extraction (net/http.ts clientIp).
 
+import { randomBytes } from 'node:crypto';
 import type { Server, IncomingMessage } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { log } from '../log';
@@ -55,6 +56,21 @@ export function socketRttMs(ws: WebSocket): number | undefined {
   return rttState.get(ws)?.rttMs;
 }
 
+/** Finding 2203: `then` is called when everything the far end had said by now has been heard: its answer to a ping comes behind it on the same
+ *  line. After `maxMs` in any case, or when the socket closes. (Nine bytes: no sample for pongRtt.) */
+export function whenHeard(ws: WebSocket, maxMs: number, then: () => void): void {
+  const say = guarded('when_heard', then); // called from the socket's own events too, where a throw would end the process
+  if (ws.readyState !== ws.OPEN) { say(); return; }
+  const stamp = randomBytes(9);
+  const pong = (data: Buffer): void => { if (stamp.equals(data)) end(); };
+  const end = (): void => { clearTimeout(timer); ws.off('pong', pong); ws.off('close', end); say(); };
+  const timer = guardedTimeout('when_heard', end, maxMs);
+  timer.unref();
+  ws.on('pong', pong);
+  ws.on('close', end);
+  ws.ping(stamp);
+}
+
 /** Finding 1875: the largest message of the simulator. [limits] maxMsgBytes is a bound on strangers, and the simulator speaks
  *  for every player at once: the packs of 48 players in one frame are more than 256 KB, and the socket was closed on it. */
 export const PEER_MAX_MSG_BYTES = 16 * 1024 * 1024;
@@ -74,7 +90,7 @@ export function allowLargeMessages(ws: WebSocket, bytes = PEER_MAX_MSG_BYTES): v
 // data/locker-routes.ts that trusted x-forwarded-for[0] from anybody. Re-exported rather than
 // moved so every existing `from '../net/ws'` import keeps working.
 import { clientIp, CLIENT_IP_HEADER } from './http';
-import { guardedInterval } from '../core/beat';
+import { guarded, guardedInterval, guardedTimeout } from '../core/beat';
 export { clientIp, CLIENT_IP_HEADER };
 
 export function attachWss(

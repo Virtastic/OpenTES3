@@ -25,6 +25,8 @@ const DAY_MS = 24 * 60 * 60_000;
 /** OT3-294: a hold revive pays half a helped stage, once per pair per 10 minutes. */
 export const REVIVE_GOLD = 20;
 export const REVIVE_CREDIT_MS = 10 * 60_000;
+/** Finding 1797: a step several of a party reach within this time is one step helped with. */
+export const STEP_TOGETHER_MS = 10 * 60_000;
 
 export interface HelperDeps {
   now(): number;
@@ -38,12 +40,16 @@ export interface HelperDeps {
    *  caps were in memory only, so every restart reset the 600/day cap; they are rebuilt from
    *  the ledger at construction. Absent = start empty (tests). */
   history?(ts: number): LedgerEntry[];
+  /** Finding 1797 ([rules] helperGold = "step"): a step is paid once, not once for every friend who reaches it. */
+  oncePerStep?(): boolean;
 }
 
 export class HelperRewards {
   private readonly paid = new Set<string>();
   private readonly revived = new Map<string, number>();
   private readonly daily = new Map<string, { since: number; gold: number }>();
+  /** Finding 1797: helper:quest:stage -> when it was paid last. */
+  private readonly steps = new Map<string, number>();
   private seq = 0;
 
   constructor(private readonly d: HelperDeps) {
@@ -55,7 +61,7 @@ export class HelperRewards {
       if (!day) this.daily.set(e.b.char, { since: e.ts, gold });
       else day.gold += gold;
       if (e.key?.startsWith('revive:')) this.revived.set(e.key.slice(7), e.ts);
-      else if (e.key) this.paid.add(e.key);
+      else if (e.key) { this.paid.add(e.key); this.steps.set(e.key.slice(e.key.indexOf('>') + 1).toLowerCase(), e.ts); }
     }
   }
 
@@ -63,7 +69,8 @@ export class HelperRewards {
   reward(writer: Player, helper: Player, questId: string, idx: number): number {
     const key = `${writer.charId}>${helper.charId}:${questId}:${idx}`;
     if (this.paid.has(key)) return 0;
-    const now = this.d.now();
+    const now = this.d.now(), step = `${helper.charId}:${questId}:${idx}`.toLowerCase();
+    if (this.d.oncePerStep?.() === true && now - (this.steps.get(step) ?? -Infinity) < STEP_TOGETHER_MS) return 0;
     let gold = HELPER_GOLD;
     const mentor = this.d.levelOf(helper) >= MENTOR_MIN_LEVEL && this.d.levelOf(writer) < NOVICE_MAX_LEVEL
       && this.d.mentorOk(helper);
@@ -75,6 +82,8 @@ export class HelperRewards {
     // ponytail: one entry per helped stage ever; prune when it passes 20k (a restart also clears it).
     if (this.paid.size > 20_000) this.paid.clear();
     this.paid.add(key);
+    if (this.steps.size > 20_000) this.steps.clear();
+    this.steps.set(step, now);
     this.d.ledger({
       id: 0, ts: now, reason: `helper reward: ${questId}@${idx}${mentor ? ' +mentor' : ''}`, key,
       a: { char: 'server:helper', name: 'helper reward', gave: [{ id: GOLD_ID, n: gold }] },

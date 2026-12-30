@@ -40,6 +40,7 @@ namespace Fx
         DispatchNode(const DispatchNode& other, const osg::CopyOp& copyOp = osg::CopyOp::SHALLOW_COPY)
             : mHandle(other.mHandle)
             , mFlags(other.mFlags)
+            , mAtWorldSize(other.mAtWorldSize)
             , mRootStateSet(other.mRootStateSet)
         {
             mPasses.reserve(other.mPasses.size());
@@ -97,6 +98,9 @@ namespace Fx
 
         FlagsType mFlags = 0;
 
+        // OT3-3672 (web build): as the last technique it is drawn at the world's own size, then enlarged.
+        bool mAtWorldSize = false;
+
         std::vector<SubPass> mPasses;
 
         osg::ref_ptr<osg::StateSet> mRootStateSet = new osg::StateSet;
@@ -130,6 +134,7 @@ namespace Fx
         static constexpr FlagsType Flag_Disable_Abovewater = (1 << 3);
         static constexpr FlagsType Flag_Disable_SunGlare = (1 << 4);
         static constexpr FlagsType Flag_Hidden = (1 << 5);
+        static constexpr FlagsType Flag_Cloud_Shade = (1 << 6); // OT3-1205: PostProcessor's own, no word for it in a file
 
         static VFS::Path::Normalized makeFileName(std::string_view name);
 

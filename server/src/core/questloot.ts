@@ -32,6 +32,8 @@ export interface QuestLootDeps<P> {
   give(p: P, cellKey: string, refKey: string, item: string): void;
   /** Finding 1389: this character had the item from that actor in talk before: the body has none for them. */
   hadInTalk?(charId: string, recordId: string, item: string): boolean;
+  /** ... and what they had so is not on their copy of a body that lies there for everybody either (worldstate.ts offTheBody). */
+  offBody?(p: P, cellKey: string, refKey: string, item: string): void;
   /** Finding 2468: this item is only paid together with that one (the prize of Hircine's aspects with their key). */
   paidWith?(recordId: string, item: string): string | undefined;
   metric(result: 'granted' | 'owed' | 'offline' | 'had'): void;
@@ -40,6 +42,8 @@ export interface QuestLootDeps<P> {
   /** OT3-758: take a private kill's body off its members' screens (the loot was just paid). */
   hideBody?(charIds: string[], cellKey: string, refKey: string): void;
 }
+
+const talkKey = (recordId: string, item: string): string => `talk|${recordId.toLowerCase()}|${item.toLowerCase()}`;
 
 export class QuestLoot<P> {
   /** Finding 2005: charId -> when they are asked again. */
@@ -66,6 +70,15 @@ export class QuestLoot<P> {
     if (charId && this.has(charId, key)) this.d.update(charId, (doc) => { doc.questLoot = (doc.questLoot ?? []).filter((k) => k !== key); });
   }
 
+  /** Finding 1389: a line of this actor's gave them this item (`had`), or they gave it back to the same one. Asked by hadInTalk where the journal
+   *  cannot say it: a stage that is written without the item too, or a thing that can go back. */
+  noteTalk(charId: string, recordId: string, item: string, had: boolean): void {
+    const key = talkKey(recordId, item);
+    if (had) this.note(charId, key);
+    else if (charId && this.has(charId, key)) this.d.update(charId, (doc) => { doc.questLoot = (doc.questLoot ?? []).filter((k) => k !== key); });
+  }
+  hadFrom(charId: string, recordId: string, item: string): boolean { return !!charId && this.has(charId, talkKey(recordId, item)); }
+
   private note(charId: string, key: string): void {
     if (!charId || this.has(charId, key)) return;
     this.d.update(charId, (doc) => {
@@ -85,6 +98,10 @@ export class QuestLoot<P> {
     const due = this.d.now() + wait;
     for (const c of new Set(charIds)) {
       if (!c) continue;
+      // Finding 1389: a body everybody shares lies there with what the simulator's copy of them never gave away: not for who had it in talk,
+      // from now on and not only when it is paid.
+      const p = how === 'shared' ? this.d.online(c) : undefined;
+      if (p) for (const i of items) if (!this.has(c, `${cellKey}|${refKey}|${i}`) && this.d.hadInTalk?.(c, recordId, i) === true) this.d.offBody?.(p, cellKey, refKey, i);
       this.d.update(c, (doc) => {
         const owed = (doc.questLootOwed ??= []);
         const at = owed.findIndex((o) => o.cell === cellKey && o.ref === refKey);

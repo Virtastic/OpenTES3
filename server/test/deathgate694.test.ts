@@ -14,6 +14,7 @@ import { startServer } from '../src/server';
 import { ContentTable } from '../src/core/content-table';
 import { TestClient, tmpDataDir } from './helpers';
 import { MW, factsOf } from './esmfacts';
+import { groupWorld, settle, until, eventsOf, GROUP_CELL, type Friend } from './partygroup';
 
 const PASS = 'peer-pass';
 const CELL = 'Sotha Sil, Dome of the Imperfect';
@@ -24,7 +25,7 @@ interface Analysis { onActivate: boolean; onDeath: boolean; deadCounts?: string[
 const analyze = async (text: string): Promise<Analysis> =>
   (await import(pathJoin(import.meta.dirname, '..', 'tools', 'scan-quests.mjs')) as { analyzeScript(t: string, g: Set<string>): Analysis }).analyzeScript(text, new Set());
 const classes = async () => ({
-  sothaimperfectdoor: { run: 'world', why: ['world-only', 'on-activate'], attachedTo: ['door_sotha_imp_door'], analysis: await analyze(DOOR) },
+  sothaimperfectdoor: { run: 'client', why: ['reads-player'], attachedTo: ['door_sotha_imp_door'], analysis: await analyze(DOOR) },
   fightkardryn: { run: 'world', why: ['world-only'], attachedTo: ['brelda quintella'], analysis: await analyze(BRAWL) },
 });
 
@@ -70,4 +71,39 @@ test('finding 694: retail: the door and the shrine are what the rule reads', { s
   assert.deepEqual([door.onActivate, door.deadCounts], [true, ['imperfect']]);
   const shrine = await analyze((await factsOf(pathJoin(MW!, 'Morrowind.esm'))).scripts.get('shrinekoalcave')!);
   assert.deepEqual([shrine.onActivate, shrine.deadCounts], [true, ['dreugh_koal']]);
+});
+
+// Finding 2625: struck before he is awake (Fight 0) he falls in a private fight. The world has lost nobody, so the world's count stays
+// where it is; the door has to ask the characters' own, on their pages.
+test('finding 2625 wired: he falls in a private fight: the killer and the friend beside them have the count the door asks for, now and after a relog; a stranger has him standing', async (t) => {
+  const w = await groupWorld(t, { sharing: { scriptClasses: true } }, undefined, { 'script-classes.json': await classes(), 'story-kills.json': {} });
+  let a = await w.join('Avis');
+  const b = await w.join('Brannoc'), c = await w.join('Cyra');
+  w.party(a, b);
+  const count = (f: { c: TestClient }) => eventsOf(f.c, 'WorldKillCount').filter((e) => e['refId'] === 'imperfect').pop()?.['count'];
+  const lists = (f: { c: TestClient }, k: string) => eventsOf(f.c, 'ScriptClasses').flatMap((e) => (Array.isArray(e[k]) ? e[k] as string[] : []));
+  assert.deepEqual([lists(a, 'client').includes('sothaimperfectdoor'), lists(a, 'worldOnActivate').includes('sothaimperfectdoor')], [true, false], 'the page runs the door');
+  w.blow(a, 50, 'imperfect');
+  const live = () => w.server.world.variants.inCell(GROUP_CELL).find((v) => v.refKey === 'c:50:1' && v.state === 'live');
+  await until(() => live() !== undefined, 'the private fight');
+  await settle(300);
+  w.copyDies(live()!.phase, 50, a, 'imperfect');
+  await until(() => count(a) === 1 && count(b) === 1, 'counted for both');
+  assert.equal(eventsOf(w.peer, 'WorldKillCount').filter((e) => e['refId'] === 'imperfect').pop()?.['count'], 0, 'the world\'s count, which the door read before');
+  const fact = (f: Friend) => w.server.playerStore.getCached(f.charId)?.facts?.[GROUP_CELL]?.['c:50:1']?.t;
+  await until(() => fact(a) === 'dead', 'dead for the killer');
+  assert.deepEqual([count(c), fact(c)], [undefined, undefined], 'he stands for the stranger, whose kill is still to come');
+  a.c.ws.terminate();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'gone');
+  a = await w.join('Avis', true);
+  await until(() => count(a) === 1, 'the count is there after a relog: who was stuck at the door is let through');
+});
+
+test('finding 2625: retail: the rule finds the Imperfect\'s door and nothing else', { skip: MW !== undefined && ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].every((f) => existsSync(pathJoin(MW!, f))) ? false : 'no retail data' }, async () => {
+  const { deadCountGate } = await import(pathJoin(import.meta.dirname, '..', 'tools', 'scan-quests.mjs')) as { deadCountGate(t: string): string[] | null };
+  const found: string[] = [];
+  for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) {
+    for (const [id, text] of (await factsOf(pathJoin(MW!, f))).scripts) if (deadCountGate(text)) found.push(`${id}: ${deadCountGate(text)!.join()}`);
+  }
+  assert.deepEqual([...new Set(found)], ['sothaimperfectdoor: imperfect']);
 });

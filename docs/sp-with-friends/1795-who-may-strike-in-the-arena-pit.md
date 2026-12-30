@@ -6,8 +6,8 @@
 - **Answer:** not with the settings we ship. `[rules] pvp = false` is asked before the rule about the pit, so nobody there can hurt
   another player unless both have accepted a duel. With `pvp = true` anybody in the pit may be struck, by anybody but their party.
 - **What was wrong:** only the notes for operators (`docs/PLAYTEST-OPS.md`, row 7), which called the pit PvP without that condition.
-- **If player fights are ever switched on:** the pit then needs a rule of its own for a quest's opponent. The server knows who a
-  character's quests have moved there (`MovedIndex.into`, `server/src/phase/relocate.ts`).
+- **If player fights are ever switched on:** the rule the pit needed for that is written: finding
+  [2585](2585-a-quests-duel-is-no-yes-to-a-stranger.md).
 - **Proof:** `server/test/arenapit1795.test.ts`, on the real server with a scripted simulator: both settings. Not played.
 - **So that nobody has to remember:** the config check prints `[rules] pvp` and warns when it is on (`server/src/configcheck.ts`,
   `configcheck.test.ts`); the release plan has a line for the live files.

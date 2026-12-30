@@ -130,13 +130,13 @@ test('save header: an OpenMW save is read; a Morrowind .ess, garbage and a cut f
   srcMatch(S.parseSave(noSave).why!, /SAVE/);
 });
 
-test('import never overwrites: a name already taken is renamed, and the folder is the player', opts, () => {
+test('import never overwrites: a folder already in use is never joined, and the new one carries the player\'s name', opts, () => {
   const S = loadSpSaves();
   const info = S.parseSave(fakeSave({ masters: ['Morrowind.esm'], player: 'Nerevar' }));
-  const keys = ['/omwsp/mw/saves/Nerevar/1.omwsave', '/omwsp/mw/saves/Nerevar/1 (2).omwsave'];
-  assert.equal(S.importTarget('mw', info, '2.omwsave', keys), '/omwsp/mw/saves/Nerevar/2.omwsave');
-  assert.equal(S.importTarget('mw', info, '1.omwsave', keys), '/omwsp/mw/saves/Nerevar/1 (3).omwsave');
-  assert.equal(S.importTarget('mw', info, '1.OMWSAVE', keys), '/omwsp/mw/saves/Nerevar/1 (3).omwsave', 'case-folded');
+  const keys = ['/omwsp/mw/saves/Nerevar/1.omwsave', '/omwsp/mw/saves/nerevar (2)/1.omwsave'];
+  assert.equal(S.importTarget('mw', info, '2.omwsave', []), '/omwsp/mw/saves/Nerevar/2.omwsave');
+  assert.equal(S.importTarget('mw', info, '2.omwsave', keys), '/omwsp/mw/saves/Nerevar (3)/2.omwsave', 'finding 2821');
+  assert.equal(S.importTarget('mw', info, '1.OMWSAVE', keys), '/omwsp/mw/saves/Nerevar (3)/1.omwsave', 'case-folded');
   const odd = S.parseSave(fakeSave({ masters: ['Morrowind.esm'], player: '../../x' }));
   assert.ok(S.importTarget('mw', odd, '../evil.omwsave', []).startsWith('/omwsp/mw/saves/'), 'no path escapes');
   srcNoMatch(S.importTarget('mw', odd, '../evil.omwsave', []), /\.\.\//);
@@ -237,9 +237,8 @@ test('index.html: the mount uses one root for everything it creates', { skip: pa
   assert.deepEqual(body.match(/'\/userdata[^']*'/g), null);
 });
 
-test('launcher.html: the saves panel reads storage directly and uploads nothing', () => {
+test('launcher.html: the saves panel reads storage directly and uploads nothing', opts, () => {
   const L = join(PLAY, 'launcher.html');
-  if (!existsSync(L)) return;
   const html = readFileSync(L, 'utf8');
   srcMatch(html, /<script src="spsaves\.js"><\/script>/);
   const block = /SINGLE-PLAYER SAVES ON THE FRONT PAGE[\s\S]*?<\/script>/.exec(html)![0];
@@ -417,9 +416,8 @@ test('index.html: "Download save" acts on the mouse press and keeps it from the 
   now += 5_000; handlers.click!(ev()); assert.equal(n, 2, 'Enter/Space on the focused button downloads');
 });
 
-test('launcher.html: each save has a Delete that confirms, goes through the guarded deleteSave and shows its refusal', () => {
+test('launcher.html: each save has a Delete that confirms, goes through the guarded deleteSave and shows its refusal', opts, () => {
   const L = join(PLAY, 'launcher.html');
-  if (!existsSync(L)) return;
   const block = /SINGLE-PLAYER SAVES ON THE FRONT PAGE[\s\S]*?<\/script>/.exec(readFileSync(L, 'utf8'))![0];
   const del = /rm\.onclick = async \(\) => \{([\s\S]*?)\n {9}\};/.exec(block);
   assert.ok(del, 'a Delete handler per save');

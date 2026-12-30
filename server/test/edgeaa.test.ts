@@ -72,8 +72,9 @@ test('OT3-1068: the pass is one fragment pass on the finished picture, cheap and
   srcMatch(fx, /if \(range < max\(EA_ABS, lMax \* EA_REL\)\)\s*\{\s*omw_FragColor = centre;\s*return;/);
   srcMatch(fx, /const int EA_STEPS = 10;/);
   srcMatch(fx, /for \(int i = 1; i < EA_STEPS; \+\+i\)/);
-  // Morrowind's textures stay sharp: the sub-pixel blend is capped at half.
-  srcMatch(fx, /const float EA_SUBPIX = 0\.5;/);
+  // Morrowind's textures stay sharp: the sub-pixel blend is half unless ?calmleaves=1 (OT3-3219) says 0.75.
+  srcMatch(fx, /^uniform_float uSubpix \{\s*default = 0\.5;/m);
+  srcMatch(fx, /shift = max\(shift, sub \* sub \* uSubpix\);/);
   srcMatch(fx, /omw_FragColor = vec4\(eaRead\(uv\)\.rgb, centre\.a\);/, 'alpha kept');
   // Licence: written from the published algorithm, no NVIDIA source.
   srcMatch(fx, /SPDX-License-Identifier: GPL-3\.0-or-later/);
@@ -124,7 +125,7 @@ test('OT3-1068: the GUI is drawn outside the chain (the pass never blurs text), 
 
 test('OT3-1068: Options > Video > Detail has the checkbox, in both layout copies (link-openmw.sh refuses unsynced ones)', engine, () => {
   for (const p of [['openmw', 'files', 'data', 'mygui', 'openmw_settings_window.layout'], ['fsroot', 'resources', 'vfs', 'mygui', 'openmw_settings_window.layout']]) {
-    if (!existsSync(join(ROOT, ...p))) continue;
+    if (!existsSync(join(ROOT, p[0]!))) continue; // that whole tree is not here; a file gone from it is a failure
     const l = read(...p);
     const at = l.indexOf('name="AntialiasingButton"');
     assert.ok(at > 0, p.join('/'));

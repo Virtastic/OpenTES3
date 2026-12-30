@@ -300,7 +300,7 @@ test('finding 496: the escorted NPC dies: a friend not on the quest does not los
   const phase = r.index.keyOf('a', HOME)!;
   assert.equal(r.escorts.guestOf('b', HOME, NPC, phase), true, 'no tally and no OnDeath for the guest');
   assert.equal(r.escorts.guestOf('c', HOME, NPC, phase), false);
-  assert.deepEqual(r.escorts.walkersOf({ cellKey: HOME, refKey: NPC, phase }), { chars: ['a', 'c'], owner: 'a', home: HOME }, 'finding 645: the body is theirs to loot, not the guest\'s');
+  assert.deepEqual(r.escorts.walkersOf({ cellKey: HOME, refKey: NPC, phase }), { id: r.escorts.of('a', NPC)!.id, chars: ['a', 'c'], owner: 'a', home: HOME }, 'finding 645: the body is theirs to loot, not the guest\'s');
   assert.equal(r.escorts.onDeath({ cellKey: HOME, refKey: NPC, phase, witnesses: [1, 2, 3], deathNo: 1 }), true);
   r.escorts.sweep();
   assert.deepEqual(r.fact('b'), { t: 'dead' }, 'the body lies there while they stand by it');
@@ -309,6 +309,35 @@ test('finding 496: the escorted NPC dies: a friend not on the quest does not los
   assert.equal(r.fact('b'), undefined, 'the giver is alive at home for the friend');
   assert.deepEqual(r.fact('c'), { t: 'dead' }, 'a member on the quest failed it too');
   assert.deepEqual(r.fact('a'), { t: 'dead' });
+});
+
+test('finding 2265: a friend who only came along, and struck: the death is theirs too, and it stays theirs', () => {
+  const r = rig({ party: { a: ['b', 'c'] }, offQuest: new Set(['b', 'c']) });
+  r.add(1, 'a'); const b = r.add(2, 'b'), c = r.add(3, 'c');
+  r.escorts.start(1, HOME, HOME, NPC);
+  const phase = r.index.keyOf('a', HOME)!;
+  assert.deepEqual(r.escorts.walkersOf({ cellKey: HOME, refKey: NPC, phase, struck: [2] })?.chars, ['a', 'b'], 'and the body');
+  assert.equal(r.escorts.onDeath({ cellKey: HOME, refKey: NPC, phase, witnesses: [1, 2], struck: [2], deathNo: 1 }), true);
+  b.cellKey = c.cellKey = INSIDE;
+  r.escorts.sweep();
+  assert.deepEqual(r.fact('b'), { t: 'dead' });
+  assert.equal(r.fact('c'), undefined, 'who only stood by has it alive at home');
+});
+
+test('finding 2265: a friend who came along and has the quest by now: the death is theirs, and it stays theirs', () => {
+  const offQuest = new Set(['b', 'c']);
+  const r = rig({ party: { a: ['b', 'c'] }, offQuest });
+  const all = [r.add(1, 'a'), r.add(2, 'b'), r.add(3, 'c')];
+  r.escorts.start(1, HOME, HOME, NPC);
+  for (const p of all) p.cellKey = INSIDE;
+  r.escorts.onCellChange(9, HOME, NPC, r.index.keyOf('a', HOME)!, INSIDE, { x: 1, y: 2, z: 3, rotZ: 0 });
+  offQuest.delete('c'); // the line is theirs now; the mark of the guest is still on their record
+  const phase = r.index.keyOf('a', INSIDE)!;
+  assert.equal(r.escorts.onDeath({ cellKey: INSIDE, refKey: NPC, phase, witnesses: [1, 2, 3], deathNo: 1 }), true);
+  for (const p of all) p.cellKey = HOME;
+  r.escorts.sweep(); r.escorts.sweep();
+  assert.deepEqual(r.fact('c'), { t: 'dead' }, 'on the quest: dead for them, wherever they go');
+  assert.equal(r.fact('b'), undefined, 'only along: alive at its place again');
 });
 
 test('finding 496: a restart mid-escort, a quest taken meanwhile, and a kill of their own', () => {

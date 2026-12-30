@@ -14,6 +14,8 @@
 #include "apps/openmw/mwmechanics/actorutil.hpp"
 #include "apps/openmw/mwmechanics/creaturestats.hpp"
 #include "apps/openmw/mwmechanics/drawstate.hpp"
+#include "apps/openmw/mwmp/puppets.hpp"
+#include "apps/openmw/mwmp/bodyahead.hpp"
 #include "apps/openmw/mwworld/class.hpp"
 #include "apps/openmw/mwworld/inventorystore.hpp"
 #include "apps/openmw/mwworld/worldmodel.hpp"
@@ -398,7 +400,15 @@ namespace MWLua
                     eqp[slot] = LuaUtil::cast<std::string>(value);
             }
             context.mLuaManager->addAction(
-                [obj = Object(ptr), eqp = std::move(eqp)] { setEquipment(obj.ptr(), eqp); }, "SetEquipmentAction");
+                [obj = Object(ptr), eqp = std::move(eqp)] {
+                    const MWWorld::Ptr who = obj.ptr();
+                    // OT3-3712: the body is put together once, with all of it on, not once more for each thing.
+                    if (MWMP::bodySteps())
+                        who.getClass().getInventoryStore(who).inOneUpdate([&] { setEquipment(who, eqp); });
+                    else
+                        setEquipment(who, eqp);
+                },
+                "SetEquipmentAction");
         };
         actor["setEquipment"] = [queueEquipment](const SelfObject& obj, const sol::table& equipment) {
             queueEquipment(obj, equipment);
@@ -509,11 +519,17 @@ namespace MWLua
             context.mLuaManager->addAction(
                 [self = Object(self), damages = std::move(damageCpp),
                     attacker = options.get<sol::optional<Object>>("attacker"), weaponId,
-                    successful = options.get<bool>("successful"), sourceType = sourceType] {
+                    successful = options.get<bool>("successful"), sourceType = sourceType,
+                    counted = options.get_or("counted", false)] {
                     MWWorld::Ptr attackerPtr;
                     MWWorld::Ptr weaponPtr;
                     if (attacker)
                         attackerPtr = attacker->ptr();
+                    // OT3-3227: this very blow was told of already (combat.lua landBlow); another one of the same
+                    // attacker, before it in the queue, is a blow of its own.
+                    if (counted && !attackerPtr.isEmpty() && MWMP::isSimPeer())
+                        MWMP::noteBlowCounted(
+                            self.ptr().getCellRef().getRefNum(), attackerPtr.getCellRef().getRefNum());
                     self.ptr().getClass().onHit(self.ptr(), damages, weaponId, attackerPtr, successful, sourceType);
                 },
                 "HitAction");

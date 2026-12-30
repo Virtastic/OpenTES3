@@ -41,7 +41,8 @@ export const FILMS = {
 };
 const OUT = join(dirname(dirname(fileURLToPath(import.meta.url))), 'harness-out', 's2198');
 const CLEARED = "(function(){var el=document.getElementById('loading');return !el || el.classList.contains('hide') || el.style.display === 'none';})()";
-const NO_CARD = "(function(){var s=document.createElement('style');s.textContent='#omw-tour{display:none!important}';document.head.appendChild(s);return 1;})()";
+const NO_CARD = "(function(){var s=document.createElement('style');s.textContent='#omw-tour{display:none!important}';document.head.appendChild(s);"
+  + "setInterval(function(){var t=document.getElementById('omw-tour');if(t&&t.classList.contains('show'))document.getElementById('omw-tour-x').click();},200);return 1;})()"; // it holds the game while it is up (finding 2584)
 const OUTDOORS = '/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||""))';
 
 export default async function run(ctx) {

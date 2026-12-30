@@ -18,9 +18,9 @@
 #   backup        minutes since the last good one; it is a reason to act (over 120) only where the hourly backup is installed.
 set -uo pipefail
 CONTAINER=${CONTAINER:-opentes3-mp} DISK=${DISK:-/} DATA=${DATA:-/opt/opentes3-mp/data} CRON=${CRON:-/etc/cron.d/opentes3-backup} EVERY=${EVERY:-60} RUNS=${RUNS:-0}
-FAILED='"event":"(players\.flush_failed|persist\.intent_failed|world\.(cell|global)_flush_failed)"'
+FAILED='"event":"(players\.(flush_failed|batch_with_failed|doc_unsavable|sweep_failed)|accounts\.flush_failed|persist\.intent_failed|world\.((cell|global)_flush|cells_together|kill_write)_failed|cells\.sweep_failed|records\.flush_failed|sqlite\.corrupt)"'
 # From the start of the line: a chat or an error text that quotes such a line has its quotes escaped, and is no line.
-SIM='^\{"ts":"[^"]*","level":"[a-z]+","event":"simpeer\.(crashed|crash_loop|disabled|start_timeout)"(,"key":"[^"]*","streak":[0-9]+(,"backoffMs":[0-9]+)?)?'
+SIM='^\{"ts":"[^"]*","level":"[a-z]+","event":"simpeer\.(crashed|crash_loop|disabled|start_timeout|spawn_failed)"(,"key":"[^"]*","streak":[0-9]+(,"backoffMs":[0-9]+)?)?'
 LIMITS='"event":"(phase\.(capped|fork_capped|escort_capped|variant_refused|facts_full)|world\.(cell_map_full|cell_full|takes_full|tombstones_full|cell_state_trimmed|cell_vars_trimmed|container_full)|object\.(place_rate|actor_spawn_refused)|quest\.(char_member_vars_full|script_vars_full)|records\.dropped|conn\.(byte_budget_exceeded|ip_cap_refused|cell_load_flood)|auth\.invite_locked)"|"event":"conn\.disconnect"[^{}]*"code":"(RATE|BACKLOG)"'
 KEEP=$(( (3600 + EVERY - 1) / (EVERY > 0 ? EVERY : 1) ))   # looks that make an hour
 export LC_ALL=C

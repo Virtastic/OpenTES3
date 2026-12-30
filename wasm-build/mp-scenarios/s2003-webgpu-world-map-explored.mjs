@@ -26,6 +26,10 @@
 // gone into the haze, by HAZE_MIN or more, measured against the floor before the player's feet. Pictures: *-pit-clear.png, *-pit-4096.png.
 // The world map's clear() has the same cause and no hook: by hand, in the single-player game, a new game after
 // another one must start with a world map without explored cells.
+// A LOOK OF THE WORLD MAP (OT3-1520): S2003_QUERY='&smoothmap=1' S2003_OUT=s2003-smooth is the after of the plain run's
+// webgl2-world.png and webgpu-world.png: no squares, a coast without steps, and does the walked cell fit the coast round it.
+// The engine's line "World map drawn in N ms" says what it costs, once a start: compare the two runs. By hand, online: the
+// map after a second login. The server keeps the explored cells without their soft coast (GlobalMap::getTile): does it show?
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2003 ... bash ci/jenkins/run-harness.sh
 // Run on fa9f1157 (2026-12-23): the map was right, the wall's check was not. The pure half is server/test/webgpu-oncescenarios.test.ts.
 import assert from 'node:assert/strict';
@@ -41,7 +45,7 @@ import { pinViewDistance } from './_fixedpose.mjs';
 import { lines } from './_wgproof.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const OUT = join(ROOT, 'wasm-build', 'harness-out', 's2003');
+const OUT = join(ROOT, 'wasm-build', 'harness-out', process.env.S2003_OUT || 's2003');
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 30 * 60_000;
@@ -99,7 +103,7 @@ export default async function run(ctx) {
   mkdirSync(OUT, { recursive: true });
   const failures = [], cells = {}, walls = {}, floors = {};
   for (const renderer of RENDERERS) {
-    const c = await bootClient(ctx, renderer, `map-${renderer}`, `&vd=${CLEAR_DISTANCE}`);
+    const c = await bootClient(ctx, renderer, `map-${renderer}`, `&vd=${CLEAR_DISTANCE}${process.env.S2003_QUERY ?? ''}`);
     failures.push(...await sameWorld(ctx, c, { hour: 12, regions: REGIONS.slice(0, 1), weather: WEATHER.clear }));
     await atPose(ctx, c, poseOf('street'));
     const shot = async (name) => { const path = join(OUT, `${renderer}-${name}.png`); await c.screenshot(path); return decodePng(readFileSync(path)); };

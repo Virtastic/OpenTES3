@@ -501,6 +501,7 @@ namespace MWGui
         mWindows.push_back(std::move(enchantingDialog));
 
         auto trainingWindow = std::make_unique<TrainingWindow>();
+        mTrainingWindow = trainingWindow.get();
         mGuiModeStates[GM_Training] = GuiModeState({ trainingWindow->getProgressBar(), trainingWindow.get() });
         mWindows.push_back(std::move(trainingWindow));
 
@@ -1096,6 +1097,9 @@ namespace MWGui
 
         if (gameRunning)
             updateMap();
+
+        if (gameRunning && mTrainingWindow != nullptr) // finding 2503
+            mTrainingWindow->finishIfClosed(containsMode(GM_Training));
 
         if (!mGuiModes.empty())
         {
@@ -2027,6 +2031,16 @@ namespace MWGui
     void WindowManager::setWorldMapTiles(const std::vector<MWBase::WorldMapTile>& tiles)
     {
         mMap->setWorldMapTiles(tiles);
+    }
+
+    std::map<std::string, std::string> WindowManager::takeWalkedRooms()
+    {
+        return mLocalMapRender->takeWalked();
+    }
+
+    void WindowManager::setWalkedRoom(const std::string& cellKey, const std::string& data)
+    {
+        mLocalMapRender->setWalked(cellKey, data);
     }
 
     // MP (OT3-469): what write()/readRecord() keep in a save game, for a session that has none.

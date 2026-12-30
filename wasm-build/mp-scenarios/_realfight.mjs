@@ -304,8 +304,12 @@ export async function armMelee(c, weapon = WEAPON, skill = 100) {
   await c.cmd(`equip:${weapon}:16`);
   await c.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(weapon)}) >= 0`, 15_000, 'the weapon is in hand');
   await c.cmd(`setskill:longblade:${skill}`);
-  await c.cmd('stance:weapon');
-  await c.waitFor('window.omw.state.stance === "weapon"', 10_000, 'the weapon is drawn');
+  // The engine lets a draw go by while a cast or a blow is under way (actor.cpp setStance): asked again, as a player presses again.
+  for (let i = 0; i < 5; i++) {
+    await c.cmd('stance:weapon');
+    if (await c.waitFor('window.omw.state.stance === "weapon"', 3_000, 'the weapon is drawn').then(() => true, () => false)) break;
+    if (i === 4) throw new Error(`${c.name}: the weapon is not drawn after 5 tries (stance=${await c.eval('window.omw.state.stance')})`);
+  }
 }
 
 // Walk up to a target with W held, re-aiming each stride. A target across water or a wall does

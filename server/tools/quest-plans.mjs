@@ -8,7 +8,7 @@
 // (wasm-build/mp-scenarios/s710-quest-matrix.mjs) plays the plans in a browser and prints the
 // matrix: played / played with seams / blocked at stage N. QUESTBOT.md "Plan" is the design.
 //
-//   plans.json    { generated, endings (--endings: also another way through a quest), loadOrder, cells: { cellKey: { name, interior, via } },
+//   plans.json    { generated, endings (--endings: also another way through a quest), hand? (--hand: only the ways of quest-handplans.mjs), loadOrder, cells: { cellKey: { name, interior, via } },
 //                   plans: [ { kind: 'quest' | 'rank' | 'readmit', id, exp, line, steps, ... } ] }
 //   summary.json  counts per kind, per expansion, per class (talk / seams / script / unplayable)
 //
@@ -50,7 +50,7 @@
 // `mayAnswerFirst` is a hint: the runner's expectInfo is the judge.
 //
 // Usage:
-//   node tools/quest-plans.mjs --out-dir <dir> [--quests <regex>] [--endings | --branches] (--data-dir <Data Files> | --content-list <file> | <files...>)
+//   node tools/quest-plans.mjs --out-dir <dir> [--quests <regex>] [--endings | --branches | --hand] (--data-dir <Data Files> | --content-list <file> | <files...>)
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -58,6 +58,7 @@ import { pathToFileURL } from 'node:url';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
 import { factionOfQuest, killStages, load, parseScript } from './scan-quests.mjs';
 import { takeContentArgs } from './content-args.mjs';
+import { HAND_WAYS, handSteps } from './quest-handplans.mjs';
 
 export const SKILLS = ['block', 'armorer', 'mediumarmor', 'heavyarmor', 'bluntweapon', 'longblade', 'axe', 'spear',
   'athletics', 'enchant', 'destruction', 'alteration', 'illusion', 'conjuration', 'mysticism', 'restoration', 'alchemy',
@@ -533,7 +534,7 @@ export const speakerFits = (npc, info, extra) => {
 
 /** `endings`: also a plan ("<quest>+<stage>") for each stage only another way through a quest reaches; 'branches': and for each
  *  stage of a branch the main path passes by (the other answer, the other gift), about 80 more. */
-export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, endings = false } = {}) {
+export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, endings = false, hand = false } = {}) {
   const db = load(files);
   const ex = loadExtras(files);
   // The engine's INFO order (OT3-882; load() keeps the file order: a later file's new INFO went to
@@ -2301,7 +2302,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     return [...have, ...bare].sort((a, b) => a.index - b.index);
   };
   const plans = [];
-  const quests = [...db.dials.values()].filter((d) => d.type === 4 && (!questRe || questRe.test(d.id)));
+  const quests = [...db.dials.values()].filter((d) => !hand && d.type === 4 && (!questRe || questRe.test(d.id)));
   /** One greedy path through quest `q`, passing over the stages in `exclude` (stage -> why). */
   function planQuest(q, exclude) {
     const stages = stagesIn(q);
@@ -2545,7 +2546,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     return cs.some((c) => c.kind === 'func' && c.fn === 2) && cs.every((c) => !(c.kind === 'func' && c.fn === 2) || (c.cmp === 'eq' && c.value === 3));
   };
   for (const f of ex.factions.values()) {
-    if (questRe || !adv || f.ranks.length < 2 || f.skills.length < 3) continue;
+    if (hand || questRe || !adv || f.ranks.length < 2 || f.skills.length < 3) continue;
     const first = [...adv.infos.values()].find((i) => i.faction === f.id && answersRankOne(i));
     const info = first && /pcraiserank/i.test(first.result) ? first : null;
     if (!info) continue;
@@ -2565,7 +2566,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
   }
   // Expelled, then taken back: the INFO that runs PCClearExpelled, per faction (the expulsion
   // itself is the seam: PCExpell run as a script line).
-  for (const d of questRe ? [] : db.dials.values()) {
+  for (const d of hand || questRe ? [] : db.dials.values()) {
     if (d.type !== 0) continue;
     for (const info of d.infos.values()) {
       if (!/^\s*pcclearexpelled/im.test(info.result ?? '') || !info.faction || plans.some((p) => p.kind === 'readmit' && p.faction === info.faction)) continue;
@@ -2599,6 +2600,23 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     }
   }
 
+  // OT3-3418: the ways read by hand (quest-handplans.mjs), alone.
+  const missing = [];
+  for (const w of hand ? HAND_WAYS : []) {
+    const q = db.dials.get(w.quest), id = `${w.quest}+${w.stage}`;
+    if (questRe && !questRe.test(w.quest)) continue;
+    const got = handSteps(w, {
+      info: (iid, topic) => { const own = db.dials.get(topic), d = own?.infos.has(iid) ? own : infoDial.get(iid), i = d?.infos.get(iid); return i && { topic: d.id, actor: i.actor, disposition: ex.infos.get(iid)?.disposition, stages: parseScript(String(i.result ?? '')).stagesSet }; },
+      place: (npc, cell) => { if (!cell) return victimAt.get(npc); for (const [refKey, p] of db.placed) if (p.id === npc && p.cell === cell) return { cell, pos: (p.pos ?? [0, 0, 0]).map((n) => Math.round(n)), refKey }; return undefined; },
+      script: (sid) => db.scripts.has(sid),
+    });
+    if (!q || got.missing.length) { missing.push({ id, why: q ? got.missing : ['no such quest'] }); continue; }
+    const stages = stagesIn(q), p = { kind: 'quest', id, quest: q.id, exp: expOf(ex.journalFile.get(q.id)), line: factionOfQuest(q.id) ?? (MAIN_QUEST.test(q.id) || EXPANSION_MAIN.has(q.id) ? 'main' : 'side'),
+      stages: stages.map((s) => s.index), finished: stages.filter((s) => s.finished).map((s) => s.index), steps: got.steps, skipped: [], complete: stages.some((s) => s.finished && s.index === got.steps.at(-1).stage), ...(w.needs ? { needs: w.needs } : {}) };
+    p.class = classify(p);
+    plans.push(p);
+  }
+
   // A MENU THE PLAN LEAVES OPEN. No player walks away from one (finding 436 opens it again at the next
   // talk, in place of the greeting). Unless the next talk with that speaker answers it, the step ends with
   // the answer that does nothing: `leave`.
@@ -2627,7 +2645,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       if (v && !row.via) { row.via = v.id; row.viaPos = (v.pos ?? [0, 0, 0]).map((n) => Math.round(n)); }
     }
   }
-  return { generated: new Date().toISOString(), loadOrder, cells, plans, summary: summarize(plans) };
+  return { generated: new Date().toISOString(), loadOrder, cells, plans, summary: summarize(plans), ...(hand ? { missing } : {}) };
 }
 
 /** OT3-936: a script that acts while its owner FOLLOWS (GetCurrentAiPackage == 3: sondaaleFollow,
@@ -2672,7 +2690,7 @@ export function summarize(plans) {
 
 export function writePlans(outDir, t) {
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(join(outDir, 'plans.json'), JSON.stringify({ generated: t.generated, endings: t.plans.some((p) => p.quest), loadOrder: t.loadOrder, cells: t.cells, plans: t.plans }) + '\n');
+  writeFileSync(join(outDir, 'plans.json'), JSON.stringify({ generated: t.generated, endings: t.plans.some((p) => p.quest), ...(t.missing ? { hand: true } : {}), loadOrder: t.loadOrder, cells: t.cells, plans: t.plans }) + '\n');
   writeFileSync(join(outDir, 'summary.json'), JSON.stringify(t.summary, null, 1) + '\n');
 }
 
@@ -2683,14 +2701,17 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const q = opt('--quests');
   const b = args.indexOf('--branches'), branches = b !== -1;
   if (branches) args.splice(b, 1);
+  const h = args.indexOf('--hand'), hand = h !== -1; // OT3-3418: only the ways read by hand
+  if (hand) args.splice(h, 1);
   const at = args.indexOf('--endings');
   if (at !== -1) args.splice(at, 1);
-  if (!outDir) { console.error('usage: quest-plans.mjs --out-dir <dir> [--quests <regex>] [--endings | --branches] (--data-dir <Data Files> | --content-list <file> | <content files...>)'); process.exit(2); }
+  if (!outDir) { console.error('usage: quest-plans.mjs --out-dir <dir> [--quests <regex>] [--endings | --branches | --hand] (--data-dir <Data Files> | --content-list <file> | <content files...>)'); process.exit(2); }
   const files = takeContentArgs(args) ?? args;
   if (!files.length) { console.error('no content files given'); process.exit(2); }
-  const t = buildPlans(files, { quests: q ? new RegExp(q, 'i') : null, endings: branches ? 'branches' : at !== -1 });
+  const t = buildPlans(files, { quests: q ? new RegExp(q, 'i') : null, endings: branches ? 'branches' : at !== -1, hand });
   writePlans(outDir, t);
   const s = t.summary;
+  for (const m of t.missing ?? []) console.error(`not made: ${m.id}: ${m.why.join('; ')}`);
   console.log(`${files.length} files: ${s.total} plans (${Object.entries(s.byKind).map(([k, v]) => `${k} ${v}`).join(', ')}); ${Object.entries(s.byClass).map(([k, v]) => `${k} ${v}`).join(', ')}`);
   for (const [e, c] of Object.entries(s.byExp)) console.log(`  ${e}: ${Object.entries(c).map(([k, v]) => `${k} ${v}`).join(', ')}`);
 }

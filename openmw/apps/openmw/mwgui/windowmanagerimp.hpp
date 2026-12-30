@@ -296,6 +296,8 @@ namespace MWGui
         void revealMapCell(const std::string& cellKey) override;
         std::string getWorldMapTile(int x, int y) const override;
         void setWorldMapTiles(const std::vector<MWBase::WorldMapTile>& tiles) override;
+        std::map<std::string, std::string> takeWalkedRooms() override;
+        void setWalkedRoom(const std::string& cellKey, const std::string& data) override;
         ESM::QuickKeys getQuickKeys() override;
         void setQuickKeys(const ESM::QuickKeys& keys) override;
         std::vector<ESM::CustomMarker> getCustomMarkers() const override;
@@ -506,6 +508,7 @@ namespace MWGui
         EnchantingDialog* mEnchantingDialog = nullptr;
         CountDialog* mCountDialog;
         TradeWindow* mTradeWindow;
+        TrainingWindow* mTrainingWindow = nullptr;
         SettingsWindow* mSettingsWindow;
         ConfirmationDialog* mConfirmationDialog;
         SpellWindow* mSpellWindow;

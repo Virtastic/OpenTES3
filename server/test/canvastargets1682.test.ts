@@ -19,8 +19,10 @@ test('finding 1682: unit 0 is made active, and State is told that it does not kn
 
 test('finding 1682: every place of the canvas that makes a target does it first', opts, () => {
   const canvas = read('pingpongcanvas.cpp');
-  srcMatch(canvas, /if \(handle == 0 \|\| mDirty\)\s*\{\s*makeTexturesOnUnitZero\(state\);/, 'the three ping-pong targets');
+  srcMatch(canvas, /if \(\(needed & ~mMadeFbos\) != 0\)\s*\{\s*makeTexturesOnUnitZero\(state\);/, 'the ping-pong targets, when they are made (OT3-3639)');
+  srcMatch(canvas, /if \(remake\)\s*\{\s*makeTexturesOnUnitZero\(state\);/, 'and the multiview one');
   srcMatch(canvas, /makeTexturesOnUnitZero\(state\);\s*fbo->apply\(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER\);/, "the effects' own targets, each");
+  srcMatch(canvas, /if \(target && !target->getTextureObject\(cid\)\)\s*makeTexturesOnUnitZero\(state\);\s*pass\.mRenderTarget->apply\(/, "OT3-3289: a pass whose target was dropped without a word");
   assert.equal(canvas.match(/= new osg::FrameBufferObject\b/g)?.length, 3, 'a new place that makes a framebuffer needs the call too');
   srcMatch(read('luminancecalculator.cpp'), /if \(!buffer\.mipmappedSceneLuminanceTex->getTextureObject\(state\.getContextID\(\)\)\)\s*PingPongCanvas::makeTexturesOnUnitZero\(state\);\s*buffer\.sceneLumFbo->apply\(/, "eye adaptation's");
 });

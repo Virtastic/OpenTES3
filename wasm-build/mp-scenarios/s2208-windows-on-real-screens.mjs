@@ -3,7 +3,8 @@
 // s2208: PICTURES OF THE WINDOWS ON TWO REAL SCREENS (OT3-2956; docs/graphics-overhaul/interface-on-real-screens.md). For looking at, no verdict on the look.
 //   small  911 x 422 CSS px at ratio 1.5 (a 1366x768 laptop, browser zoom 150 %): the race menu and Options. Right: both whole, with OK and the tabs.
 //   dense  2560 x 1305 at ratio 1.5 (4K at 150 %): a journal page and the inventory, for how soft the text is today.
-// PASS = the four pictures were taken with their window open and the page had that size. The size is set over CDP and the page loaded again, as a
+//   exact  1707 x 870 at ratio 1.5 (a 2560 wide screen at 150 %, 2560.5 pixels): small enough to be drawn pixel by pixel; no soft band in the middle (OT3-1521).
+// PASS = the pictures were taken with their window open and the page had that size. The size is set over CDP and the page loaded again, as a
 // player's page starts in it. SEAMS: ui: opens the windows, quest: writes the journal page. Options is a real click in the main menu.
 // S2208_SCREENS=small takes the first alone. One client, about 4 minutes, estimated. Pictures: harness-out/s2208/.
 // RETAIL DATA + managed peer + TEST_HOOKS; `small` is right only on an engine with 73dc00289. Unrun at commit time.
@@ -27,6 +28,7 @@ export const allowFlatPictures = 'the windows cover the world in these pictures'
 export const SCREENS = {
   small: { width: 911, height: 422, dpr: 1.5, shots: ['ChargenRace', 'options'] },
   dense: { width: 2560, height: 1305, dpr: 1.5, shots: ['Journal', 'Interface'] },
+  exact: { width: 1707, height: 870, dpr: 1.5, shots: ['Journal', 'Interface'] },
 };
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'harness-out', 's2208');
 /** Options covers most of a small screen; a button lit by the mouse is a few hundredths. */
@@ -38,7 +40,7 @@ export default async function run(ctx) {
   mkdirSync(OUT, { recursive: true });
   const names = (process.env.S2208_SCREENS || Object.keys(SCREENS).join(',')).split(',');
   for (const n of names) assert.ok(SCREENS[n], `S2208_SCREENS: "${n}" is none of ${Object.keys(SCREENS).join(', ')}`);
-  const c = await ctx.launchClient('screen', GUI_BOOT_QUERY, { startCell: GUI_CELL });
+  const c = await ctx.launchClient('screen', GUI_BOOT_QUERY, { startCell: GUI_CELL, retail: true, joinTimeoutMs: 420_000 });
   const mode = async () => String(await c.eval('window.omw.state.uiMode||"none"'));
   const until = async (want, ms) => { for (const end = Date.now() + ms; Date.now() < end; await ctx.sleep(250)) if (want(await mode())) return true; return false; };
   /** Options: down the main menu's buttons with the mouse until a click changes the picture and leaves the menu's mode (Options has no mode of its own). */

@@ -42,7 +42,7 @@ export const GLOBAL_DEFINES = {
   waterRefraction: '0', classicFalloff: '1', skyBlending: '0', disableNormals: '1', useGPUShader4: '0',
   glowMap: '0', glowMapUV: '0', // OT3-1170
   normalMapFollowsDiffuse: '0', specularMapFollowsDiffuse: '0', // OT3-1242
-  useOVR_multiview: '0', distorionRTRatio: '0', numViews: '1', particle: '0', particlePointLighting: '1', useGLES: '0', sceneDither: '0', weatherLight: '0',
+  useOVR_multiview: '0', distorionRTRatio: '0', numViews: '1', particle: '0', particlePointLighting: '1', rainPointLighting: '0', useGLES: '0', sceneDither: '0', weatherLight: '0',
   // ShadowManager::getShadowDefines (shadow.cpp): enable shadows = true, number of shadow maps = 1
   // (low; mid and high write 2 since OT3-1048: GLOBAL_DEFINE_SETS below expands both),
   // orthographic hint, normal offset distance 1.0, maximum shadow map distance > 0
@@ -78,6 +78,10 @@ Object.assign(GLOBAL_DEFINES, {
   // OT3-1199: [Shaders] pbr lite = false (settings-default.cfg; renderingmanager.cpp defines pbrLite).
   // The page turns it on per tier (play/index.html TIER.pbr): GLOBAL_DEFINE_SETS expands both.
   pbrLite: '0',
+  // OT3-1238: [Shaders] web dry under roofs = false (?dryroof=1): only the value players have is baked, so ?dryroof=1 plays on
+  // WebGL2. When the look goes on for players this becomes '1', and the WebGPU rebuild needs a place for wetCoverMap first
+  // (rebuildcheck.mjs).
+  dryRoofs: '0',
   // OT3-1188 FL1: [Shaders] web particle clamp = true (settings-default.cfg; renderingmanager.cpp defines
   // webParticleClamp, lib/light/clamp.glsl). ?pclamp=0 is a WebGL2 A/B switch only: the corpus has 1.
   webParticleClamp: '1',
@@ -97,7 +101,7 @@ const normalsRT = () => (normalsRTMemo ??= webSupportsNormalsRT());
 
 export function materialDefines({ maps = { diffuseMap: 0 }, alphaFunc = GL.ALWAYS, additive = false, alphaBlend = false,
   particle = false, simpleLighting = false, soft = false, a2c = false, diffuseParallax = false, parallax = false,
-  reconstructNormalZ = false, particleOcclusion = false, normalFollows = false, specularFollows = false } = {}) {
+  reconstructNormalZ = false, particleOcclusion = false, rainLamps = false, normalFollows = false, specularFollows = false } = {}) {
   const d = {};
   for (const t of TEXTURES) { d[t] = '0'; d[t + 'UV'] = '0'; }
   for (const [t, uv] of Object.entries(maps)) { d[t] = '1'; d[t + 'UV'] = String(uv); }
@@ -118,6 +122,7 @@ export function materialDefines({ maps = { diffuseMap: 0 }, alphaFunc = GL.ALWAY
   }
   d.particle = particle ? '1' : '0';
   if (simpleLighting) d.simpleLighting = '1';
+  if (rainLamps) d.rainPointLighting = '1';
   if (simpleLighting || particle) d.forcePPL = '0';
   d.particleOcclusion = particleOcclusion ? '1' : '0'; // weather particle occlusion = false (default)
   // shadervisitor.cpp sets disableNormals only when reqs.mAlphaBlend && mSupportsNormalsRT, and the
@@ -254,8 +259,8 @@ export const OBJECT_MATERIALS = {
   'particle alpha-tested': { particle: true, alphaBlend: true, alphaFunc: GL.GREATER, soft: true },
   // OT3-249 (WG7): weather particles. sky.cpp gives every precipitation system simpleLighting
   // (the rain, createRain; the NIF snow/ash/blight/... effects, mParticleNode), and particleOcclusion,
-  // whose define is 0 unless [Shaders] weather particle occlusion is on (false by default, and the
-  // page never sets it: shadervisitor.cpp `particleOcclusion && mWeatherParticleOcclusion`). The rain
+  // whose define is 0 unless [Shaders] weather particle occlusion is on (?shelter=1, OT3-1148: the two
+  // `under roofs` entries, rain, and snow with the flakes of a storm (OT3-1305); nothing else asks for it. shadervisitor.cpp `particleOcclusion && mWeatherParticleOcclusion`). The rain
   // is built in code without a soft effect; the NIF effects get one from the loader (soft particles =
   // true on the page). The old entry (particleOcclusion=1, no simpleLighting) matched no system, so
   // rain and weather effects had no module on WebGPU.
@@ -263,7 +268,12 @@ export const OBJECT_MATERIALS = {
   // dropped that leads to a baked key.
   'particle additive dark0+enchant': { maps: { darkMap: 0, glowMap: 1 }, particle: true, alphaBlend: true, additive: true, soft: true },
   'weather particle (rain)': { particle: true, alphaBlend: true, simpleLighting: true },
+  'weather particle (rain), under roofs': { particle: true, alphaBlend: true, simpleLighting: true, particleOcclusion: true },
+  // OT3-1232, ?rainlamps=1: the rain that lamps light, without and with ?shelter=1.
+  'weather particle (rain), lamps': { particle: true, alphaBlend: true, simpleLighting: true, rainLamps: true },
+  'weather particle (rain), lamps, under roofs': { particle: true, alphaBlend: true, simpleLighting: true, rainLamps: true, particleOcclusion: true },
   'weather particle': { particle: true, alphaBlend: true, simpleLighting: true, soft: true },
+  'weather particle, under roofs': { particle: true, alphaBlend: true, simpleLighting: true, soft: true, particleOcclusion: true },
   'weather particle additive': { particle: true, alphaBlend: true, additive: true, simpleLighting: true, soft: true },
   'weather particle alpha-tested': { particle: true, alphaBlend: true, alphaFunc: GL.GREATER, simpleLighting: true, soft: true },
   'simple lighting': { simpleLighting: true },
@@ -297,6 +307,23 @@ export const OBJECT_FOLLOW_MATERIALS = {
   // (high) adds the generated gloss map, which follows too.
   'diffuse+generated normal': { maps: { diffuseMap: 0, normalMap: 1 }, reconstructNormalZ: true, normalFollows: true },
   'diffuse+generated normal+gloss': { maps: { diffuseMap: 0, normalMap: 1, specularMap: 2 }, reconstructNormalZ: true, normalFollows: true, specularFollows: true },
+};
+// OT3-1844: what somebody sees of the looks keycheck.json allowed to be drawn with the nearest key. Read from the retail
+// files: the enchantment glow reaches worn and held items, scrolls, doors, chests and objects that cast (never the body
+// of a creature), so it meets a flame on Hopesfire (Almalexia fights with it) and Trueflame, the steam of the Mace of
+// Aevar Stone-Singer, and the three scrolling gates of the Mortrag Glacier (a spell that opens or locks, Telekinesis).
+// Without its own module the flame lost the glow its blade kept, the steam that and its own bright map, and a gate its glow and its generated relief for as
+// long as it should have glowed. The ice wall of the Halls of Penumbra blends additively and gets a generated relief.
+const GATE = { maps: { diffuseMap: 0 }, alphaBlend: true }, ICE_WALL = { maps: { diffuseMap: 0, normalMap: 1 }, alphaBlend: true, additive: true, reconstructNormalZ: true, normalFollows: true };
+export const SEEN_MATERIALS = { // label: [material, units with a TexMat]
+  'enchanted flame': [{ maps: { diffuseMap: 0, glowMap: 1 }, particle: true, alphaBlend: true, additive: true, soft: true }, ''],
+  'enchanted steam': [{ maps: { diffuseMap: 0, emissiveMap: 1, glowMap: 2 }, particle: true, alphaBlend: true, soft: true }, ''],
+  'glowing gate (UV animated diffuse)': [{ ...GATE, maps: { diffuseMap: 0, glowMap: 1 } }, '0'],
+  'glowing gate+generated normal (UV animated diffuse)': [{ ...GATE, maps: { diffuseMap: 0, normalMap: 1, glowMap: 2 }, reconstructNormalZ: true, normalFollows: true }, '0'],
+  'glowing gate+generated normal+gloss (UV animated diffuse)': [{ ...GATE, maps: { diffuseMap: 0, normalMap: 1, specularMap: 2, glowMap: 3 }, reconstructNormalZ: true, normalFollows: true, specularFollows: true }, '0'],
+  'glowing gate+late generated (UV animated diffuse)': [{ ...GATE, maps: { diffuseMap: 0, specularMap: 1, glowMap: 2 }, reconstructNormalZ: true, specularFollows: true }, '0'],
+  'ice wall+generated normal (UV animated diffuse)': [ICE_WALL, '0'],
+  'ice wall+generated normal+gloss (UV animated diffuse)': [{ ...ICE_WALL, maps: { ...ICE_WALL.maps, specularMap: 2 }, specularFollows: true }, '0'],
 };
 export const OBJECT_TEXMAT_MATERIALS = ['diffuse', 'diffuse+glow', 'alpha-tested', 'alpha-blended', 'alpha-blended+tested', 'additive', 'additive+dark'];
 export function texMatUnits(defines) {
@@ -431,10 +458,17 @@ export function permutations() {
       const d = terrainDefines({ blendMap: true, writeNormals }), id = nextId++;
       const l = `terrain ${layerCount} layers in one pass${writeNormals ? ' (last pass)' : ''}`;
       out.push(['terrain.vert', d, l, [id]], ['terrain_layers.frag', { ...d, layerCount }, l, [id]]);
+      // The same with the normal maps the page makes ([Terrain] web ground one pass). All eight or none: such a key
+      // must never fall back to the one without normalMap (terrain_layers.frag says why).
+      const n = terrainDefines({ normalMap: true, reconstructNormalZ: true, blendMap: true, writeNormals }), nid = nextId++;
+      const nl = `terrain ${layerCount} layers with normal maps in one pass${writeNormals ? ' (last pass)' : ''}`;
+      out.push(['terrain.vert', n, nl, [nid]], ['terrain_layers.frag', { ...n, layerCount }, nl, [nid]]);
     }
   }
   for (const blend of ['0', '1']) program('terrain_composite', { blendMap: blend, ...TERRAIN_TEXMAT }, `terrain composite blendMap=${blend}`); // material.cpp createPasses
   program('sky', { ...STEREO, ...SKY_TEXMAT }, 'sky'); // sky.cpp
+  program('rainsplash', { ...STEREO }, 'rain splashes'); // OT3-1256: sky.cpp createRainSplashes, ?splash=1
+  program('rainfar', { ...STEREO }, 'far rain'); // OT3-1228: sky.cpp createFarRain, ?farrain=1
   program('water', waterDefines(true), 'water refraction'); // water.cpp:744
   program('water', waterDefines(false), 'water no refraction');
   program('water', waterDefines(true, true), 'water refraction realistic (OT3-1306)');
@@ -449,13 +483,18 @@ export function permutations() {
     program('water', waterDefines(r, true, RIPPLE_LAYOUTS[1024], false), `${tag} realistic, sky-only reflection`);
     program('water', waterDefines(r, false, RIPPLE_LAYOUTS[512], false), `${tag}, 512 ripple map (low), sky-only reflection`);
   }
-  // Low only: ?rainlite=1 (OT3-2503) writes rain ripple detail = 1, and ?shore=1 (OT3-2489) the realistic water.
+  // Low: ?rainlite=1 (OT3-2503) writes rain ripple detail = 1, and ?shore=1 (OT3-2489) the realistic water.
   // Low has one shadow map, the dithered scene and no PBR-lite: 8 more fragment shaders.
   const lowSets = (g) => !generatesMaps(g) && g.sceneDither === '1' && g.pbrLite === '0';
   for (const real of [false, true]) for (const rain of ['2', '1']) for (const r of [true, false]) for (const blur of [true, false]) {
     if (!real && rain === '2') continue; // above
     program('water', waterDefines(r, real, RIPPLE_LAYOUTS[512], blur, rain), `water ${r ? 'refraction' : 'no refraction'}${real ? ' realistic' : ''}, 512 ripple map (low)${blur ? '' : ', sky-only reflection'}${rain === '1' ? ', sparse rain' : ''}`);
     for (const e of out.slice(-2)) { e[4] = ''; e[5] = lowSets; }
+  }
+  // OT3-3601: ?rainlite=1 on medium and high, their 1024 map and their two shadow maps.
+  for (const real of [false, true]) for (const r of [true, false]) for (const blur of [true, false]) {
+    program('water', waterDefines(r, real, RIPPLE_LAYOUTS[1024], blur, '1'), `water ${r ? 'refraction' : 'no refraction'}${real ? ' realistic' : ''}${blur ? '' : ', sky-only reflection'}, sparse rain`);
+    for (const e of out.slice(-2)) { e[4] = ''; e[5] = generatesMaps; }
   }
   // shadow casting (mwshadowtechnique.cpp:937-947): one vertex shader, a fragment per alpha func
   const casting = [];
@@ -482,6 +521,8 @@ export function permutations() {
     fsFrag('ripples_simulate.frag', ripple, n === '1024' ? 'ripples simulate' : `ripples simulate ${n}`);
   }
   out.push(['fullscreen_tri.vert', {}, 'fullscreen triangle', fullscreen]);
+  for (const [label, [m, texmat]] of Object.entries(SEEN_MATERIALS)) // OT3-1844
+    program('objects', { ...materialDefines(m), ...(texmat ? { textureMatrixUniforms: texmat } : {}) }, `objects ${label} (OT3-1844)`);
   // what browser captures added (wgsl/captured-keys.txt): the define maps above cannot predict
   // every material a mesh produces (a normal map on UV set 1, a particle system without the soft
   // effect, ...), a ?shaderlog=1 run lists exactly what the engine asked for.
@@ -921,7 +962,26 @@ export function toCorpus(x) {
   };
 }
 
-function main(argv) {
+/** OT3-1189: a setting players have by default whose shader is not in this list ends the bake here, and so does a check
+ *  that breaks (the page's settings lines use something its sandbox lacks). (Imported here: keycheck.mjs imports this file.) */
+export async function mayBake(outPath, { warn = false, load = () => import('./keycheck.mjs') } = {}) {
+  let why = '';
+  try {
+    const { checkAll, report, stopsBake } = await load();
+    const checked = checkAll(), text = report(checked);
+    if (text) console.log(text);
+    if (stopsBake(checked)) why = 'players could ask WebGPU for shaders this list lacks (above)';
+  } catch (e) {
+    const at = /^\s*at .*/m.exec((e && e.stack) || '');
+    why = `the check itself broke, so nothing is known about the list: ${(e && e.message) || e}${at ? ` (${at[0].trim()})` : ''}. Mend wasm-build/webgpu/pagestarts.mjs or keycheck.mjs`;
+  }
+  if (!why) return true;
+  console.error(`KEYCHECK FAILED: ${why}. ${warn ? 'OMW_KEYCHECK=warn: baking all the same.' : 'OMW_KEYCHECK=warn bakes all the same.'}`);
+  if (!warn) rmSync(outPath, { force: true }); // wgsl-bake.mjs must not go on with an older one
+  return warn;
+}
+
+async function main(argv) {
   const a = argv.indexOf('--add-capture');
   if (a >= 0) {
     const f = argv[a + 1];
@@ -932,6 +992,7 @@ function main(argv) {
   }
   const i = argv.indexOf('--out');
   const outPath = i >= 0 ? argv[i + 1] : DEFAULT_HOST_CORPUS;
+  if (!await mayBake(outPath, { warn: process.env.OMW_KEYCHECK === 'warn' })) return 1;
   const x = expandAll();
   for (const fl of x.failed) console.log(`EXPAND FAILED ${fl.label}: ${fl.key}`);
   if (x.log.trim()) console.log(x.log.trim());
@@ -941,4 +1002,4 @@ function main(argv) {
   return x.failed.length ? 1 : 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => { console.error(e); process.exitCode = 1; });

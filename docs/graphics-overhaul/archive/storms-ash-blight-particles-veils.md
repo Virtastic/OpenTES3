@@ -70,6 +70,9 @@ the endgame approach all of the time.
   player, but each puff, once emitted, stays in the air it was born in. Running into the storm, the ash now comes at
   you faster; running with it, it drifts alongside. No GPU cost; 72 particles of CPU work (under 0.01 ms). Keep the
   wind direction as it is (away from Red Mountain).
+  **As written on 2026-12-25 (OT3-1272, `?ashstream=1`, off, not run):** held in the world and no more, the storm falls behind a runner:
+  a puff lives 2.7 to 4 seconds, and with the wind at the back none would be ahead. So a new puff starts farther along the
+  player's way, by an even share of what they walk while it lives, and swells in over half a second (only while they move).
 - **AS2: fade the puffs in and out (all tiers).** Replace `WeatherAlphaOperator`'s constant for these systems with
   `alpha = precipAlpha x smoothstep(0, 0.5, age) x smoothstep(0, 0.6, life - age)`, so a puff swells into view and
   thins away instead of popping. The NIF's size fade stays. Costs nothing.
@@ -80,6 +83,9 @@ the endgame approach all of the time.
   coloured by the fog colour x 0.6 and lit by the sun colour and ambient. N = 600 on mid, 1,500 on high; low keeps the
   vanilla flakes. Fade the streaks within 60 units of the eye (no smears on the lens) and with distance. This is the
   thing that makes the storm feel like weather on the skin. One draw.
+  **As written on 2026-12-25 (OT3-1291, `?grit=1`, off, not run):** not on the GPU but as a second rain that flies sideways: `osgParticle` with
+  the rain's state, so its shader is baked already, and the game's own flake as its picture, black, not a colour of ours. 600 on
+  medium, 1,200 on high. It costs the CPU what as many drops do (estimate: 0.1 to 0.15 ms and 0.2 to 0.3 ms), only in these storms.
 - **AS4: ash veils at mid distance (mid and high).** In the storm weathers only (weighted by the transition), modulate
   the fog density along each view ray by a scrolling, tiling noise: a 128 x 128 x 32 (or 2D, two octaves) noise
   texture generated at startup by us, advected along the storm direction at the wind speed. A post pass (an `.omwfx`

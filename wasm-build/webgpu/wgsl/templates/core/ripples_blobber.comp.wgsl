@@ -9,7 +9,7 @@
 // server/test/webgpu-wgsl.test.ts, with the pinned tools); not yet run in a browser.
 
 struct Params {
-    positions: array<vec3<f32>, 100>, // GLSL vec3 positions[MAX_POSITIONS], stride 16
+    positions: array<vec4<f32>, 100>, // GLSL vec4 positions[MAX_POSITIONS]: xy, radius, strength; stride 16
     positionCount: i32,
     osg_SimulationTime: f32,
     offset: vec2<f32>,
@@ -43,7 +43,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var i = 0; i < count; i++) {
         let wavesize = wavesizeMultiplier * p.positions[i].z;
         let displace = clamp(0.2 * abs(length((p.positions[i].xy + p.offset) - g) / wavesize - 1.0) + 0.8, 0.0, 1.0);
-        color = vec4<f32>(mix(vec2<f32>(-1.0), color.rg, vec2<f32>(displace)), color.ba);
+        color = vec4<f32>(mix(vec2<f32>(-p.positions[i].w), color.rg, vec2<f32>(displace)), color.ba);
     }
 
     textureStore(imageOut, vec2<i32>(gid.xy), color);

@@ -89,18 +89,20 @@ const one = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], lit: ShadowMap = {
 export const noSunMap = { uniforms: { omwSunSpace0: one, omwSunSpace1: one, omwSunReach: [0, 0, 0, 1] }, shadows: { omwSunMap0: lit, omwSunMap1: lit } };
 
 export interface Shot { before: number[][]; after: number[][]; targets: Record<string, number[][]> }
-export interface PassUse { target?: string; scale?: number; format?: string; reads?: Record<string, string> }
+export interface PassUse { target?: string; scale?: number; format?: string; nearest?: boolean; reads?: Record<string, string> } // nearest: the effect says so of the target; else linear
 
 // null: no software GLES (or no python3) on this machine. Throws on a shader that does not compile.
 export async function renderEffect(file: string, use: Record<string, PassUse>, camera: Camera, scene: string,
   uniforms: Record<string, number | number[]>, probes: [number, number][], png?: string,
-  shadows: Record<string, ShadowMap> = {}): Promise<Shot | null> {
+  shadows: Record<string, ShadowMap> = {}, pictures: Record<string, { size: number; scene: string }> = {},
+  sceneSize?: [number, number]): Promise<Shot | null> { // sceneSize: a world with fewer points than the picture (a render scale)
   if (!existsSync(tool)) return null;
   const perms = await import(join(root, 'wasm-build', 'webgpu', 'permutations.mjs'));
   // The flat omw_* uniforms StateUpdater declares, by the names and types of its own table.
   const flat = flatUniforms();
   const passes = perms.assembleTechnique(file, flat).passes.map((p: { name: string; vert: string; frag: string }) => ({ ...p, ...use[p.name] }));
-  const job = { width: camera.width, height: camera.height, scene, uniforms: { ...cameraUniforms(camera), ...uniforms }, passes, probes, png, shadows };
+  const job = { width: camera.width, height: camera.height, scene, ...(sceneSize && { sceneWidth: sceneSize[0], sceneHeight: sceneSize[1] }),
+    uniforms: { ...cameraUniforms(camera), ...(sceneSize && { omw_resolution: sceneSize, omw_rcpResolution: sceneSize.map((n) => 1 / n) }), ...uniforms }, passes, probes, png, shadows, pictures };
   const run = spawnSync('python3', [tool], { input: JSON.stringify(job), encoding: 'utf8', maxBuffer: 1 << 24, timeout: 120_000 });
   if (run.error || run.status === 3) return null;
   if (run.status !== 0) throw new Error(`${file}: ${run.stderr.slice(0, 2000)}`);

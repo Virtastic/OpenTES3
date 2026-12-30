@@ -3,9 +3,12 @@
 #include "weather.hpp"
 
 #include <components/esm/stringrefid.hpp>
+#include <components/debug/debuglog.hpp>
 #include <components/settings/values.hpp>
 
 #include <components/misc/rng.hpp>
+#include <components/sceneutil/teststill.hpp>
+#include <components/sceneutil/webclamps.hpp>
 
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
@@ -14,6 +17,7 @@
 
 #include "../mwbase/environment.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/sharedlightning.hpp"
 #include "../mwmp/torchlight.hpp"
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/world.hpp"
@@ -25,6 +29,7 @@
 #include "../mwrender/renderingmanager.hpp"
 #include "../mwrender/sky.hpp"
 #include "../mwrender/webaerial.hpp"
+#include "../mwrender/webfog.hpp"
 
 #include "cellstore.hpp"
 #include "esmstore.hpp"
@@ -33,7 +38,9 @@
 #include "timeofdaycurve.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <limits>
 
 namespace MWWorld
 {
@@ -60,19 +67,34 @@ namespace MWWorld
             return result;
         }
 
-        osg::Vec3f calculateStormDirection(const std::string& particleEffect)
+        // Sign-safe and finite-safe division.
+        float safeDivide(float numerator, float divisor)
+        {
+            if (divisor != 0.0f)
+                return numerator / divisor;
+
+            float magnitude = numerator != 0.0f ? std::numeric_limits<float>::max() : 0.0f;
+            return std::signbit(numerator) != std::signbit(divisor) ? -magnitude : magnitude;
+        }
+
+        osg::Vec3f calculateStormDirection(const std::string& particleEffect, osg::Vec3f playerPos)
         {
             osg::Vec3f stormDirection = MWWorld::Weather::defaultDirection();
             if (particleEffect == Settings::models().mWeatherashcloud.get()
                 || particleEffect == Settings::models().mWeatherblightcloud.get())
             {
-                osg::Vec3f playerPos = MWMechanics::getPlayer().getRefData().getPosition().asVec3();
                 playerPos.z() = 0;
                 osg::Vec3f redMountainPos = osg::Vec3f(25000.f, 70000.f, 0.f);
                 stormDirection = (playerPos - redMountainPos);
                 stormDirection.normalize();
             }
             return stormDirection;
+        }
+
+        osg::Vec3f calculateStormDirection(const std::string& particleEffect)
+        {
+            return calculateStormDirection(
+                particleEffect, MWMechanics::getPlayer().getRefData().getPosition().asVec3());
         }
     }
 
@@ -254,8 +276,13 @@ namespace MWWorld
         return transitionRatio / mCloudsMaximumPercent;
     }
 
-    float Weather::calculateThunder(const float transitionRatio, const float elapsedSeconds, const bool isPaused)
+    float Weather::calculateThunder(
+        const float transitionRatio, const float elapsedSeconds, const bool isPaused, const ESM::RefId& region)
     {
+#ifdef OMW_TEST_HOOKS
+        if (SceneUtil::TestStill::clock().held()) // OT3-1193: no strike, and the last one is over
+            return mFlashBrightness = 0.f;
+#endif
         // When paused, the flash brightness remains the same and no new strikes can occur.
         if (!isPaused)
         {
@@ -264,10 +291,29 @@ namespace MWWorld
             if (transitionRatio >= mThunderThreshold && mThunderFrequency > 0.0f)
             {
                 flashDecrement(elapsedSeconds);
-                auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-                if (Misc::Rng::rollProbability(prng) <= thunderChance(transitionRatio, elapsedSeconds))
+                if (const std::int64_t now = MWMP::serverClockMs(); now >= 0)
                 {
-                    lightningAndThunder();
+                    // OT3-1693: everybody in one storm has the same strikes at the same moment, as many a minute as before.
+                    const std::string name = region.toString();
+                    MWMP::sharedStrikes(name, mScriptId, thunderChance(transitionRatio, MWMP::sStrikeStepMs / 1000.f), now,
+                        mLastStrikeStep, [&](std::int64_t step, unsigned int distance) {
+#ifdef OMW_TEST_HOOKS // s1611 reads this
+                            Log(Debug::Info) << "[sky] strike step=" << step << " dist=" << distance << " wall="
+                                             << std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                    std::chrono::system_clock::now().time_since_epoch())
+                                                    .count()
+                                             << " region=" << name;
+#else
+                            static_cast<void>(step);
+#endif
+                            lightningAndThunder(distance);
+                        });
+                }
+                else
+                {
+                    auto& prng = MWBase::Environment::get().getWorld()->getPrng();
+                    if (Misc::Rng::rollProbability(prng) <= thunderChance(transitionRatio, elapsedSeconds))
+                        lightningAndThunder(Misc::Rng::rollDice(4, prng));
                 }
             }
             else
@@ -297,14 +343,12 @@ namespace MWWorld
         return ((mThunderFrequency * 10.0f) / 60.0f) * elapsedSeconds * scaleFactor;
     }
 
-    inline void Weather::lightningAndThunder(void)
+    inline void Weather::lightningAndThunder(unsigned int distance)
     {
         // Morrowind seems to vary the intensity of the brightness based on which of the four sound IDs it selects.
         // They appear to go from 0 (brightest, closest) to 3 (faintest, farthest). The value of 0.25 per distance
         // was derived by setting the Flash Decrement to 0.1 and measuring how long each value took to decay to 0.
         // TODO: Determine the distribution of each distance to see if it's evenly weighted.
-        auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-        unsigned int distance = Misc::Rng::rollDice(4, prng);
         // Flash brightness appears additive, since if multiple strikes occur, it takes longer for it to decay to 0.
         mFlashBrightness += 1 - (distance * 0.25f);
         MWBase::Environment::get().getSoundManager()->playSound(mThunderSoundID[distance], 1.0, 1.0);
@@ -386,26 +430,22 @@ namespace MWWorld
 
     MoonModel::MoonModel(float fadeInStart, float fadeInFinish, float fadeOutStart, float fadeOutFinish,
         float axisOffset, float speed, float dailyIncrement, float fadeStartAngle, float fadeEndAngle,
-        float moonShadowEarlyFadeAngle)
+        float moonShadowEarlyFadeAngle, float sunriseHour, float sunsetHour)
+        : mFadeInStart(fadeInStart)
+        , mFadeInFinish(fadeInFinish)
+        , mFadeOutStart(fadeOutStart)
+        , mFadeOutFinish(fadeOutFinish)
+        , mAxisOffset(axisOffset)
+        , mSpeed(speed)
+        , mDailyIncrement(dailyIncrement)
+        , mFadeStartAngle(fadeStartAngle)
+        , mFadeEndAngle(fadeEndAngle)
+        , mMoonShadowEarlyFadeAngle(moonShadowEarlyFadeAngle)
+        , mSunriseHour(sunriseHour)
+        , mSunsetHour(sunsetHour)
     {
-        mFadeInStart = fadeInStart;
-        mFadeInFinish = fadeInFinish;
-        mFadeOutStart = fadeOutStart;
-        mFadeOutFinish = fadeOutFinish;
-        mAxisOffset = axisOffset;
-        mDailyIncrement = dailyIncrement;
-        mFadeStartAngle = fadeStartAngle;
-        mFadeEndAngle = fadeEndAngle;
-        mMoonShadowEarlyFadeAngle = moonShadowEarlyFadeAngle;
-
-        // Morrowind appears to have a minimum speed to avoid situations where the moon can't
-        // complete a full rotation in a single 24-hour period. The reverse-engineered formula is
-        // 180 degrees (full hemisphere) / 23 hours / 15 degrees (1 hour travel at speed 1.0).
-        mSpeed = std::max(speed, (180.0f / 23.0f / 15.0f));
-
-        // Morrowind appears to reduce mDailyIncrement with modulo 24.0f to avoid situations where
-        // the moon would increment more than an entire rotation in a single day.
-        mDailyIncrement = std::fmod(mDailyIncrement, 24.0f);
+        calculateSettings();
+        buildCycle();
     }
 
     MoonModel::MoonModel(const std::string& name)
@@ -419,141 +459,181 @@ namespace MWWorld
         , mFadeStartAngle(Fallback::Map::getFloat("Moons_" + name + "_Fade_Start_Angle"))
         , mFadeEndAngle(Fallback::Map::getFloat("Moons_" + name + "_Fade_End_Angle"))
         , mMoonShadowEarlyFadeAngle(Fallback::Map::getFloat("Moons_" + name + "_Moon_Shadow_Early_Fade_Angle"))
+        , mSunriseHour(Fallback::Map::getFloat("Weather_Sunrise_Time"))
+        , mSunsetHour(Fallback::Map::getFloat("Weather_Sunset_Time"))
     {
-        // Morrowind appears to have a minimum speed to avoid situations where the moon can't
-        // complete a full rotation in a single 24-hour period. The reverse-engineered formula is
-        // 180 degrees (full hemisphere) / 23 hours / 15 degrees (1 hour travel at speed 1.0).
-        mSpeed = std::max(mSpeed, (180.0f / 23.0f / 15.0f));
+        calculateSettings();
+        buildCycle();
+    }
 
-        // Morrowind appears to reduce mDailyIncrement with modulo 24.0f to avoid situations where
+    void MoonModel::calculateSettings()
+    {
+        // Morrowind's moon speed is tied to day length. A shorter day means a faster sun and
+        // (weirdly) a faster moon too. The reverse-engineered formula is
+        // mSpeed * 180 degrees (a full hemisphere) / day length (vanilla is 12 hours).
+        float dayLength = mSunsetHour - mSunriseHour;
+        mDegreesPerHour = safeDivide(mSpeed * 180.0f, dayLength);
+
+        // Morrowind appears to have a minimum speed to avoid situations where the moon can't
+        // complete a full rotation in a single 24-hour period. The minimum is 1 rotation in 23 hours.
+        // Also weirdly, the minimum only applies to moon speeds that aren't literally signed negative.
+        if (!std::signbit(mDegreesPerHour))
+            mDegreesPerHour = std::max(mDegreesPerHour, 180.0f / 23.0f);
+
+        // Morrowind appears to reduce mDailyIncrement with mod 24.0f to avoid situations where
         // the moon would increment more than an entire rotation in a single day.
         mDailyIncrement = std::fmod(mDailyIncrement, 24.0f);
     }
 
-    MWRender::MoonState MoonModel::calculateState(const TimeStamp& gameTime) const
+    void MoonModel::buildCycle()
     {
-        float rotationFromHorizon = angle(gameTime.getDay(), gameTime.getHour());
-        MWRender::MoonState state = { rotationFromHorizon,
-            mAxisOffset, // Reverse engineered from Morrowind's scene graph rotation matrices.
-            phase(gameTime), shadowBlend(rotationFromHorizon),
-            earlyMoonShadowAlpha(rotationFromHorizon) * hourlyAlpha(gameTime.getHour()) };
+        // The moon changes to the next day's rise hour when it's out of sight, so each day depends
+        // on the previous. We calculate an extra cycle to make the cached cycle accurate.
+        constexpr int firstDay = 1 - sDaysPerCycle;
+        float currentRiseHour = riseHour(firstDay);
 
-        return state;
+        for (int day = firstDay + 1; day <= sDaysPerCycle; ++day)
+        {
+            float nextRiseHour = riseHour(day);
+            float handover = handoverHour(currentRiseHour, nextRiseHour);
+
+            if (day >= 1)
+                mCycle[dayOfCycle(day)] = { currentRiseHour, handover };
+
+            if (handover < 24.0f)
+                currentRiseHour = nextRiseHour;
+        }
     }
 
-    inline float MoonModel::angle(int gameDay, float gameHour) const
+    MWRender::MoonState MoonModel::calculateState(const TimeStamp& gameTime) const
+    {
+        const CycleDay& today = mCycle[dayOfCycle(gameTime.getDay())];
+        bool postHandover = gameTime.getHour() >= today.mHandoverHour;
+        float currentRiseHour = postHandover ? mCycle[dayOfCycle(gameTime.getDay() + 1)].mRiseHour : today.mRiseHour;
+        float rotationFromHorizon = angle(gameTime.getHour(), currentRiseHour);
+
+        return { rotationFromHorizon,
+            mAxisOffset, // Reverse engineered from Morrowind's scene graph rotation matrices.
+            phase(gameTime.getDay(), postHandover), shadowBlend(rotationFromHorizon),
+            earlyMoonShadowAlpha(rotationFromHorizon) * hourlyAlpha(gameTime.getHour()) };
+    }
+
+    inline float MoonModel::hoursUntilVisible() const
+    {
+        return safeDivide(mFadeEndAngle - mMoonShadowEarlyFadeAngle, rotation(1.0f));
+    }
+
+    inline float MoonModel::hoursUntilInvisible() const
+    {
+        return safeDivide(180.0f - mFadeEndAngle + mMoonShadowEarlyFadeAngle, rotation(1.0f));
+    }
+
+    inline float MoonModel::hourOfDay(float hours)
+    {
+        float hour = std::fmod(hours, 24.0f);
+        return hour < 0.0f ? hour + 24.0f : hour;
+    }
+
+    inline int MoonModel::dayOfCycle(int gameDay)
+    {
+        // Get the current day's placement in the cycle.
+        int day = (gameDay - 1) % sDaysPerCycle;
+        return day < 0 ? day + sDaysPerCycle : day;
+    }
+
+    float MoonModel::riseHour(int gameDay) const
+    {
+        if (mDailyIncrement == 0.0f)
+            return 0.0f;
+
+        // Skip enough increments that the rise hour maintains a 24-day cycle.
+        float skippedIncrements = (sDaysPerCycle - std::abs(sDaysPerCycle / mDailyIncrement))
+            * std::floor(static_cast<float>(gameDay + sStartIncrements - 1) / sDaysPerCycle);
+        float riseHour = mDailyIncrement * (gameDay + sStartIncrements - 1 - skippedIncrements);
+
+        // We need to wrap the moon's rise hour between about 0,24 or -24,0 depending on daily increment.
+        riseHour = std::fmod(riseHour, 24.0f);
+        if (mDailyIncrement < 0.0f && riseHour > sRiseHourEpsilon)
+            riseHour -= 24.0f;
+
+        if (mDailyIncrement >= 0.0f && riseHour <= sRiseHourEpsilon)
+            riseHour += 24.0f;
+
+        return riseHour;
+    }
+
+    float MoonModel::handoverHour(float prevRiseHour, float nextRiseHour) const
+    {
+        // The handover hour is the point where the moon's rise hour switches to the next day's.
+        // This makes the moon "jump" from one position to another, so Morrowind waits
+        // until the moon is invisible to make the transition.
+
+        // Whether the time elapsed since the rise hour places the moon in an invisible hour range.
+        auto isInvisibleHour = [&](float gameHour, float riseHour) {
+            float travelled = hourOfDay(gameHour - riseHour);
+            return travelled < hoursUntilVisible() || travelled >= hoursUntilInvisible() - sRiseHourEpsilon;
+        };
+
+        // Whether the moon is invisible by alpha or by fade angle at both the old and new positions.
+        auto isInvisible = [&](float gameHour) {
+            bool transparent = hourlyAlpha(gameHour) <= 0.0f;
+            return (transparent || isInvisibleHour(gameHour, prevRiseHour))
+                && (isInvisibleHour(gameHour, nextRiseHour) || (transparent && gameHour < mSunriseHour));
+        };
+
+        // Midnight is the earliest possible invisible time.
+        if (isInvisible(0.0f))
+            return 0.0f;
+
+        // Get the moon fadeout point and both days' invisible times, then find the earliest.
+        // Moon settings can lead to no invisible times, which means no handover.
+        float daytimeFade = mFadeOutFinish - sOneMinute;
+        float prevRiseInvisibleHour = hourOfDay(prevRiseHour + hoursUntilInvisible());
+        float nextRiseInvisibleHour = hourOfDay(nextRiseHour + hoursUntilInvisible());
+
+        float handover = 999.0f; // No handover
+        if (daytimeFade >= 0.0f && isInvisible(daytimeFade))
+            handover = daytimeFade;
+
+        if (isInvisible(prevRiseInvisibleHour))
+            handover = std::min(handover, prevRiseInvisibleHour);
+
+        if (isInvisible(nextRiseInvisibleHour))
+            handover = std::min(handover, nextRiseInvisibleHour);
+
+        return handover;
+    }
+
+    inline float MoonModel::rotation(float hours) const
+    {
+        return mDegreesPerHour * hours;
+    }
+
+    inline float MoonModel::angle(float gameHour, float riseHour) const
     {
         // Morrowind's moons start travel on one side of the horizon (let's call it H-rise) and travel 180 degrees to
         // the opposite horizon (let's call it H-set). Upon reaching H-set, they reset to H-rise until the next moon
         // rise.
 
-        // When calculating the angle of the moon, several cases have to be taken into account:
-        // 1. Moon rises and then sets in one day.
-        // 2. Moon sets and doesn't rise in one day (occurs when the moon rise hour is >= 24).
-        // 3. Moon sets and then rises in one day.
-        float moonRiseHourToday = moonRiseHour(gameDay);
-        float moonRiseAngleToday = 0.0f;
+        // A rise hour past this game hour means the moon rose the day before.
+        float travelled = gameHour - riseHour;
+        if (travelled < 0.0f)
+            travelled += 24.0f;
 
-        if (gameHour < moonRiseHourToday)
-        {
-            // Rise hour increases by mDailyIncrement each day, so yesterday's is easy to calculate
-            float moonRiseHourYesterday = moonRiseHourToday - mDailyIncrement;
-            if (moonRiseHourYesterday < 24.0f)
-            {
-                // Morrowind offsets the increment by -1 when the previous day's visible point crosses into the next
-                // day. The offset lasts from this point until the next 24-day loop starts. To find this point we add
-                // mDailyIncrement to the previous visible point and check the result.
-                float moonShadowEarlyFadeAngle1 = mFadeEndAngle - mMoonShadowEarlyFadeAngle;
-                float timeToVisible = moonShadowEarlyFadeAngle1 / rotation(1.0f);
-                float cycleOffset = moonRiseHourYesterday + timeToVisible > 24.0f ? mDailyIncrement : 0.0f;
-
-                float moonRiseAngleYesterday = rotation(24.0f - (moonRiseHourYesterday + cycleOffset));
-                if (moonRiseAngleYesterday < 180.0f)
-                {
-                    // The moon rose but did not set yesterday, so accumulate yesterday's angle with how much we've
-                    // travelled today.
-                    moonRiseAngleToday = rotation(gameHour) + moonRiseAngleYesterday;
-                }
-            }
-        }
-        else
-        {
-            moonRiseAngleToday = rotation(gameHour - moonRiseHourToday);
-        }
-
-        if (moonRiseAngleToday >= 180.0f)
-        {
-            // The moon set today, reset the angle to the horizon.
-            moonRiseAngleToday = 0.0f;
-        }
-
-        return moonRiseAngleToday;
+        // Absolute value to account for negative non-zero speed moons
+        float rotationFromHorizon = rotation(travelled);
+        return std::abs(rotationFromHorizon) < 180.0f ? rotationFromHorizon : 0.0f;
     }
 
-    inline float MoonModel::moonPhaseHour(int gameDay) const
+    inline MWRender::MoonState::Phase MoonModel::phase(int gameDay, bool postHandover)
     {
-        // Morrowind delays moon phase changes until one of these is true:
-        //   * The moon is invisible at midnight.
-        //   * The moon reached moonShadowEarlyFadeAngle2 one daily increment ago (therefore invisible).
-        if (!isVisible(gameDay, 0.0f))
-            return 0.0f;
-        else
-        {
-            // Calculate the angle at which the moon becomes transparent and the starting angle.
-            float moonShadowEarlyFadeAngle2 = (180.0f - mFadeEndAngle) + mMoonShadowEarlyFadeAngle;
-            float midnightAngle = angle(gameDay, 0.0f);
-
-            // We can assume that moonShadowEarlyFadeAngle2 > midnightAngle, because the opposite
-            // case would make the moon invisible at midnight, which is checked above.
-            return ((moonShadowEarlyFadeAngle2 - midnightAngle) / rotation(1.0f)) + std::max(mDailyIncrement, 0.0f);
-        }
-    }
-
-    inline float MoonModel::moonRiseHour(int gameDay) const
-    {
-        if (mDailyIncrement == 0.0f)
-            return 0.0f;
-
-        // This arises from the start date of 16 Last Seed, 427
-        // TODO: Find an alternate formula that doesn't rely on this day being fixed.
-        constexpr int startDay = 16;
-
-        // This formula finds the number of missed increments necessary to make the rise hour a 24-day loop.
-        // The offset increases on the first day of the loop and is multiplied by the number of completed loops.
-        float incrementOffset = (24.0f - std::abs(24.0f / mDailyIncrement)) * std::floor((gameDay + startDay) / 24.0f);
-
-        // This odd formula arises from the fact that on 16 Last Seed, 17 increments have occurred, meaning
-        // that upon starting a new game, it must only calculate the moon phase as far back as 1 Last Seed.
-        // Note that we don't modulo after adding the latest daily increment because other calculations need to
-        // know if doing so would cause the moon rise to be postponed until the next day (which happens when
-        // the moon rise hour is >= 24 in Morrowind).
-        return mDailyIncrement + std::fmod((gameDay - 1 + startDay - incrementOffset) * mDailyIncrement, 24.0f);
-    }
-
-    inline float MoonModel::rotation(float hours) const
-    {
-        // 15 degrees per hour was reverse engineered from the rotation matrices of the Morrowind scene graph.
-        // Note that this correlates to 360 / 24, which is a full rotation every 24 hours, so speed is a measure
-        // of whole rotations that could be completed in a day.
-        return 15.0f * mSpeed * hours;
-    }
-
-    MWRender::MoonState::Phase MoonModel::phase(const TimeStamp& gameTime) const
-    {
-        // Morrowind starts with a full moon on 16 Last Seed and then begins to wane 17 Last Seed, working on 3 day
+        // Morrowind starts with a full moon on 16 Last Seed and then begins to wane 17 Last Seed, working on a 3 day
         // phase cycle.
 
-        // If the moon didn't rise yet today, use yesterday's moon phase.
-        if (gameTime.getHour() < moonPhaseHour(gameTime.getDay()))
-            return static_cast<MWRender::MoonState::Phase>((gameTime.getDay() / 3) % 8);
-        else
-            return static_cast<MWRender::MoonState::Phase>(((gameTime.getDay() + 1) / 3) % 8);
-    }
+        // The phase changes when the active rise hour changes.
+        int phaseDay = postHandover ? gameDay + 1 : gameDay;
 
-    inline bool MoonModel::isVisible(int gameDay, float gameHour) const
-    {
-        // Moons are "visible" when their alpha value is non-zero.
-        return hourlyAlpha(gameHour) > 0.f && earlyMoonShadowAlpha(angle(gameDay, gameHour)) > 0.f;
+        return static_cast<MWRender::MoonState::Phase>((phaseDay / sDaysPerPhase) % sPhasesPerCycle);
     }
 
     inline float MoonModel::shadowBlend(float angle) const
@@ -581,9 +661,9 @@ namespace MWWorld
 
     inline float MoonModel::hourlyAlpha(float gameHour) const
     {
-        // Morrowind culls the moon one minute before mFadeOutFinish
-        constexpr float oneMinute = 0.0167f;
-        float adjustedFadeOutFinish = mFadeOutFinish - oneMinute;
+        // Morrowind culls the moon one minute before mFadeOutFinish, but only when the moon has
+        // a transparent hour range. If #2 below is <= 0, the early minute is skipped.
+        float adjustedFadeOutFinish = mFadeInStart > mFadeOutFinish ? mFadeOutFinish - sOneMinute : mFadeOutFinish;
 
         // The Fade Out Start / Finish and Fade In Start / Finish describe the hours at which the moon
         // appears and disappears.
@@ -604,6 +684,11 @@ namespace MWWorld
 
     inline float MoonModel::earlyMoonShadowAlpha(float angle) const
     {
+        // A moon at the horizon has either not yet risen or has finished its arc.
+        // A negative moonShadowEarlyFadeAngle1 keeps the horizon permanently lit.
+        if (angle <= 0.0f && mFadeEndAngle >= mMoonShadowEarlyFadeAngle)
+            return 0.0f;
+
         // The Moon Shadow Early Fade Angle describes an arc relative to Fade End Angle.
         // Depending on the current angle, the following values describe how transparent the moon is.
         // 1. From Moon Shadow Early Fade Angle 1 to Fade End Angle 1 (during moon rise): 0..1
@@ -813,6 +898,10 @@ namespace MWWorld
         float targetSpeed = std::min(8.0f * mWeatherSettings[weatherId].mWindSpeed, 70.f);
         if (currentSpeed == 0.f)
             currentSpeed = targetSpeed;
+#ifdef OMW_TEST_HOOKS
+        if (SceneUtil::TestStill::clock().held()) // OT3-1193: the rain falls along the wind
+            return targetSpeed;
+#endif
 
         float multiplier = mWeatherSettings[weatherId].mRainEffect.empty() ? 1.f : 0.5f;
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
@@ -916,9 +1005,18 @@ namespace MWWorld
 
             // Hardcoded constant from Morrowind
             const osg::Vec3f sunDir(-400.f * orbit, 75.f, -100.f);
-            mRendering.setSunDirection(sunDir);
+            // OT3-3778. Not without web low sky: from the sky a moonless night has three quarters of the light, whatever the hour, and
+            // the evening would sink to the original's and rise again.
+            const bool lowNight = isNight && Settings::shaders().mWebLowNight && Settings::shaders().mWebLowSky
+                && Settings::shaders().mWeatherLight;
+            mRendering.setSunDirection(sunDir,
+                lowNight ? NightLight::handover(time.getHour(), mSunriseTime, mTimeSettings.mNightStart) : 0.f);
             mRendering.setNight(isNight);
             night = isNight;
+            // OT3-3619. The share from the sky is the weather light's (skylight.glsl): without it there is none to turn down.
+            mRendering.setSkyShare(Settings::shaders().mWebLowSky && Settings::shaders().mWeatherLight
+                    ? NightLight::skyOfHour(orbit)
+                    : NightLight::sSkyShare);
         }
 
         float underwaterFog = mUnderwaterFog.getValue(time.getHour(), mTimeSettings, "Fog");
@@ -937,8 +1035,9 @@ namespace MWWorld
         mRendering.getSkyManager()->setMasserState(mMasser.calculateState(time));
         mRendering.getSkyManager()->setSecundaState(mSecunda.calculateState(time));
 
+        mRendering.setOriginalFog(mResult.mOriginalFog, mResult.mOriginalFogDepth); // OT3-3696
         mRendering.configureFog(
-            mResult.mFogDepth, underwaterFog, mResult.mDLFogFactor, mResult.mDLFogOffset / 100.0f, mResult.mFogColor);
+            mResult.mFogDepth, underwaterFog, mResult.mDLFogFactor, mResult.mDLFogOffset / 100.0f, mResult.mFogColor, mResult.mAerialHeight);
         mRendering.configureAerialHaze(mResult.mFogDepthRatio, mResult.mAerialHeight); // OT3-1186
         mRendering.setAmbientColour(mResult.mAmbientColor);
         mRendering.setSunColour(mResult.mSunColor, mResult.mSunColor, mResult.mGlareView * glareFade);
@@ -954,12 +1053,16 @@ namespace MWWorld
                 const MWRender::MoonState masser = mMasser.calculateState(time);
                 const NightLight::Light light = NightLight::fromMoon(masser.mRotationFromHorizon,
                     masser.mRotationFromNorth, masser.mMoonAlpha, static_cast<int>(masser.mPhase));
-                directness *= light.mDirectness;
-                mRendering.setMoonLight(
-                    osg::Vec3f(light.mX, light.mY, light.mZ), directness, mResult.mGlareView);
+                const float shine = directness * light.mDirectness;
+                // OT3-3617. The share from the sky is the weather light's (skylight.glsl): without it there is none to give.
+                const bool soft = Settings::shaders().mWebMoonSoft && Settings::shaders().mWeatherLight;
+                directness = soft ? shine * NightLight::sSoftBeam : shine;
+                mRendering.setMoonLight(osg::Vec3f(light.mX, light.mY, light.mZ),
+                    osg::Vec3f(light.mBesideX, light.mBesideY, 0.f), directness, shine, mResult.mGlareView);
             }
         }
         mRendering.setSunDirectness(directness); // OT3-1187
+        mRendering.setSkyCurve(mResult.mSkyColor, mResult.mGlareView, glareFade); // OT3-1209
 
         mRendering.getSkyManager()->setWeather(mResult);
 
@@ -1091,6 +1194,16 @@ namespace MWWorld
                 + t * mWeatherSettings[mNextWeather].mGlareView;
         }
         return mWeatherSettings[mCurrentWeather].mGlareView;
+    }
+
+    std::optional<osg::Vec3f> WeatherManager::getStormDirectionIn(
+        const ESM::RefId& region, const osg::Vec3f& position) const
+    {
+        const auto it = mToldWeather.find(region);
+        if (it == mToldWeather.end() || it->second < 0 || static_cast<size_t>(it->second) >= mWeatherSettings.size()
+            || !mWeatherSettings[it->second].mIsStorm)
+            return std::nullopt;
+        return calculateStormDirection(mWeatherSettings[it->second].mParticleEffect, position);
     }
 
     float WeatherManager::getSunVisibilityIn(const ESM::RefId& region) const
@@ -1312,9 +1425,11 @@ namespace MWWorld
             mNextWeather = weatherID;
             mTransitionFactor = 1.0f;
         }
-        else if (inTransition() && (weatherID != mNextWeather))
+        else if (inTransition())
         {
-            mQueuedWeather = weatherID;
+            // OT3-3780: the last one asked for is the one that stays. Asked for again while it is already on its way, it
+            // left the other one queued behind it: over a region's border, back and over again ended under the neighbour's sky.
+            mQueuedWeather = weatherID != mNextWeather ? weatherID : invalidWeatherID;
         }
     }
 
@@ -1325,17 +1440,21 @@ namespace MWWorld
         if (!inTransition())
         {
             calculateResult(mCurrentWeather, gameHour);
-            flash = mWeatherSettings[mCurrentWeather].calculateThunder(1.0f, elapsedSeconds, isPaused);
+            flash = mWeatherSettings[mCurrentWeather].calculateThunder(1.0f, elapsedSeconds, isPaused, mCurrentRegion);
         }
         else
         {
             calculateTransitionResult(1 - mTransitionFactor, gameHour);
             float currentFlash
-                = mWeatherSettings[mCurrentWeather].calculateThunder(mTransitionFactor, elapsedSeconds, isPaused);
+                = mWeatherSettings[mCurrentWeather].calculateThunder(
+                    mTransitionFactor, elapsedSeconds, isPaused, mCurrentRegion);
             float nextFlash
-                = mWeatherSettings[mNextWeather].calculateThunder(1 - mTransitionFactor, elapsedSeconds, isPaused);
+                = mWeatherSettings[mNextWeather].calculateThunder(
+                    1 - mTransitionFactor, elapsedSeconds, isPaused, mCurrentRegion);
             flash = currentFlash + nextFlash;
         }
+        if (Settings::game().mWebCalmLightning) // OT3-1263
+            flash = mCalmFlash.next(flash, isPaused ? 0.f : elapsedSeconds);
         osg::Vec4f flashColor(flash, flash, flash, 0.0f);
 
         mResult.mFogColor += flashColor;
@@ -1381,10 +1500,18 @@ namespace MWWorld
             const float dayDepth = current.mLandFogDepth.getDayValue();
             mResult.mFogDepthRatio = dayDepth > 0.f ? mResult.mFogDepth / dayDepth : 1.f;
             mResult.mAerialHeight = MWRender::WebAerial::heightForWeather(weatherID);
+            mResult.mOriginalFog = MWRender::WebFog::nearerThanOriginal(weatherID);
+            mResult.mOriginalFogDepth = MWRender::WebFog::originalDepth(weatherID, mResult.mFogDepth, dayDepth);
         }
         mResult.mFogColor = current.mFogColor.getValue(gameHour, mTimeSettings, "Fog");
         mResult.mAmbientColor = current.mAmbientColor.getValue(gameHour, mTimeSettings, "Ambient");
         mResult.mSunColor = current.mSunColor.getValue(gameHour, mTimeSettings, "Sun");
+        {
+            const osg::Vec4f day = current.mAmbientColor.getDayValue() + current.mSunColor.getDayValue();
+            for (int i = 0; i < 3; ++i)
+                mResult.mShareOfDay[i]
+                    = SceneUtil::WebClamps::shareOfDay(mResult.mAmbientColor[i] + mResult.mSunColor[i], day[i]);
+        }
         mResult.mSkyColor = current.mSkyColor.getValue(gameHour, mTimeSettings, "Sky");
         mResult.mNightFade = mNightFade.getValue(gameHour, mTimeSettings, "Stars");
         mResult.mDLFogFactor = current.mDL.FogFactor;
@@ -1448,6 +1575,7 @@ namespace MWWorld
 
         mResult.mFogColor = lerp(current.mFogColor, other.mFogColor, factor);
         mResult.mSunColor = lerp(current.mSunColor, other.mSunColor, factor);
+        mResult.mShareOfDay = lerp(current.mShareOfDay, other.mShareOfDay, factor);
         mResult.mSkyColor = lerp(current.mSkyColor, other.mSkyColor, factor);
 
         mResult.mAmbientColor = lerp(current.mAmbientColor, other.mAmbientColor, factor);
@@ -1456,6 +1584,8 @@ namespace MWWorld
         mResult.mDLFogFactor = lerp(current.mDLFogFactor, other.mDLFogFactor, factor);
         mResult.mFogDepthRatio = lerp(current.mFogDepthRatio, other.mFogDepthRatio, factor);
         mResult.mAerialHeight = lerp(current.mAerialHeight, other.mAerialHeight, factor);
+        mResult.mOriginalFog = lerp(current.mOriginalFog, other.mOriginalFog, factor);
+        mResult.mOriginalFogDepth = lerp(current.mOriginalFogDepth, other.mOriginalFogDepth, factor);
         mResult.mDLFogOffset = lerp(current.mDLFogOffset, other.mDLFogOffset, factor);
 
         mResult.mCurrentWindSpeed = calculateWindSpeed(mCurrentWeather, mCurrentWindSpeed);
@@ -1505,6 +1635,15 @@ namespace MWWorld
             mResult.mRainMinHeight = other.mRainMinHeight;
             mResult.mRainMaxHeight = other.mRainMaxHeight;
             mResult.mRainMaxRaindrops = other.mRainMaxRaindrops;
+        }
+
+        // OT3-3385: rain that turns into a thunderstorm goes on. It thinned out to nothing halfway and came again.
+        if (current.mRainEffect == other.mRainEffect && current.mParticleEffect == other.mParticleEffect
+            && !(current.mRainEffect.empty() && current.mParticleEffect.empty()))
+        {
+            mResult.mPrecipitationAlpha = 1.f;
+            // Its sound only dips while the quiet loop gives way to the loud one: full rain fell in silence.
+            mResult.mAmbientSoundVolume = std::max(mResult.mAmbientSoundVolume, 0.5f);
         }
     }
 }

@@ -10,7 +10,7 @@ alwaysRunDescription: |
 
 toggleSneak: "Toggle Sneak"
 toggleSneakDescription: |
-    This setting makes the Sneak key (bound to Ctrl by default) toggle sneaking instead of having to be held down to sneak.
+    This setting makes the Sneak key toggle sneaking instead of having to be held down to sneak.
     Players that spend significant time sneaking may find the character easier to control with this option enabled.
 
 smoothControllerMovement: "Smooth Controller Movement"

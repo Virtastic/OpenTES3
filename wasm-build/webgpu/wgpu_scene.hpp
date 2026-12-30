@@ -260,6 +260,12 @@ namespace OmwWgpu
             ReflectedUniform uniform; // and how it is packed (copies: no program needs to outlive it)
             omw::wg::uniforms::MemberLayout layout;
             bool unpacked = false;
+            // OT3-3491: a value no uniform holds (the remapped projection: no `source`) is kept here. The
+            // bridge's buffer is another camera's by the time the block is written, and `value.floats` is not
+            // to be read then: floats() (no pointer into this: the struct is copied, rejoinShared).
+            bool held = false;
+            float own[16] = {};
+            const float* floats() const { return held ? own : value.floats; }
         };
         bool valid = false;
         std::uint32_t layoutId = 0, size = 0;
@@ -278,6 +284,10 @@ namespace OmwWgpu
         {
             Source& s = sources[i];
             s.value = v;
+            s.held = !v.source && v.floats && v.count <= 16;
+            if (s.held)
+                for (std::size_t f = 0; f < v.count; ++f)
+                    s.own[f] = v.floats[f];
             omw::wg::perf::ValueIdent now{ v.source, v.version };
             if (!v.source)
                 now = omw::wg::perf::ValueIdent{ nullptr, v.token };
@@ -478,6 +488,8 @@ namespace OmwWgpu
         }
     };
 
+    struct GenAccess;
+
     struct FrameStats
     {
         std::uint64_t draws = 0, skipped = 0, passes = 0;
@@ -499,6 +511,8 @@ namespace OmwWgpu
         bool beginFrame(std::uint64_t frameNumber);
         void endFrame();
         bool inFrame() const;
+        // OT3-3339: starts up to `most` of the prepared pipelines outside a frame, before the engine's main(). How many.
+        std::size_t prepare(std::size_t most);
         // OT3-2084: draws skipped so far whose pipeline is still compiling and will land (it only grows).
         std::uint64_t waitingDraws() const;
         // Finding 829: the last frame left such a draw out.
@@ -573,8 +587,13 @@ namespace OmwWgpu
         // Ends the open pass and resolves the multisampled depth into the sampled one (once a frame).
         void resolvePostDepth();
         // Ends the open pass and copies the scene colour to the canvas (encodeBlit): post off, every
-        // technique masked, or an omwfx module missing. False without post targets.
-        bool presentPostScene();
+        // technique masked, or an omwfx module missing. False without post targets. OT3-3672: `target` (a wg_post
+        // Target) copies a ping-pong target instead, the picture whose edges are smooth already.
+        bool presentPostScene(int target = omw::wg::post::Scene);
+        // OT3-3672: the post targets have another size than the canvas.
+        bool postSceneScaled() const;
+        // OT3-3639: makes the ping-pong textures of `mask` (wg_post workMask) that are not there yet, before the chain's passes.
+        void ensurePostWork(unsigned mask);
         // A post target (or the neutral 1x1) as a bindable source / colour attachment; null for
         // UnitSource::State and ::White (and Normals when there is no normals target).
         const TextureSource* postTexture(omw::wg::post::UnitSource source);
@@ -584,6 +603,9 @@ namespace OmwWgpu
         // WG7 (OT3-249): the occlusion results whose readback finished since the last call (per
         // QueryGeometry and camera: cells with a sample passing / cells queried).
         std::vector<OcclusionResult> takeOcclusionResults();
+
+        // OT3-2587: the new path's door (wgpu_scene_gen.hpp); null until somebody made it (?wgen=1 alone does).
+        GenAccess* gen(bool make = false);
 
         // The OSG object at `id` is going away: drop what is cached for it.
         void forgetObject(const void* id);

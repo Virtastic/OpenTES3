@@ -58,8 +58,16 @@ namespace Shader
             mPbrPainted = painted;
         }
 
-        /// OT3-2213: a state set whose diffuse texture is in materials.yaml's `grain` gets selfGrain = 1.
-        void setSelfGrain(bool on) { mSelfGrain = on; }
+        /// OT3-2213: a state set whose diffuse texture is in materials.yaml's `grain` gets selfGrain = `amount`.
+        void setSelfGrain(bool on, float amount)
+        {
+            mSelfGrain = on;
+            mGrainAmount = amount;
+        }
+
+        /// OT3-1264: with PBR-lite, a state set whose diffuse texture is falling water (sceneutil/whitewater.hpp) gets
+        /// whiteWater, matF0 and matParams of water.
+        void setWhiteWater(bool on) { mWhiteWater = on; }
 
         void apply(osg::Node& node) override;
 
@@ -89,6 +97,8 @@ namespace Shader
         bool mPbrLite = false;
         bool mPbrPainted = true;
         bool mSelfGrain = false;
+        bool mWhiteWater = false;
+        float mGrainAmount = 1.f;
 
         ShaderManager& mShaderManager;
         Resource::ImageManager& mImageManager;
@@ -118,6 +128,7 @@ namespace Shader
 
             GLenum mAlphaFunc;
             float mAlphaRef;
+            bool mWasBlended = false; // OT3-3651: cut out by a mesh fix, blended in the file
             bool mAlphaBlend;
 
             bool mBlendFuncOverridden;
@@ -139,6 +150,7 @@ namespace Shader
             bool mSoftParticles;
 
             bool mGrain = false; // OT3-2213: what selfGrain is here, set on this node or above it
+            float mWhiteWater = 0.f; // OT3-1264: as mGrain, for whiteWater
 
             // the Node that requested these requirements
             osg::Node* mNode;

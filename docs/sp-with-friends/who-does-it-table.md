@@ -76,7 +76,7 @@ was played for this table. Spells, effect by effect: [magic-table.md](magic-tabl
 | The first moment in a cell | nobody is marked as the simulator's yet: the page asks "does somebody simulate this world" instead (1467, 1433) | run |
 | A swing half done at the handover | ended with the handover (1785) | run |
 | A creature that follows over a border | stays the simulator's: there is one simulator for the whole world | read |
-| The simulator gone | the page rules the player's own body: it takes falls, breath and wear itself. It also moves the NPCs, and whoever fought hurt the player for real while the player's blows at them did nothing: **1789**. Now neither hurts the other | run |
+| The simulator gone | the page rules the player's own body: it takes falls, breath and wear itself. It also moves the NPCs, and whoever fought hurt the player for real while the player's blows at them did nothing: **1789**. Now neither hurts the other, by spell either and in no cell entered meanwhile (**2139**); the page makes no creature of its own (**2138**) | run |
 | The line gone | the same; every copy ends its fight (1904) | run |
 | The simulator back | effects go back on the body with the time they had run (865), wounds and quarrels of the NPCs too (862, 863, 864) | run |
 

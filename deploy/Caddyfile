@@ -128,7 +128,7 @@
 	# like the pages that link it; a theme change must not wait out a browser cache.
 	# /gpu-pipelines.txt (finding 830) keeps its name too: a release replaces it.
 	@html {
-		path / /join /import-save *.html *.js *.mjs /ui/* /gpu-pipelines.txt
+		path / /join /import-save *.html *.js *.mjs /ui/* /gpu-pipelines.txt /gen-wgsl.txt
 		not path /e/* /demo/* /admin/* /mwdata/*
 	}
 	header @html Cache-Control "no-cache"

@@ -52,6 +52,7 @@ namespace MWMechanics
         bool mMurdered = false;
         int mFriendlyHits = 0;
         bool mTalkedTo = false;
+        bool mBodyNotOurs = false;
         bool mAlarmed = false;
         bool mAttacked = false;
         bool mKnockdown = false;
@@ -208,7 +209,13 @@ namespace MWMechanics
         bool hasTalkedToPlayer() const;
         ///< Has this creature talked with the player before?
 
-        void talkedToPlayer();
+        void talkedToPlayer(bool talked = true);
+        ///< false (finding 2272): the server refused the first line as said too early; it was no talk.
+
+        bool isBodyNotOurs() const;
+        void setBodyNotOurs(bool value);
+        ///< OT3-2641: the server refused this player the search of this body: the container window shows nothing
+        /// on it. It keeps what it wears. Ends with this death (resurrect).
 
         bool isAlarmed() const;
         void setAlarmed(bool alarmed);

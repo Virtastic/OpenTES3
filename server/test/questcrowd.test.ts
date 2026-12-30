@@ -49,10 +49,10 @@ const skip = !MW ? 'no retail data' : !tables ? 'no OMW_TEST_TABLES' : !existsSy
 test('questcrowd: eight bots and three rivals around three plans', { skip, timeout: 600_000 }, async () => {
   const libs = await loadLibs(), files = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(MW!, f)), built = libs.plans.buildPlans(files, {});
   const plans = (built.plans as Plans).filter((p) => ['a1_1_findspymaster', 'fg_beneranbounty', 'mg_flowers'].includes(p.id.toLowerCase()));
-  const [r] = await play({ libs, dataDir: MW!, tables: tables!, all: built.plans, plans, cells: built.cells, foot: libs.foot.footprints(built.plans, files), bots: 8, rivals: 3, modes: ['solo'], seats: 3, minutes: 3, out: tmpDataDir() });
+  const [r] = await play({ libs, dataDir: MW!, tables: tables!, all: built.plans, plans, cells: built.cells, foot: libs.foot.footprints(built.plans, files), bots: 8, rivals: 3, modes: ['solo'], seats: 3, minutes: 3, least: 50, out: tmpDataDir() });
   assert.deepEqual([...r!.stopped], []);
   assert.equal(r!.done.size, 3);
   assert.deepEqual(r!.faults, []);
-  assert.match(r!.did, /the crowd: .*talks \d/); // not hops: one a minute each (swarm.ts MIX), and these three plans can end before the first
+  assert.match(r!.did, /the crowd: .*talks \d/); // each talks every 45 s (swarm.ts MIX), the three plans take 5 s: hence `least`. Not hops: one a minute
   for (const act of ['talk', 'gone', 'kill']) assert.match(r!.did, new RegExp(`the rivals: .*\\b${act} \\d`), `a rival did ${act}`);
 });

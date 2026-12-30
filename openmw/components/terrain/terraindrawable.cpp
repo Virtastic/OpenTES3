@@ -5,7 +5,9 @@
 #include <osg/ClusterCullingCallback>
 #include <osgUtil/CullVisitor>
 
+#include <components/misc/constants.hpp>
 #include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/wgen.hpp>
 
 #include "compositemaprenderer.hpp"
 
@@ -34,6 +36,16 @@ namespace Terrain
     {
     }
 
+    // As a node that carries the claimed bit alone is passed over: in the one walk that has the bit off its mask, and only while
+    // the new path draws. Asked for claimed chunks only.
+    static bool drawnByNewPath(osgUtil::CullVisitor& cv)
+    {
+        const auto* wgen = SceneUtil::WGen::hooks();
+        const unsigned int claimed = wgen ? wgen->claimedMask() : 0;
+        return claimed != 0 && (cv.getTraversalMask() & claimed) == 0 && cv.getCurrentCamera()
+            && cv.getCurrentCamera()->getName() == Constants::SceneCamera;
+    }
+
     void TerrainDrawable::accept(osg::NodeVisitor& nv)
     {
         if (nv.getVisitorType() != osg::NodeVisitor::CULL_VISITOR)
@@ -42,6 +54,8 @@ namespace Terrain
         }
         else if (nv.validNodeMask(*this))
         {
+            if (mClaimed && drawnByNewPath(*static_cast<osgUtil::CullVisitor*>(&nv)))
+                return;
             nv.pushOntoNodePath(this);
 #ifdef OMW_WEBGPU
             WebGpu::onCull(*this);
@@ -166,7 +180,7 @@ namespace Terrain
             mWaterBoundingBox.xMin() = std::max(bb.xMin(), mWaterBoundingBox.xMin() - margin);
             mWaterBoundingBox.yMin() = std::max(bb.yMin(), mWaterBoundingBox.yMin() - margin);
             mWaterBoundingBox.xMax() = std::min(bb.xMax(), mWaterBoundingBox.xMax() + margin);
-            mWaterBoundingBox.xMax() = std::min(bb.xMax(), mWaterBoundingBox.xMax() + margin);
+            mWaterBoundingBox.yMax() = std::min(bb.yMax(), mWaterBoundingBox.yMax() + margin);
         }
     }
 

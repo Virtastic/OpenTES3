@@ -28,12 +28,16 @@ function onDisk(dir: string, look: Record<string, (rows: Record<string, unknown>
   return out;
 }
 
-for (const kind of ['a townsman everybody shares', 'a townsman of the killer\'s own fight'] as const) {
+const QUESTS = { [GROUP_CELL]: { 'c:50:0': { // the scanner's number of the file, the server makes 1 of it
+  id: 'townsman', stages: ['hunt:10'] } } };
+for (const kind of ['a townsman everybody shares', 'a townsman of the killer\'s own fight', 'a townsman of a quest', 'a townsman the killer\'s quest has shown'] as const) {
   test(`the credit for ${kind} is on disk no later than the body`, async (t) => {
-    const w = await groupWorld(t);
+    const own = kind !== 'a townsman everybody shares'; // the body is a fact of the killer's
+    const w = await groupWorld(t, {}, kind.includes('quest') ? QUESTS : undefined);
     const a = await w.join('Avis');
+    if (kind.endsWith('shown')) assert.equal(w.server.phaseFacts.set(a.charId, GROUP_CELL, 'c:50:1', { t: 'enabled' }), true);
     let phase: string | undefined;
-    if (kind !== 'a townsman everybody shares') {
+    if (kind.endsWith('fight')) {
       w.blow(a);
       await until(() => w.server.forks.all().length === 1, 'the fight');
       phase = w.server.forks.all()[0]!.phase;
@@ -48,12 +52,13 @@ for (const kind of ['a townsman everybody shares', 'a townsman of the killer\'s 
       const d = onDisk(dir, {
         credit: (r) => r.some((x) => /"kills":\{[^}]*"townsman":1/.test(String(x['doc']))),
         body: (r) => r.some((x) => /"dead"/.test(String(x['doc']))),
-      }, { credit: 'SELECT doc FROM players', body: phase !== undefined ? 'SELECT facts AS doc FROM player_facts' : 'SELECT doc FROM cells' });
+      }, { credit: 'SELECT doc FROM players', body: own ? 'SELECT facts AS doc FROM player_facts' : 'SELECT doc FROM cells' });
       seen.push(`${Date.now() - t0}ms ${d['credit'] ? 'credit' : '-'} ${d['body'] ? 'body' : '-'}`);
       assert.ok(!(d['body'] && !d['credit']), `the body without the credit: ${seen.join(', ')}`);
       if (d['body'] && d['credit']) break;
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.match(seen.at(-1)!, /credit/, `never written: ${seen.join(', ')}`);
+    if (kind.includes('quest')) assert.match(seen.at(-1)!, /body/, `his death is no fact of theirs: ${seen.join(', ')}`);
   });
 }

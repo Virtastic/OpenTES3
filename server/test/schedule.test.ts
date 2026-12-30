@@ -2,10 +2,12 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Schedule, type ScheduledKind } from '../src/core/schedule';
+import { isMotdClear } from '../src/core/admin';
+import { srcMatch } from './srcassert';
 
 test('schedule: fires when due, persists, cancels', () => {
   const dir = tmpDir('sched-');
@@ -27,5 +29,8 @@ test('schedule: fires when due, persists, cancels', () => {
   b.tick(now + 600_000); // late after downtime still fires, once
   b.tick(now + 600_000);
   assert.deepEqual(fired, [['say', 'restart in 1 min'], ['motd', 'Back soon']]);
+  // OT3-3243: a scheduled "motd clear" takes the message away; it was set to "clear" and said to everybody.
+  assert.deepEqual(['clear', 'Clear', 'clear skies', ''].map(isMotdClear), [true, true, false, false]);
+  srcMatch(readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8'), /const clear = isMotdClear\(text\);[^\n]*\n\s*motd = clear \? '' : text;\n\s*config\.server\.motd = motd;\n\s*if \(clear\) return;/);
   assert.equal(b.list().length, 0);
 });

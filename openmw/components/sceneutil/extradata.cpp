@@ -16,7 +16,7 @@ namespace SceneUtil
 
         stateset->addUniform(new osg::Uniform("particleSize", config.mSize));
         stateset->addUniform(new osg::Uniform("particleFade", config.mFalloff));
-        stateset->addUniform(new osg::Uniform("softFalloffDepth", config.mFalloffDepth));
+        stateset->addUniform(new osg::Uniform("softFalloffDepth", config.mByAngle ? config.mFalloffDepth : -config.mFalloffDepth));
         stateset->setAttributeAndModes(depth, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
 
         node.setUserValue(Misc::OsgUserValues::sXSoftEffect, true);

@@ -8,7 +8,11 @@
 
 uniform vec4 matF0;         // f0 rgb, glass (0/1)
 uniform vec4 matParams;     // roughness (grit floor, painted bump in), metal, painted scale, wet (0/1)
-uniform vec4 pbrState;      // ambient specular on, wetness 0..1, glass light-through on, unused
+// Guard: pbrlite_brdf.glsl reads it too, and on the web both end in one merged shader.
+#ifndef OMW_PBR_STATE
+#define OMW_PBR_STATE
+uniform vec4 pbrState;      // ambient specular on (above 0) and dull edges (pbrDullEdge), wetness 0..1, glass light-through on, dry under roofs on (OT3-1238) and the ground under trees mirrors no sky (pbrOpenSky)
+#endif
 uniform vec3 pbrEnvSky;     // OT3-1208 hemisphere: sky, horizon, ground
 uniform vec3 pbrEnvHorizon;
 uniform vec3 pbrEnvGround;
@@ -41,6 +45,14 @@ vec3 pbrF0(vec3 albedo)
     float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
     vec3 tinted = min(matF0.x * albedo / max(luma, 0.05), vec3(1.0));
     return mix(matF0.xyz, tinted, step(0.001, matParams.y));
+}
+
+// OT3-1278 (?wetshade=1): under a tree the ground mirrors the crown, not the open sky: its sky highlight, strong when wet,
+// takes the share of the sky the painted shade leaves open (lib/material/treeshade.glsl; 1 everywhere without ?treeshade).
+// The fourth number of pbrState: -1 or 2 = on. 0 and 1 are without, for OT3-1238 (?dryroof) asks it for more than 0.
+float pbrOpenSky(float skyShare)
+{
+    return pbrState.w < 0.0 || pbrState.w > 1.5 ? skyShare : 1.0;
 }
 
 // OT3-1208: Karis' analytic environment BRDF for mobile.

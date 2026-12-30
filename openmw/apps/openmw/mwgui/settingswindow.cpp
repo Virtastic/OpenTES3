@@ -59,6 +59,17 @@
 
 namespace
 {
+    // The page's answer on its quality tier (omwQualityBox in play/index.html): the chosen row of the list, plus 4 times
+    // the row Auto stands for. -1 without such a page.
+    int pageQuality()
+    {
+#ifdef __EMSCRIPTEN__
+        return EM_ASM_INT({ return globalThis.__omwQuality ? globalThis.__omwQuality.state() : -1; });
+#else
+        return -1;
+#endif
+    }
+
     std::string_view textureFilteringToStr(const std::string& mipFilter, const std::string& magFilter)
     {
         if (mipFilter == "none")
@@ -274,6 +285,7 @@ namespace MWGui
         getWidget(mWindowModeList, "WindowModeList");
         getWidget(mVSyncModeList, "VSyncModeList");
         getWidget(mWindowBorderButton, "WindowBorderButton");
+        getWidget(mQualityList, "QualityList");
         getWidget(mTextureFilteringButton, "TextureFilteringButton");
         getWidget(mAntialiasingButton, "AntialiasingButton");
         getWidget(mControlsBox, "ControlsBox");
@@ -325,6 +337,26 @@ namespace MWGui
 
         mSettingsTab->eventTabChangeSelect += MyGUI::newDelegate(this, &SettingsWindow::onTabChanged);
         mOkButton->eventMouseButtonClick += MyGUI::newDelegate(this, &SettingsWindow::onOkButtonClicked);
+        mQualityList->eventComboChangePosition += MyGUI::newDelegate(this, &SettingsWindow::onQualityChanged);
+        if (pageQuality() < 0)
+        {
+            // No page that has the tiers: the rows below move up into its place.
+            MyGUI::Widget* qualityLabel;
+            getWidget(qualityLabel, "QualityLabel");
+            MyGUI::Widget* firstBelow;
+            getWidget(firstBelow, "TextureFilteringLabel");
+            const int from = firstBelow->getTop();
+            const int height = from - qualityLabel->getTop();
+            MyGUI::Widget* tab = mQualityList->getParent();
+            for (size_t i = 0; i < tab->getChildCount(); ++i)
+            {
+                MyGUI::Widget* row = tab->getChildAt(i);
+                if (row->getTop() >= from)
+                    row->setPosition(row->getLeft(), row->getTop() - height);
+            }
+            qualityLabel->setVisible(false);
+            mQualityList->setVisible(false);
+        }
         mTextureFilteringButton->eventComboChangePosition
             += MyGUI::newDelegate(this, &SettingsWindow::onTextureFilteringChanged);
         {
@@ -412,11 +444,12 @@ namespace MWGui
             static const struct
             {
                 float scale;
-                const char* name;
+                const char* name; // in l10n/OMWEngine; the list is narrow: seven letters at most
             } tiers[] = {
-                { 1.00f, "Full" }, { 0.75f, "High" }, { 0.50f, "Half" }, { 1.f / 3.f, "Third" },
-                { 0.25f, "Quarter" }
+                { 1.00f, "RenderScaleFull" }, { 0.75f, "QualityHigh" }, { 0.50f, "RenderScaleHalf" },
+                { 1.f / 3.f, "RenderScaleThird" }, { 0.25f, "RenderScaleQuarter" }
             };
+            auto l10n = MWBase::Environment::get().getL10nManager();
             for (const auto& t : tiers)
             {
                 const bool full = t.scale >= 0.999f;
@@ -426,7 +459,7 @@ namespace MWGui
                 if (!full && w < 480) // keep Full always; drop tiers below the ~480px floor
                     continue;
                 const int percent = static_cast<int>(std::lround(t.scale * 100.f));
-                std::string label = std::string(t.name) + " (" + std::to_string(percent) + "%) - "
+                std::string label = l10n->getMessage("OMWEngine", t.name) + " (" + std::to_string(percent) + "%) - "
                     + std::to_string(w) + " x " + std::to_string(h);
                 if (mResolutionList->findItemIndexWith(label) == MyGUI::ITEM_NONE)
                     mResolutionList->addItem(label, t.scale);
@@ -739,6 +772,34 @@ namespace MWGui
     {
         MWBase::Environment::get().getWindowManager()->interactiveMessageBox(
             "#{OMWEngine:ChangeRequiresRestart}", { "#{Interface:OK}" }, true);
+    }
+
+    void SettingsWindow::updateQuality()
+    {
+        const int state = pageQuality();
+        if (state < 0)
+            return;
+        static constexpr const char* names[] = { "QualityAuto", "QualityLow", "QualityMedium", "QualityHigh" };
+        auto l10n = MWBase::Environment::get().getL10nManager();
+        const auto name = [&](int row) { return l10n->getMessage("OMWEngine", names[row & 3]); };
+        mQualityList->removeAllItems();
+        mQualityList->addItem(name(0) + " (" + name(state >> 2) + ")"); // "Auto (High)": what this machine gets by itself
+        for (int row = 1; row < 4; ++row)
+            mQualityList->addItem(name(row));
+        mQualityList->setIndexSelected(static_cast<size_t>(state & 3));
+    }
+
+    void SettingsWindow::onQualityChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
+    {
+        if (pos == MyGUI::ITEM_NONE)
+            return;
+#ifdef __EMSCRIPTEN__
+        // The page keeps the choice and writes that tier's settings before the engine starts, so nothing changes now.
+        const int kept = EM_ASM_INT({ return globalThis.__omwQuality ? globalThis.__omwQuality.set($0) : 0; }, static_cast<int>(pos));
+        if (kept == 1)
+            MWBase::Environment::get().getWindowManager()->interactiveMessageBox(
+                "#{OMWEngine:QualityNextStart}", { "#{Interface:OK}" }, true);
+#endif
     }
 
     void SettingsWindow::onVSyncModeChanged(MyGUI::ComboBox* sender, size_t pos)
@@ -1231,6 +1292,7 @@ namespace MWGui
         highlightCurrentResolution();
         updateControlsBox();
         updateLightSettings();
+        updateQuality();
         updateWindowModeSettings();
         updateVSyncModeSettings();
         resetScrollbars();

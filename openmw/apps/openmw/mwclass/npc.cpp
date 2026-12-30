@@ -696,8 +696,10 @@ namespace MWClass
             return;
         }
 
-        // OT3-1081: with the same lag slack the avatar's contact was found with (0 for anyone else).
-        if (!MWMechanics::isInMeleeReach(ptr, victim,
+        // OT3-1081: with the same lag slack the avatar's contact was found with (0 for anyone else); finding 1919: or where
+        // the player saw it a moment ago, over a slow line.
+        if (!MWMechanics::avatarSawInReach(ptr, victim, MWMechanics::getMeleeWeaponReach(ptr, weapon))
+            && !MWMechanics::isInMeleeReach(ptr, victim,
                 MWMechanics::getMeleeWeaponReach(ptr, weapon) + MWMechanics::avatarMeleeSlack(ptr, victim)))
         {
             say("out of reach");
@@ -809,10 +811,13 @@ namespace MWClass
         MWMechanics::CreatureStats& stats = getCreatureStats(ptr);
         bool wasDead = stats.isDead();
 
-        bool setOnPcHitMe = true;
+        // OT3-3227: the assault and the OnPCHitMe of a blow that was told of before it lands are done.
+        const bool counted = !attacker.isEmpty()
+            && MWMP::takeBlowCounted(ptr.getCellRef().getRefNum(), attacker.getCellRef().getRefNum());
+        bool setOnPcHitMe = !counted;
 
         // NOTE: 'object' and/or 'attacker' may be empty.
-        if (!attacker.isEmpty() && attacker.getClass().isActor() && !stats.getAiSequence().isInCombat(attacker))
+        if (!counted && !attacker.isEmpty() && attacker.getClass().isActor() && !stats.getAiSequence().isInCombat(attacker))
         {
             stats.setAttacked(true);
             bool complain = sourceType == MWMechanics::DamageSourceType::Melee;
@@ -821,6 +826,7 @@ namespace MWClass
                 setOnPcHitMe = false;
             else
                 setOnPcHitMe = MWBase::Environment::get().getMechanicsManager()->actorAttacked(ptr, attacker);
+            MWMechanics::noteSummonBlow(ptr, attacker);
         }
 
         // Attacker and target store each other as hitattemptactor if they have no one stored yet

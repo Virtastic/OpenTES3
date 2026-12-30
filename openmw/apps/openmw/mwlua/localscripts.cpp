@@ -124,6 +124,25 @@ namespace MWLua
         });
         aiPackage["sideWithTarget"] = sol::readonly_property([](const AiPackage& p) { return p.sideWithTarget(); });
         aiPackage["destPosition"] = sol::readonly_property([](const AiPackage& p) { return p.getDestination(); });
+        // Finding 1064: a Follow that has an end: {x, y, z, duration, cell = the interior's name, nil outdoors}, else nil.
+        aiPackage["followEnd"]
+            = sol::readonly_property([lua = lua.lua_state()](const AiPackage& p) -> sol::optional<sol::table> {
+                  if (p.getTypeId() != MWMechanics::AiPackageTypeId::Follow)
+                      return sol::nullopt;
+                  osg::Vec3f place;
+                  float duration = 0.f;
+                  std::string_view cell;
+                  if (!static_cast<const MWMechanics::AiFollow&>(p).getEnd(place, duration, cell))
+                      return sol::nullopt;
+                  sol::table out(lua, sol::create);
+                  out["x"] = place.x();
+                  out["y"] = place.y();
+                  out["z"] = place.z();
+                  out["duration"] = duration;
+                  if (!cell.empty())
+                      out["cell"] = std::string(cell);
+                  return out;
+              });
         aiPackage["distance"] = sol::readonly_property([](const AiPackage& p) { return p.getDistance(); });
         aiPackage["duration"] = sol::readonly_property([](const AiPackage& p) { return p.getDuration(); });
         aiPackage["idle"]
@@ -193,12 +212,14 @@ namespace MWLua
         };
         selfAPI["_startAiFollow"] = [](SelfObject& self, const LObject& target, sol::optional<LCell> cell,
                                         float duration, const osg::Vec3f& dest, bool repeat, bool cancelOther,
-                                        sol::optional<bool> started) {
+                                        sol::optional<bool> started, sol::optional<std::string> cellName) {
             const MWWorld::Ptr& ptr = self.ptr();
             MWMechanics::AiSequence& ai = ptr.getClass().getCreatureStats(ptr).getAiSequence();
             std::string_view cellNameId;
             if (cell)
                 cellNameId = cell->mStore->getCell()->getNameId();
+            else if (cellName)
+                cellNameId = *cellName; // OpenTES3 finding 1064: by its name, as AiFollowCell gives it
             MWMechanics::AiFollow follow(
                 getId(target.ptr()), cellNameId, duration, dest.x(), dest.y(), dest.z(), repeat);
             if (started.value_or(false))

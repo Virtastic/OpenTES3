@@ -6,6 +6,7 @@
 // player back to the ground every frame (the Sep-11 fix, never proven live). A torch is the
 // simplest equipment change: a friend's puppet must be holding it.
 import assert from 'node:assert/strict';
+import { drinkLevitation } from './_journey.mjs';
 
 const STEP = 30_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
@@ -23,41 +24,6 @@ async function climbUp(c, ctx, ms) {
   await ctx.sleep(600);
   await c.cmd(`walk:0,1,${ms}:run`);
 }
-// The player's own cast path with a minted spell: one effect, cheap, always lands. Learned
-// and selected by the engine, then the spell stance and the use key on THIS engine -- a real
-// cast is what the effect mirror forwards to the avatar. Returns the spell id.
-async function castSelf(c, ctx, effect, magnitude, seconds) {
-  await c.eval("if (window.omw.state) { window.omw.state.mintedSpell = null; window.omw.state.actives = null; } 'cleared';");
-  await c.cmd(`mintspell:${effect}:${magnitude}:${seconds}`);
-  await c.waitFor("typeof window.omw.state.mintedSpell === 'string'", 10_000, 'the spell was minted and selected');
-  const id = await c.eval('window.omw.state.mintedSpell');
-  // Registered with the server (netRecords maps net id -> local id): the avatar can only
-  // receive an effect whose spell it can name.
-  await c.waitFor(`Object.values(JSON.parse(window.omw.state.netRecords||"{}")).includes(${JSON.stringify(id)})`, 20_000, 'the minted spell is registered with the server');
-  // A fresh character fizzles most self-spells (chance ~ 2 x Alteration + a little - cost);
-  // a fizzle is the spell system working, not the thing under test. Within the server's
-  // legal base step so the avatar's copy agrees.
-  await c.cmd('setskill:alteration:65');
-  await c.cmd('setmp:300');
-  await c.cmd('stance:spell');
-  await ctx.sleep(700);
-  await c.cmd('press:500'); // the use key on THIS engine: the cast
-  await ctx.sleep(1_800);
-  let actives = '';
-  for (let attempt = 0; attempt < 5; attempt++) { // 5, not 3: at load 27 three presses took nothing (s147 on the builder beside a sweep)
-    await c.eval("if (window.omw.state) window.omw.state.actives = null; 'cleared';");
-    await c.cmd('actives');
-    await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
-    actives = await c.eval('window.omw.state.actives');
-    if (String(actives).split(',').includes(id)) break;
-    ctx.log(`cast ${id} did not take yet (actives [${actives}]); pressing again`);
-    await c.cmd('press:500');
-    await ctx.sleep(1_800);
-  }
-  ctx.log(`cast ${id}: active spells now [${actives}]`);
-  if (!String(actives).split(',').includes(id)) throw new Error(`the cast of ${id} did not take (actives: ${actives})`);
-  return id;
-}
 
 export default async function run(ctx) {
   const simPeer = ctx.startSimPeer('-2,-9');
@@ -74,7 +40,8 @@ export default async function run(ctx) {
   assert.ok(ground > 0, `A is under sea level (z=${ground.toFixed(0)})`);
 
   // LEVITATE, then climb (jump held) for six seconds.
-  await castSelf(a, ctx, 'levitate', 20, 60); // 20 pts: a gentle ~65 units/s climb, long enough to hold
+  // A potion, 20 points for 60 s: a gentle ~65 units/s climb, long enough to hold. The server refuses the spell this made until 2026-12-25 (finding 1690).
+  await drinkLevitation(ctx, a, 1);
   // A levitating body moves where it LOOKS (movementsolver: velocity = pitch x yaw x
   // movement); jump is zeroed while flying. Look steeply up, walk forward.
   await climbUp(a, ctx, 6000);

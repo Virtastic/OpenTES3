@@ -18,13 +18,16 @@
 // The fix keeps what such a script did to a not-yet-puppet actor (still applied here, as the
 // actor was ours that frame) and sends it as the order it would have been the moment the actor
 // is marked (setPuppet on). Dynamic stats (ModHealth ...) are not kept: a per-frame drain before
-// the mark would arrive summed, and the holder's own bars stand for the actor anyway. The
+// the mark would arrive summed, and the holder's own bars stand for the actor anyway. A StartCombat
+// (finding 2520) is kept for a few seconds only (staleWhen). The
 // server's finding-124 rule takes a relative order once per holder session, so a friend's flush
 // on a vampire already set up is dropped as mod_applied.
 //
 // Pure: compiled with the host c++ by server/test/deferredorders.test.ts.
 
+#include <algorithm>
 #include <cstddef>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -37,6 +40,31 @@ namespace MWMP
         bool puppet, bool playerOrAvatar)
     {
         return client && classTable && clientClassScript && inCell && actor && !puppet && !playerOrAvatar;
+    }
+
+    /** Finding 709: the one AI line that is kept: a script's AiFollow / AiEscort of the player. slaveScript says it once, on
+     *  the first frame in the pit, to the slave who was paid for in the market outside, and its `doOnce` stays 1. (A walk or a wander
+     *  is not kept: every newcomer would send the shared actor off again.) Scripts write "Player" and "player". */
+    inline bool walksWithPlayer(std::string_view package, std::string_view target)
+    {
+        constexpr std::string_view player = "player";
+        if ((package != "follow" && package != "escort") || target.size() != player.size())
+            return false;
+        for (std::size_t i = 0; i < player.size(); ++i)
+            if ((target[i] | 0x20) != player[i])
+                return false;
+        return true;
+    }
+
+    /** Finding 2520: a script's StartCombat waits for the mark as well, but no longer than the simulator itself keeps an order for a copy
+     *  that is still coming (scriptorders.lua HELD_S): a fight that begins long after the script said so, with somebody who has moved
+     *  on, is worse than none. */
+    constexpr double sFightWaitsS = 10.0;
+    /** Finding 709: a walk with the player waits longer, but not until they pass by an hour later. */
+    constexpr double sWalkWaitsS = 60.0;
+    inline bool staleWhen(std::string_view kind, double waitedS)
+    {
+        return (kind == "combat" && !(waitedS <= sFightWaitsS)) || (kind == "ai" && !(waitedS <= sWalkWaitsS));
     }
 
     /** The orders kept per actor until it becomes a puppet, at most `perRef` for one actor and
@@ -78,6 +106,21 @@ namespace MWMP
                         return true;
                     }
             return add(ref, std::move(note));
+        }
+
+        /** Forgets the kept orders of `ref` that `which` names: taken back before anybody was there to hear them. */
+        template <class Which>
+        void drop(const Ref& ref, Which which)
+        {
+            const auto it = mByRef.find(ref);
+            if (it == mByRef.end())
+                return;
+            std::vector<Note>& list = it->second;
+            const auto end = std::remove_if(list.begin(), list.end(), which);
+            mCount -= static_cast<std::size_t>(list.end() - end);
+            list.erase(end, list.end());
+            if (list.empty())
+                mByRef.erase(it);
         }
 
         /** The orders kept for `ref`, in the order they were made; forgets them. */

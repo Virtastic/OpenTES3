@@ -21,10 +21,10 @@ source_group(apps/openmw FILES main.cpp androidmain.cpp ${OPENMW_SOURCES} ${OPEN
 add_openmw_dir (mwrender
     actors objects renderingmanager animation rotatecontroller sky skyutil npcanimation esm4npcanimation vismask
     creatureanimation effectmanager util renderinginterface pathgrid rendermode weaponanimation screenshotmanager
-    bulletdebugdraw globalmap characterpreview camera localmap water terrainstorage ripplesimulation
-    renderbin actoranimation landmanager navmesh actorspaths recastmesh fogmanager objectpaging groundcover proceduralgroundcover
-    postprocessor pingpongcull luminancecalculator pingpongcanvas transparentpass precipitationocclusion ripples
-    actorutil distortion animationpriority bonegroup blendmask animblendcontroller
+    bulletdebugdraw globalmap characterpreview camera localmap water terrainstorage ripplesimulation bodysplashes
+    renderbin actoranimation landmanager navmesh actorspaths recastmesh fogmanager objectpaging groundcover proceduralgroundcover windowlights
+    postprocessor pingpongcull luminancecalculator pingpongcanvas transparentpass precipitationocclusion raincover ripples
+    actorutil distortion animationpriority bonegroup blendmask animblendcontroller ownshadow ownshadowsteps
     )
 
 add_openmw_dir (mwinput
@@ -60,7 +60,7 @@ add_openmw_dir (mwscript
     )
 
 add_openmw_dir (mwlua
-    luamanagerimp object objectlists userdataserializer luaevents engineevents objectvariant loadscripts contentbindings
+    objectcache luamanagerimp object objectlists userdataserializer luaevents engineevents objectvariant loadscripts contentbindings
     context menuscripts globalscripts localscripts playerscripts luabindings objectbindings cellbindings coremwscriptbindings
     mwscriptbindings camerabindings vfsbindings uibindings soundbindings inputbindings nearbybindings dialoguebindings
     postprocessingbindings stats recordstore debugbindings corebindings worldbindings worker landbindings magicbindings factionbindings
@@ -73,7 +73,7 @@ add_openmw_dir (mwlua
 
 add_openmw_dir (mwsound
     soundmanagerimp openaloutput ffmpegdecoder sound soundbuffer sounddecoder soundoutput
-    loudness movieaudiofactory alext efx efxpresets regionsoundselector watersoundupdater pendingsays
+    loudness movieaudiofactory alext efx efxpresets regionsoundselector watersoundupdater pendingsays pendingsounds
     )
 
 add_openmw_dir (mwworld

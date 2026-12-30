@@ -4,6 +4,7 @@
 
 #include "lib/sky/passes.glsl"
 #include "lib/util/dither.glsl"
+#include "lib/sky/horizon.glsl"
 
 uniform int pass;
 uniform sampler2D diffuseMap;
@@ -22,9 +23,13 @@ uniform vec4 skyMaterialDiffuse;
 
 // OT3-2068: a field of small stars and a faint Milky Way over the vanilla night sky, on a dome of their
 // own (sky.cpp createStarDome): the retail night dome's constellation patches overlap its base, so drawn
-// with them every star there would double. starLayer is 1 on that dome only. No texture, no asset.
+// with them every star there would double. starLayer is 1 on that dome only, 2 where it is a mesh. No texture, no asset.
 uniform float starLayer;
 varying vec3 passSkyDir;
+varying vec3 passSkyLook;
+#if @useGLES
+uniform mat4 osg_ViewMatrixInverse;
+#endif
 
 const float STAR_GRID = 64.0;      // cells along half a cube face, at most one star in each
 const float STAR_SHARE = 0.035;    // cells with a star: about 1700 above the horizon
@@ -70,14 +75,36 @@ vec3 omwStarField(vec3 dir, float pixel)
     return star + vec3(0.55, 0.6, 0.75) * (band * dust * 0.06);
 }
 
+// OT3-3716 (?starlite=1), starLayer 2: the same field as a mesh (mwrender/starfield.hpp). colour: the star's, or the Milky Way's
+// at this point; at: star radii from the star's middle, 0 all over the Milky Way; pixel: the radii one pixel covers there.
+vec3 omwStarQuad(vec3 colour, vec2 at, float pixel)
+{
+    float radius = max(1.0, 1.4 * pixel);
+    float dim = min(1.5 / radius, 1.0);
+    return colour * ((1.0 - smoothstep(0.0, radius, length(at))) * dim * dim);
+}
+
 void paintAtmosphere(inout vec4 color)
 {
+#if @useGLES
+    if (gl_Fog.density != 0.0) // OT3-1209
+    {
+        color = vec4(airAlong(passSkyLook, osg_ViewMatrixInverse), 1.0);
+        return;
+    }
+#endif
     color = skyMaterialEmission;
     color.a *= passColor.a;
 }
 
 void paintAtmosphereNight(inout vec4 color)
 {
+    if (starLayer > 1.5)
+    {
+        float pixel = max(length(dFdx(diffuseMapUV)), length(dFdy(diffuseMapUV)));
+        color = vec4(omwStarQuad(passColor.rgb, diffuseMapUV, pixel), passColor.a * opacity);
+        return;
+    }
     if (starLayer > 0.5)
     {
         vec3 dir = normalize(passSkyDir);
@@ -91,8 +118,21 @@ void paintAtmosphereNight(inout vec4 color)
 void paintClouds(inout vec4 color)
 {
     color = texture2D(diffuseMap, diffuseMapUV);
+    float thin = 1.0 - color.a;
     color.a *= passColor.a * opacity;
     color.xyz = clamp(color.xyz * skyMaterialEmission.xyz, 0.0, 1.0);
+
+#if @useGLES
+    if (gl_Fog.density != 0.0)
+    {
+        // OT3-1218: the sun shines through where the cloud is thin, so its edges toward the sun are bright.
+        float rim = (1.0 - sun_diffuse.w) * skyGlow(airToSun(normalize(passSkyLook))) * thin * thin;
+        color.xyz += sun_diffuse.xyz * (vec3(1.0) - color.xyz) * (0.6 * rim);
+        // The lowest rows go over into the sky behind them, whatever colour it has there.
+        color = mix(vec4(airAlong(passSkyLook, osg_ViewMatrixInverse), color.a), color, passColor.a);
+        return;
+    }
+#endif
 
     // ease transition between clear color and atmosphere/clouds
     color = mix(vec4(gl_Fog.color.xyz, color.a), color, passColor.a);
@@ -116,6 +156,10 @@ void paintMoon(inout vec4 color)
     // dst.rgb = color.rgb + dst.rgb * (1 - color.a)
 
     vec3 maskTinted = mask.rgb * atmosphereFade.rgb;
+#if @useGLES
+    if (gl_Fog.density != 0.0) // OT3-1209: a moon's dark part hides the stars and has the colour of the sky around it
+        maskTinted = mask.rgb * airAlong(passSkyLook, osg_ViewMatrixInverse);
+#endif
     float maskAlpha = mask.a * atmosphereFade.a;
     vec3 phaseTinted = phase.rgb * moonBlend.rgb;
     float phaseAlpha = phase.a * atmosphereFade.a;

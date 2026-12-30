@@ -24,13 +24,19 @@ namespace MWPhysics
 
         btScalar addSingleResult(btCollisionWorld::LocalConvexResult& convexResult, bool normalInWorldSpace) override;
 
-        // OT3-207: a ref only present in another phase is not there for this actor.
+        // OT3-207: a ref only present in another phase is not there for this actor. The body itself is refused
+        // first (OT3-2212, upstream !5790): it always overlaps its own sweep, and working out how deep is the
+        // dearest answer Bullet has.
         bool needsCollision(btBroadphaseProxy* proxy) const override
         {
-            return btCollisionWorld::ClosestConvexResultCallback::needsCollision(proxy) && bodiesCollide(mMe, proxy);
+            return proxy->m_clientObject != mMe
+                && btCollisionWorld::ClosestConvexResultCallback::needsCollision(proxy) && meets(proxy);
         }
 
     protected:
+        /// OT3-3497: a shot is met as it meets us, by its shooter's room and phases; it has none of its own.
+        bool meets(const btBroadphaseProxy* proxy) const;
+
         const btCollisionObject* mMe;
         const btVector3 mMotion;
         const btScalar mMinCollisionDot;

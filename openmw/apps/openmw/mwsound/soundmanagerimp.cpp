@@ -481,6 +481,52 @@ namespace MWSound
                     sayNow(ptr, file);
             });
     }
+
+    // OT3-3685: the same question for a sound effect: 1 also when it is loaded already. ?sfxwait=0 on the page: always 1.
+    int SoundManager::pageHasEffect(const ESM::RefId& soundId)
+    {
+        const VFS::Path::Normalized* const file = mSoundBuffers.toRead(soundId);
+        if (file == nullptr)
+            return 1;
+        const VFS::Path::Normalized path = Misc::ResourceHelpers::correctSoundPath(*file, *mVFS);
+        return EM_ASM_INT({
+            try { return Module.__omwSoon ? Module.__omwSoon(UTF8ToString($0), 1) | 0 : 1; } catch (e) { return 1; }
+        }, path.value().c_str());
+    }
+
+    // OT3-3685: true when the sound is not to be opened now, because the game would stand still for its file: it is
+    // played when it is here (pendingsounds.hpp), or not at all when it could not be fetched a moment ago. A loop whose
+    // caller keeps the Sound to stop it (weather, water, a spell in flight, a held torch) is opened at once, as ever.
+    bool SoundManager::deferSound(const MWWorld::ConstPtr& ptr, const ESM::RefId& soundId, const SoundAsk& ask)
+    {
+        const bool loop = ask.mMode & PlayMode::Loop;
+        if (loop && !(ask.mMode & PlayMode::MayComeLate) && !(ask.mMode & PlayMode::RemoveAtDistance))
+            return false;
+        const int has = pageHasEffect(soundId);
+        if (has == 1)
+        {
+            if (!ask.mAt)
+                mPendingSounds.overtaken(ptr.mRef, soundId);
+            return false;
+        }
+        if (has == 0)
+            mPendingSounds.add(ptr, soundId, ask, loop, ask.mAt.has_value());
+        return true;
+    }
+
+    void SoundManager::updatePendingSounds(float duration)
+    {
+        mPendingSounds.update(
+            duration, [this](const ESM::RefId& soundId) { return pageHasEffect(soundId); },
+            [this](const MWWorld::ConstPtr& ptr, const ESM::RefId& soundId, const SoundAsk& ask) {
+                if (ask.mAt)
+                    playSound3D(*ask.mAt, soundId, ask.mVolume, ask.mPitch, ask.mType, ask.mMode, ask.mOffset);
+                else if (ptr.isEmpty())
+                    playSound(soundId, ask.mVolume, ask.mPitch, ask.mType, ask.mMode, ask.mOffset);
+                else
+                    playSound3D(ptr, soundId, ask.mVolume, ask.mPitch, ask.mType, ask.mMode, ask.mOffset);
+            });
+    }
 #endif
 
     // OT3-682: THE OPENING WAITED ON AUDIO. In the browser the output is a Web Audio context that
@@ -716,6 +762,10 @@ namespace MWSound
         if (!mOutput->isInitialized())
             return nullptr;
 
+#ifdef __EMSCRIPTEN__
+        if (deferSound(MWWorld::ConstPtr(), soundId, { volume, pitch, type, mode, offset })) // OT3-3685
+            return nullptr;
+#endif
         SoundBuffer* sfx = mSoundBuffers.load(soundId);
         if (!sfx)
             return nullptr;
@@ -783,6 +833,10 @@ namespace MWSound
         if (remove3DSoundAtDistance(mode, ptr))
             return nullptr;
 
+#ifdef __EMSCRIPTEN__
+        if (deferSound(ptr, soundId, { volume, pitch, type, mode, offset })) // OT3-3685
+            return nullptr;
+#endif
         // Look up the sound in the ESM data
         SoundBuffer* sfx = mSoundBuffers.load(soundId);
         if (!sfx)
@@ -814,6 +868,10 @@ namespace MWSound
         if (!mOutput->isInitialized())
             return nullptr;
 
+#ifdef __EMSCRIPTEN__
+        if (deferSound(MWWorld::ConstPtr(), soundId, { volume, pitch, type, mode, offset, initialPos })) // OT3-3685
+            return nullptr;
+#endif
         // Look up the sound in the ESM data
         SoundBuffer* sfx = mSoundBuffers.load(soundId);
         if (!sfx)
@@ -867,6 +925,9 @@ namespace MWSound
         if (!mOutput->isInitialized())
             return;
 
+#ifdef __EMSCRIPTEN__
+        mPendingSounds.erase(ptr.mRef, soundId); // OT3-3685
+#endif
         SoundBuffer* sfx = mSoundBuffers.lookup(soundId);
         if (!sfx)
             return;
@@ -896,6 +957,7 @@ namespace MWSound
         }
 #ifdef __EMSCRIPTEN__
         mPendingSays.erase(ptr.mRef); // OT3-1124
+        mPendingSounds.erase(ptr.mRef); // OT3-3685
 #endif
         SaySoundMap::iterator sayiter = mSaySoundsQueue.find(ptr.mRef);
         if (sayiter != mSaySoundsQueue.end())
@@ -903,6 +965,22 @@ namespace MWSound
         sayiter = mActiveSaySounds.find(ptr.mRef);
         if (sayiter != mActiveSaySounds.end())
             mOutput->finishStream(sayiter->second.mStream.get());
+    }
+
+    void SoundManager::stopBodyLoops(const MWWorld::ConstPtr& ptr)
+    {
+#ifdef __EMSCRIPTEN__
+        mPendingSounds.erase(ptr.mRef); // OT3-3685: one that waits for its file must not begin for a body that is gone
+#endif
+        const SoundMap::iterator snditer = mActiveSounds.find(ptr.mRef);
+        if (snditer == mActiveSounds.end())
+            return;
+        for (SoundBufferRefPair& snd : snditer->second.mList)
+        {
+            // A script's loop (PlayLoopSound3D) is the one kind that ends at a distance; it stays the script's to stop.
+            if (snd.first->getIsLooping() && !snd.first->getDistanceCull())
+                mOutput->finishSound(snd.first.get());
+        }
     }
 
     void SoundManager::stopSound(const MWWorld::CellStore* cell)
@@ -918,6 +996,7 @@ namespace MWSound
 
 #ifdef __EMSCRIPTEN__
         mPendingSays.eraseCell(cell, MWMechanics::getPlayer().mRef); // OT3-1124
+        mPendingSounds.eraseCell(cell, MWMechanics::getPlayer().mRef); // OT3-3685
 #endif
         for (const auto& [ref, sound] : mSaySoundsQueue)
         {
@@ -934,6 +1013,9 @@ namespace MWSound
 
     void SoundManager::fadeOutSound3D(const MWWorld::ConstPtr& ptr, const ESM::RefId& soundId, float duration)
     {
+#ifdef __EMSCRIPTEN__
+        mPendingSounds.erase(ptr.mRef, soundId); // OT3-3685: a door shut before its opening was heard
+#endif
         SoundMap::iterator snditer = mActiveSounds.find(ptr.mRef);
         if (snditer != mActiveSounds.end())
         {
@@ -968,6 +1050,10 @@ namespace MWSound
 
     bool SoundManager::getSoundPlaying(const MWWorld::ConstPtr& ptr, const ESM::RefId& soundId) const
     {
+#ifdef __EMSCRIPTEN__
+        if (mPendingSounds.contains(ptr.mRef, soundId)) // OT3-3685: a script that asked for it does not ask again
+            return true;
+#endif
         SoundMap::const_iterator snditer = mActiveSounds.find(ptr.mRef);
         if (snditer != mActiveSounds.end())
         {
@@ -1143,6 +1229,7 @@ namespace MWSound
     {
 #ifdef __EMSCRIPTEN__
         updatePendingSays(duration); // OT3-1124
+        updatePendingSounds(duration); // OT3-3685
 #endif
         // We update active say sounds map for specific actors here
         // because for vanilla compatibility we can't do it immediately.
@@ -1208,6 +1295,10 @@ namespace MWSound
                         mUnderwaterSound = nullptr;
                     if (sound == mNearWaterSound)
                         mNearWaterSound = nullptr;
+                    // Finding 2782: and the area's sound (wind, a howl). Its object goes back to the pool and is the
+                    // next sound's: a torch, the rain. Asked again, the "last area sound" was then playing for hours.
+                    if (sound == mCurrentRegionSound)
+                        mCurrentRegionSound = nullptr;
                     mSoundBuffers.release(*sndidx->second);
                     sndidx = snditer->second.mList.erase(sndidx);
                 }
@@ -1427,6 +1518,7 @@ namespace MWSound
 
 #ifdef __EMSCRIPTEN__
         mPendingSays.move(old.mRef, updated); // OT3-1124
+        mPendingSounds.move(old.mRef, updated); // OT3-3685
 #endif
         if (const auto it = mSaySoundsQueue.find(old.mRef); it != mSaySoundsQueue.end())
             it->second.mCell = updated.mCell;
@@ -1539,6 +1631,7 @@ namespace MWSound
         mActiveSounds.clear();
         mUnderwaterSound = nullptr;
         mNearWaterSound = nullptr;
+        mCurrentRegionSound = nullptr; // finding 2782
 
         for (SaySoundMap::value_type& snd : mSaySoundsQueue)
             mOutput->finishStream(snd.second.mStream.get());
@@ -1550,6 +1643,7 @@ namespace MWSound
         mSilentSays.clear(); // OT3-786
 #ifdef __EMSCRIPTEN__
         mPendingSays.clear(); // OT3-1124
+        mPendingSounds.clear(); // OT3-3685
 #endif
 
         for (StreamPtr& sound : mActiveTracks)

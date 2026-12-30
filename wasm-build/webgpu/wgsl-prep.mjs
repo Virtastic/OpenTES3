@@ -350,7 +350,7 @@ export function specializeSamplerFunctions(items) {
     const params = splitParams(f.it.params).filter((_, i) => !f.sIdx.includes(i)).join(',');
     const head = f.it.head.replace(new RegExp(`\\b${f.it.name}\\s*\\([\\s\\S]*\\)\\s*$`), `${cname}(${params})`);
     const at = Math.max(f.idx, ...names.map((n) => samplerDeclAt.get(n)));
-    clones.set(cname, { at, text: `${head}{${body}}\n`, order: order++ });
+    clones.set(cname, { at, name: cname, head, params, body, text: `${head}{${body}}\n`, order: order++ });
   };
   const out = items.map((it) => {
     if (it.kind !== 'func' || funcs.has(it.name)) return it;
@@ -362,8 +362,8 @@ export function specializeSamplerFunctions(items) {
     if (!(it.kind === 'func' && funcs.has(it.name))) result.push(it);
     // callees were specialised (and numbered) before their callers
     for (const c of [...clones.values()].filter((c) => c.at === idx).sort((a, b) => a.order - b.order)) {
-      const m = /^([\s\S]*?)([A-Za-z_]\w*)\s*\(([\s\S]*)\)\s*\{([\s\S]*)\}\s*$/.exec(c.text);
-      result.push({ kind: 'func', text: c.text, name: m[2], head: c.text.slice(0, c.text.indexOf('{')), params: m[3], body: m[4] });
+      // The pieces as they are, never read back from the text: a body with `if (...) {` was cut off at that brace.
+      result.push({ kind: 'func', text: c.text, name: c.name, head: c.head, params: c.params, body: c.body });
     }
   });
   return result;

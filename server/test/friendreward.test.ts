@@ -5,14 +5,14 @@
 // plays what is left, alone. Whatever a line, a script's stage or party credit put into the friend's pack and no line took out again is counted, and
 // compared with what the leader was handed and with what a stage a script writes hands over (phase-quests.json `items`:
 // the model runs no script of the game, so the leader gets nothing there).
-//   CAREER=<regex of quests> CAREER_LOG=<file>. Without it four quests; all plans at once (CAREER=.) take hours: run it in slices. Played so far: ^(da_|ms_|tt_) and ^(bm_|b5_), hh_replacedocs.
+//   CAREER=<regex of quests> CAREER_LOG=<file>. Without it five quests; all plans at once (CAREER=.) take hours: run it in slices. Played so far: ^(da_|ms_|tt_) and ^(bm_|b5_), hh_replacedocs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openTable, skip } from './partydrops';
 
-const LINES = process.env.CAREER ? new RegExp(process.env.CAREER, 'i') : /^(ms_whiteguar|ms_apologies|ms_scrollsales|tt_supplymonk)$/;
+const LINES = process.env.CAREER ? new RegExp(process.env.CAREER, 'i') : /^(ms_whiteguar|ms_apologies|ms_scrollsales|tt_supplymonk|bm_tymvaul)$/;
 /** Handed in by the leader's line, while the friend whom party credit carries past it keeps the one it had given them: nothing is
  *  taken out of a pack unasked. */
 const KEPT: Record<string, Record<string, number>> = { ms_crimsonplague: { p_cure_common_s: 2 }, ms_whiteguar: { 'amulet of ashamanu (unique)': 1 },
@@ -20,13 +20,10 @@ const KEPT: Record<string, Record<string, number>> = { ms_crimsonplague: { p_cur
   bm_bearhunt1: { bm_bearheart_unique: 1 }, bm_meadhall: { ingred_udyrfrykte_heart: 1 }, bm_retribution: { ingred_emerald_pinetear: 1 },
   bm_womanscorned: { expensive_ring_erna: 1 },
   ms_hentuspants: { common_pants_02_hentus: 1 }, ms_performers: { bk_playscript: 1 }, ms_scrollsales: { bk_nermarcnotes: 1 },
-  tt_supplymonk: { food_kwama_egg_01: 4, potion_local_brew_01: 4 },
-  // The plan spares Tymvaul (he gives his mantle) and kills him as well. A friend who was away then is owed the one on his body, and gets the one
-  // he gives when they play it themselves (OT3-3433): one too many, nothing lost.
-  bm_tymvaul: { 'mantle of woe': 1 } };
+  tt_supplymonk: { food_kwama_egg_01: 4, potion_local_brew_01: 4 } };
 /** Not theirs yet, from which step gone: the death is not shared with somebody away in that moment. He stands in their own world, with the thing on
- *  him (finding 1560, "Left"). */
-const STILL_ON_HIM: Record<string, Record<string, number>> = { bm_wildhunt: { key_hircine2: 69 } };
+ *  him (finding 1560, "Left"): Tymvaul's mantle is given by the line that writes 50, and whoever has never had 50 finds it on his body (2553). */
+const STILL_ON_HIM: Record<string, Record<string, number>> = { bm_wildhunt: { key_hircine2: 69 }, bm_tymvaul: { 'mantle of woe': 50 } };
 // The plan hands whoever plays both steps a second forged deed, to sell one to each traitor (the leader; a friend who was away for one of them
 // and plays them alone). One player has one deed: a friend who was there all along is paid by one of the two.
 const EITHER: Record<string, string[]> = { hh_replacedocs: ['amulet of domination', 'murdrum ring'] };

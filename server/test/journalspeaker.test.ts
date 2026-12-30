@@ -59,5 +59,5 @@ test('OT3-1063 finding 011: the engine keeps the speaker and rebuilds the entry 
   const lua = readFileSync(QUESTS_LUA, 'utf8');
   srcMatch(lua, /outbox\.send\('JournalEntry', \{ questId = questId, index = stage, by = causerArg\(by\), actor = quests\.entrySpeaker\(questId, stage\) \}\)/);
   srcMatch(lua, /n = type\(e\.n\) == 'string' and e\.n or nil/, 'the replay passes the stored speaker');
-  srcMatch(lua, /mp\.addJournalEntryAt\(questId, index, stamp\.d, stamp\.m, stamp\.dm, named\)/);
+  srcMatch(lua, /mp\.addJournalEntryAt\(questId, index, stamp\.d, stamp\.m, stamp\.dm, named or '', stamp\.quiet == true\)/);
 });

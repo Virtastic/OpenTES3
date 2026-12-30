@@ -80,6 +80,7 @@ file(GLOB UNITTEST_SRC_FILES
     esm3/testcstringids.cpp
 
     nifosg/testnifloader.cpp
+    nifosg/testfinergeometry.cpp
 
     esmterrain/testgridsampling.cpp
 
@@ -90,6 +91,7 @@ file(GLOB UNITTEST_SRC_FILES
     vfs/testpathutil.cpp
 
     sceneutil/osgacontroller.cpp
+    sceneutil/testriggeometry.cpp
     sceneutil/testtextureatlas.cpp
 
     bsa/testbsafile.cpp
@@ -98,6 +100,10 @@ file(GLOB UNITTEST_SRC_FILES
     nif/node.hpp
     nif/testcleanup.cpp
     nif/testmeshfixes.cpp
+    nif/testsmoothnormals.cpp
+    nif/testroundshape.cpp
+    nif/testfacenormals.cpp
+    nif/testfinershape.cpp
     nif/testphysics.cpp
 )
 

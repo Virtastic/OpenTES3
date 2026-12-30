@@ -62,6 +62,12 @@ namespace SceneUtil
 
         osg::ref_ptr<osg::Geometry> getSourceGeometry() const;
 
+        /// OT3-1408: a plain mesh in the pose that the skeleton in the path has now: a template's stands as its file has it.
+        /// To be drawn in place of this drawable, below the same parents.
+        /// @param path The nodes down to this drawable, itself the last.
+        /// @return nullptr if there is no skeleton in the path.
+        osg::ref_ptr<osg::Geometry> createPosedCopy(const osg::NodePath& path) const;
+
         void accept(osg::NodeVisitor& nv) override;
         bool supports(const osg::PrimitiveFunctor&) const override { return true; }
         void accept(osg::PrimitiveFunctor&) const override;
@@ -114,6 +120,13 @@ namespace SceneUtil
         bool initFromParentSkeleton(osg::NodeVisitor* nv);
 
         void updateSkinToSkelMatrix(const osg::NodePath& nodePath);
+        /// Adds what undoes the nodes between the skeleton and the skin's root. The result is made when there is any.
+        void accumulateSkinToSkel(
+            const osg::NodePath& nodePath, const osg::Node* skeleton, osg::ref_ptr<osg::RefMatrix>& result) const;
+
+        /// Writes positions, normals and tangents into the target. A matrix for each bone, all zero for a missing one.
+        void skin(const std::vector<osg::Matrixf>& boneMatrices, const osg::RefMatrix* skinToSkel,
+            osg::Geometry& target) const;
     };
 
 }

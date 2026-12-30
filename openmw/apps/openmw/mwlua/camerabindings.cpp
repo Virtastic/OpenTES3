@@ -9,6 +9,7 @@
 #include "../mwbase/world.hpp"
 #include "../mwrender/camera.hpp"
 #include "../mwrender/renderingmanager.hpp"
+#include "../mwrender/webrtcaps.hpp"
 
 namespace MWLua
 {
@@ -98,6 +99,8 @@ namespace MWLua
         // OT3-1887: the player's own settings file holds it (the Options slider), not only the page's tier value
         api["isBaseViewDistancePicked"]
             = [] { return Settings::Manager::isUserSetting("viewing distance", "Camera"); };
+        // OT3-1127: the page is answering long frames with a coarser picture (never on the desktop)
+        api["isCardTheLimit"] = [] { return MWRender::WebRtCaps::sCardLimit; };
         api["getViewDistance"] = [renderingManager]() { return renderingManager->getViewDistance(); };
         api["setViewDistance"]
             = [renderingManager](const FiniteFloat d, sol::optional<bool> snap) {

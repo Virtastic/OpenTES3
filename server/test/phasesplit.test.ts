@@ -69,14 +69,53 @@ int main() {
     assert.ok(slow! >= 4 && slow! <= 6, `5 fps published ${slow} times in 5 s`);
   });
 
+// OT3-3484: lua was 4.4 to 4.7 ms of the page's frame (2026-12-24) and only the simulator said of what.
+test('page (OT3-3484): luaParts= names the parts of Lua, ms per frame, largest first', pageOpts, () => {
+  const m = /\n function omwLuaTelemetry\(a, b\)\{[\s\S]*?\n \}\n/.exec(page);
+  assert.ok(m, 'omwLuaTelemetry is defined');
+  const t = new Function(m![0] + '; return omwLuaTelemetry;')() as (a: Any, b: Any) => string;
+  const a = { n: 100, ms: {}, lua: { gc: 0, local: 100, sync: 50, events: 7 } };
+  const b = { n: 200, ms: {}, lua: { gc: 1, local: 210, sync: 192.5, events: 68 } };
+  assert.equal(t(a, b), ' luaParts=sync:1.43,local:1.10,events:0.61');
+  assert.equal(t(null, b), '', 'the first window prints nothing');
+  assert.equal(t(b, b), '');
+  assert.equal(t({ n: 1, ms: {} }, { n: 2, ms: {} }), '', 'an older engine: nothing');
+  srcMatch(page, /\+ omwLuaTelemetry\(lastPhases, globalThis\.__omwPhases\)[^\n]*\n\s*\+ omwPhaseTelemetry\(lastPhases, \(lastPhases = /, 'read before lastPhases moves on');
+});
+
+test('engine (OT3-3484): the browser measures the parts of Lua too; what is in none of them is the synchronized update',
+  existsSync(app) && cxx ? {} : { skip: 'needs openmw/ and g++' }, () => {
+    const dir = tmpDir('luaparts-');
+    // <emscripten.h> is not needed by phasesplit.hpp: the define alone chooses the browser's side of it.
+    writeFileSync(join(dir, 't.cpp'), `
+#define __EMSCRIPTEN__ 1
+#include "phasesplit.hpp"
+#include <thread>
+using namespace OMW::PhaseSplit;
+int main() {
+  LuaLap lap;
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  lap.ended(LuaLocal); lap.ended(LuaGlobal);
+  const double local = luaParts()[LuaLocal];
+  add(Lua, local + luaParts()[LuaGlobal] + 5);
+  std::printf("%d %d %.2f", local >= 20, luaParts()[LuaGlobal] < 5, luaSyncMs());
+}`);
+    execFileSync('g++', ['-std=c++20', '-Wall', '-Werror', '-I', app, join(dir, 't.cpp'), '-o', join(dir, 't')]);
+    assert.equal(execFileSync(join(dir, 't')).toString(), '1 1 5.00');
+    const eng = readFileSync(join(app, 'engine.cpp'), 'utf8');
+    srcMatch(eng, /globalThis\.__omwPhases = p;[\s\S]*globalThis\.__omwPhases\.lua = ms;/);
+    srcMatch(eng, /ms\.local = \$6; ms\.global = \$7; ms\.send = \$8; ms\.sync = \$9;/);
+  });
+
 test('engine: every scope of the frame feeds a phase, plus the update and render traversals', engOpts, () => {
   const prof = readFileSync(join(app, 'profile.hpp'), 'utf8');
   srcMatch(prof, /PhaseSplit::add\(\*phase, /);
   const eng = readFileSync(join(app, 'engine.cpp'), 'utf8');
   srcMatch(eng, /PhaseSplit::Scope phase\(PhaseSplit::Update\);\s*mViewer->eventTraversal\(\);\s*mViewer->updateTraversal\(\);/);
-  srcMatch(eng, /PhaseSplit::Scope phase\(PhaseSplit::Render\);\s*#endif\s*mViewer->renderingTraversals\(\);/);
+  srcMatch(eng, /PhaseSplit::Scope phase\(PhaseSplit::Render\);\s*#endif\s*(?:if \(auto\* wgen = SceneUtil::WGen::hooks\(\)\)[^\n]*\n\s*wgen->frameBegins\(\);\s*)?mViewer->renderingTraversals\(\);/); // OT3-2587: the hook counts as rendering
   // Lua runs inline in finishUpdate on the web, so the publish has to come after it.
   assert.ok(eng.indexOf('__omwPhases') > eng.indexOf('mLuaWorker->finishUpdate('), 'published after the Lua update');
+  assert.ok(eng.indexOf('globalThis.__omwPhase = {}') > eng.indexOf('mLuaWorker->finishUpdate('), 'OT3-2653: and so is ?perfstats=1');
 });
 
 // phases= is an average over 5 s: one frame of a second in it reads as a few ms. The parts of the

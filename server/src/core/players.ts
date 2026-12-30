@@ -28,6 +28,10 @@ export interface Peer {
   readonly bufferedBytes?: number;
   /** When this client last said anything (Connection). Absent on test fakes. */
   readonly heardAt?: number;
+  /** Calls back when all this client had said by now is heard, after `maxMs` at the latest (ws.ts). Absent on test fakes. */
+  whenHeard?(maxMs: number, then: () => void): void;
+  /** Finding 1919: their line there and back in ms, as this server measured it (core/lines.ts). Undefined: not known. */
+  readonly lineMs?: number;
 }
 
 // How recently a client must have sent PlayerInput to count as DRIVING the input tier --
@@ -46,6 +50,13 @@ export const GOLD_PEAK_MS = 10 * 60_000;
 // client within two seconds of a peer death. One constant, exported, so it is not a
 // literal in two files.
 export const PEER_POSE_FRESH_MS = 2_000;
+
+/** Something came into the pack a moment ago (Player.tookLately). */
+export function noteCame(p: Player, t: NonNullable<Player['tookLately']>[number]): void {
+  p.tookLately = [...(p.tookLately ?? []).slice(-63), t];
+}
+/** So many of a thing (finding 2517). */
+export interface BoughtGoods { id: string; n: number }
 
 export interface Player {
   id: number;
@@ -85,6 +96,8 @@ export interface Player {
   // Declared at Hello. Only a client that can actually simulate a cell's actors is eligible
   // to hold authority for one; see Authority.bestCandidate.
   simulatesActors?: boolean;
+  /** Finding 2501: the page can turn a werewolf back unseen (SessionHello.quietTurn). */
+  quietTurn?: boolean;
   // Headless sim peer (Phase H): kept out of every human-facing count/list. See
   // roster.humanCount() / humansInWorld().
   system?: boolean;
@@ -136,6 +149,8 @@ export interface Player {
   // reseeded from the record (`reseed`: what was sent and when) and reports it back.
   barsClientRuled?: boolean;
   barsReseed?: { at: number; hp: number; b: number };
+  /** Finding 2601: what the page changed on a silent line, until the simulator has reported this session's body once. */
+  barsOwed?: { at: number; life: number; hp: number; mp: number; ft: number };
   // When this player's last PlayerDeath was refused (peer says alive): a second refusal stands
   // the client back up instead of leaving it a corpse (playerstate.ts PlayerDeath).
   deathRefusedAt?: number;
@@ -159,7 +174,7 @@ export interface Player {
    *  taken (the peer fills gems), so without this a picked-up gem's soul lived on the engine
    *  only: the record, the avatar, a later trade and a relog all lost it. Memory only, bounded,
    *  each entry used once and expiring (playerstate.ts takePickedSoul). */
-  pickedSouls?: { id: string; soul: string; at: number }[];
+  pickedSouls?: { id: string; soul: string; at: number; laid?: boolean; away?: boolean }[];
   /** OT3-968: when the record's item states were last written from a declaration (OT3-973: not a peer
    *  report), and the session's rested/waited hours then (natural recharge since: stalestates.ts). */
   itemStatesAt?: number;
@@ -191,6 +206,8 @@ export interface Player {
   // session seeds both sides from the doc again.
   itemStateSeq?: number;
   itemStateStamps?: Map<string, { v?: number; pv?: number }>;
+  /** Finding 2502 (playerstate.ts bodyWasSlow): the charge each weapon had on the body when it last reported, and the page's stamp it had then. */
+  bodyCharges?: Map<string, { charge: number; v: number | undefined; at: number }>;
   /** Finding 1700: the item states of the page's last declaration, as it said them (stalestates.ts pageHas). */
   statesDeclared?: Record<string, import('../persist/playerstore').ItemStateDoc[]>;
   // Wall-clock of the last resurrect sent to this player. For a short window the peer's
@@ -225,6 +242,8 @@ export interface Player {
   bountyClaimed?: number;
   /** Finding 1702: the figure we last answered a claim with (CrimeUpdate to its owner). Unset at every join. */
   bountyTold?: number;
+  /** Finding 2911: of it, what this character's own game reported in creation, in the rooms of the opening. */
+  bountyInCreation?: number;
   // PlayerActiveSpells budget (playerstate.ts handleActiveSpells).
   activeOps?: TokenBucket;
   // The owner's live temporary effects (key = the owner's instance id), so a late joiner can
@@ -253,6 +272,8 @@ export interface Player {
   // #35: the last player whose harmful hit/spell was relayed at this player (PvP kill
   // attribution in server.ts onPlayerDeath, when fresh).
   lastHitBy?: { id: number; name: string; at: number };
+  /** Finding 2585: came into the Arena Pit for a quest's fight (quests.ts arenaCause). Until they leave, standing there is no yes to a fight with players. */
+  arenaQuest?: boolean;
   lastOutside?: { x: number; y: number; cellKey?: string; z?: number };
   // OT3-647 (/stuck, core/stuck.ts noteArrival): where this character entered the cell it is in,
   // when that was a landing the content placed (a door, travel, a spell, a respawn; not a walk
@@ -266,15 +287,23 @@ export interface Player {
   // Merchant purse check (worldstate.ts merchantGold): this player's last BarterDone (merchant
   // ref key, the player's own gold delta, when), consumed by the purse op that follows it; and
   // the purse-op rate window.
-  // `goods`: something of it has changed hands since; or a report has come (`reports`: itemsReported then). `packs`: packsTold when it was heard; undefined: a declaration just before it had shown its gold already.
-  lastBarter?: { key: string; gold: number; at: number; cellKey?: string; ref?: ObjRef; packs?: number; goods?: true; reports?: number };
+  // `goods`: something of it has changed hands since, or was reported as gained (`reports`: itemsReported then). `packs`: packsTold when it was heard; undefined: a declaration just before it had shown its gold already.
+  // `got` (finding 2517): what it says was bought and neither a take nor a report has brought;
+  // `shelf`: bought off the trader's shelves: gone from there, and on no record until the page's next pack.
+  lastBarter?: { key: string; gold: number; at: number; cellKey?: string; ref?: ObjRef; packs?: number; goods?: true; reports?: number; said?: number; got?: Map<string, number>; gave?: Set<string>; shelf?: Map<string, number> };
   /** Accepted declarations of the pack in this session, and what the last one said of the gold: a trade whose session ended
    *  before any showed its price is booked on the record by the server (worldstate.ts settleDroppedBarter). */
   packsTold?: number;
   itemsReported?: number;
   goldTold?: { by: number; at: number };
-  /** Coins of trades the purse has booked and no declaration has shown since (`packs`: packsTold then). */
-  goldUntold?: { n: number; packs: number; cellKey: string };
+  /** Coins of trades the purse has booked and no declaration has shown since (`packs`: packsTold then). `goods` (finding 2517): bought with them out of what the
+   *  trader always has, which no take tells; `alone`: the coins of purchases of which nothing but the price was heard; both while `reports` stands. */
+  goldUntold?: { n: number; packs: number; cellKey: string; said: number; goods?: BoughtGoods[]; alone?: number; reports?: number };
+  /** The last few takes, and gains reported that no take explains (`told`): a trade's goods can be heard before the trade itself (finding 2517). */
+  tookLately?: { id: string; n: number; at: number; told?: true }[];
+  /** Coins the page has reported as gained (PlayerItemAcquired) that came on the ledger, in this session, and the last of them:
+   *  the price of a sale reported so is in the record at the session's end already (settleDroppedBarter; `said` above: `n` before the trade). */
+  goldSaid?: { n: number; last: number; at: number; packs: number };
   // OT3-1063 finding 040: the last of this human's take/put ops that did not land (refused, or
   // parked behind a seed), by container ref key: a dropped session's barter is settled by the
   // server only when none of the trade's item ops failed (worldstate.ts settleDroppedBarter).
@@ -366,12 +395,15 @@ export interface Player {
   // jump within SENTENCE_JUMP_MS of it is explained, once (connection.ts #361).
   sentenceAt?: number;
   lastTalkKey?: string;
+  /** ...and the cell they talked in (findings 1389, 2686). */
+  lastTalkCell?: string;
   // When this player last did something a quest script legitimately reacts to OUTSIDE a
   // conversation: a server-validated pickup (OnPCAdd), a container take, a door, a scripted
   // activation (ObjectActivated) or a cell entry (area triggers). quests.ts guestWriteUnbacked.
   questTriggerAt?: number;
   /** OT3-323: SessionWelcome carried the downed flags (the client shows downs and revives). */
   downedFlags?: boolean;
+  topicLogOwed?: boolean; // the last JournalSync left older answers out, and the page has not asked for them (quests.ts topicLogGet)
   journalSyncAt?: number; // when JournalSync was last sent: the log-replay window (quests.ts)
   // Where this player's last cell change / teleport claimed they landed. While set, the
   // peer's avatar poses are ignored for them: the avatar teleports on the RELAY of the cell
@@ -404,8 +436,6 @@ export interface Player {
   poseVersion: number;
   poseSentVersion?: number; // poseVersion as of the last MoveBroadcaster tick (acceptPeerPose)
   stateSent?: Buffer; // the last 0x0103 payload the tick sent this player (unchanged = not resent)
-  // Phase 3.6: wall-clock of the last accepted pose, for the plausible-speed envelope.
-  lastPoseAt?: number;
   /** CONSECUTIVE implausible speed WINDOWS. A single one is ordinary, so enforcement waits for
    *  a run — which is what tells a bad link apart from a client actually moving that way. */
   implausibleRun?: number;
@@ -417,6 +447,8 @@ export interface Player {
    *  nothing wrong. Over a fixed window the same burst is just the distance actually travelled
    *  in that window, which is the quantity the envelope is about. */
   moveAnchor?: { x: number; y: number; z: number; at: number };
+  /** Finding 2789: when the poses of a stalled line began to arrive (connection.ts noteStall). */
+  burstAt?: number;
   /** Timestamps of recent NON-ADJACENT exterior cell changes — Recall, Divine Intervention,
    *  Almsivi, a silt strider, or a client inventing its own teleport. Walking is always to an
    *  adjacent cell, and a door goes through an interior, so this list only ever holds real
@@ -442,9 +474,11 @@ export interface Player {
    *  a real scenario — which is why unowned drops were only ever COUNTED. Credit arrives per
    *  event instead, and is cleared by the next snapshot (which now includes it). */
   pendingAcquired?: Map<string, number>;
+  /** Finding 1559: of those, the ones with a source the server knows (a quest's line, a gift, a take, a thing off the ground). */
+  knownGains?: Map<string, number>;
   /** OT3-591: what an inventory declaration took off the pack lately (id -> count, when): the
    *  drop or put that removed it may land after that declaration (playerstate.ts recentlyLeft). */
-  invLeft?: Map<string, { n: number; at: number }>;
+  invLeft?: Map<string, { n: number; at: number; packs?: number }>; // `packs`: packsTold with that declaration
   /** OT3-574: items whose stolen marks dropped lately (lowercase id -> ms), stolen.ts noteUnstolen. */
   unstolenAt?: Map<string, number>;
   /** Finding 1957: when the list of stolen marks was last full: the pack may hold stolen things it does not name. */
@@ -453,6 +487,8 @@ export interface Player {
    *  id: the client's own report of the same acquisition (PlayerItemAcquired) is absorbed here
    *  instead of crediting pendingAcquired twice. Cleared with it by each inventory snapshot. */
   serverCredited?: Map<string, number>;
+  /** Finding 2164: the same for what a quest line on the page gave (its report says so): the two never pass for each other. */
+  lineCredited?: Map<string, number>;
   /** OT3-1063 (finding 098): AdminGives not yet seen in a declaration (owedgives.ts); folded into the doc at logout. */
   owedGives?: import('./owedgives').OwedGive[];
   /** Finding 737: what the page reported as new in its pack in the last seconds, by lowercase id (owedgives.ts). */
@@ -463,6 +499,29 @@ export interface Player {
   takesClosed?: boolean;
   /** OT3-736: container takes received and not yet decided, by lowercase record id (takesinflight.ts). */
   takesInFlight?: Map<string, { n: number; at: number }>;
+  /** Finding 1500: of the takes in flight, what their reports have paid for already, and whose report it is
+   *  (takesinflight.ts). */
+  paidAhead?: Map<string, number>;
+  /** Finding 2980 (takesinflight.ts): what the page reported of its own, in order; and how far that had come as a thing was laid down, by its
+   *  key on the floor. */
+  came?: { id: string; n: number; no: number }[];
+  cameNo?: number;
+  laidMarks?: Map<string, { id: string; no: number; ahead: number }>;
+  otherGains?: Map<string, number>;
+  takeReports?: Map<string, { n: number; at: number }>;
+  loneReports?: Map<string, { n: number; at: number }>;
+  reportedEarly?: Map<string, { n: number; at: number }>;
+  reportsIgnored?: Map<string, { n: number; at: number }>;
+  shortOf?: Map<string, { n: number; at: number }>;
+  takesOnLanes?: Set<{ id: string; lane: string | undefined }>;
+  /** Findings 2163, 2168: takes received and not decided, and refusals the page has not shown it heard (refusalheard.ts). */
+  takesAsked?: import('./refusalheard').Asked[];
+  leaving?: import('./refusalheard').Leaving[];
+  /** Finding 2514: the TradeApplys not answered yet (trade.ts), with what they take off the pack. */
+  appliesSent?: { id: number; items: { id: string; n: number }[]; at?: number; seq?: number }[];
+  /** Finding 1118: how many TradeApplys this session was sent; a declared pack says how many are in it (`applies`). */
+  appliesCount?: number;
+  refusedMoves?: import('./refusalheard').RefusedMove[];
   /** OT3-886: gains a declaration stored with no server-seen source yet, by lowercase record id
    *  (takesinflight.ts noteDeclaredAhead): a container take landing after it is that same gain. */
   declaredAhead?: Map<string, { n: number; at: number }>;
@@ -518,6 +577,7 @@ export class Roster {
   private byChar = new Map<string, Player>();
   private nextId = 1;
   private inWorldCache?: Player[];
+  private inWorldByChar?: Map<string, Player[]>; // made from inWorldCache, forgotten with it
   /** OT3-69: who stands in which cell, kept in step by joinWorld/remove and Player.cellKey writes. */
   readonly interest = new Interest();
 
@@ -561,6 +621,16 @@ export class Roster {
   // in joinWorld/remove, which invalidate. CALLERS MUST NOT MUTATE the returned array.
   inWorld(): Player[] {
     return (this.inWorldCache ??= [...this.byId.values()].filter((p) => p.inWorld));
+  }
+
+  /** The sessions of `charId` in the world (normally one). The walks and the respawns ask this for every character on
+   *  every pass: a look through the whole roster each time grows with the square of the players (OT3-3403). */
+  inWorldAs(charId: string): readonly Player[] {
+    if (!this.inWorldByChar) {
+      this.inWorldByChar = new Map();
+      for (const p of this.inWorld()) { const l = this.inWorldByChar.get(p.charId); if (l) l.push(p); else this.inWorldByChar.set(p.charId, [p]); }
+    }
+    return this.inWorldByChar.get(charId) ?? [];
   }
 
   get(id: number): Player | undefined {
@@ -672,7 +742,7 @@ export class Roster {
   joinWorld(player: Player): void {
     player.inWorld = true;
     player.joinedWorldAt = Date.now();
-    this.inWorldCache = undefined; // before the reads below, or the joiner misses itself
+    this.inWorldCache = this.inWorldByChar = undefined; // before the reads below, or the joiner misses itself
     this.interest.add(player);
     // A system peer is invisible as a PARTICIPANT: it is never announced and never listed,
     // so no client spawns a puppet NPC of it. But it is announced TO — it needs everyone
@@ -691,7 +761,7 @@ export class Roster {
    *  the body stays in the world; it calls announceLeave when the linger ends. */
   remove(player: Player, deferLeave = false): void {
     if (!this.byId.delete(player.id)) return; // already removed (supersede + close race)
-    this.inWorldCache = undefined;
+    this.inWorldCache = this.inWorldByChar = undefined;
     this.interest.remove(player);
     if (this.byAccount.get(player.accountKey) === player) this.byAccount.delete(player.accountKey);
     this.unindex(this.byName, player.name.toLowerCase(), player, (p) => p.name.toLowerCase());

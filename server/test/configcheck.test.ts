@@ -286,6 +286,15 @@ test('OT3-327: code-only keys and nested tables are known keys', () => {
   assert.deepEqual(r.findings.filter((f) => f.rule === 'config.unknown').map((f) => f.key), []);
 });
 
+test('OT3-3629: [fx] on is a known key, empty or filled; a wrong name in it is refused and a misspelt key beside it still named', () => {
+  const unknown = (fx: Record<string, string>) => run({ fx }).findings.filter((f) => f.rule === 'config.unknown').map((f) => f.key);
+  assert.deepEqual(unknown({ off: '[]', on: '[]' }), []);
+  assert.deepEqual(unknown({ on: '["dynres"]' }), []);
+  assert.deepEqual(unknown({ on: '[]', onn: '["dynres"]' }), ['[fx] onn']);
+  const wrong = run({ fx: { on: '["dynress"]' } }).findings.filter((f) => f.severity === 'ERROR');
+  assert.ok(wrong.some((f) => /\[fx\]\.on.*got "dynress"/.test(f.reason)), JSON.stringify(wrong.map((f) => f.reason)));
+});
+
 // OT3-586: a data origin serves the retail archives with no account gate; nothing flagged it.
 test('OT3-586: a non-empty [content] dataOrigin is an ERROR for production and a WARN for a playtest', () => {
   assert.deepEqual(sev(run({ content: { dataOrigin: '"https://data.example.org"' } }, 'production').findings, 'content.data_origin'), ['ERROR']);
@@ -355,6 +364,9 @@ test('OT3-327: no visible-player cap, no quarantine or mismatched tables admitte
 });
 
 test('OT3-327: a product key moved off its shipping value is reported (INFO)', () => {
+  for (const [rules, want] of [[{}, []], [{ partyFailure: '"killer"' }, ['WARN']], [{ partyFailure: '"killer"', partyTarget: '"needed"' }, []], [{ partyFailure: '"killer"', partyTarget: '"story"' }, []]] as const) {
+    assert.deepEqual(sev(run({ rules }).findings, 'rules.party_failure'), want, JSON.stringify(rules)); // finding 2332
+  }
   const r = run({ rules: { restSky: '"personal"' }, presence: { plateLevel: '"all"' } });
   assert.deepEqual(r.findings.filter((f) => f.rule === 'product.changed').map((f) => f.key).sort(), ['[presence] plateLevel', '[rules] restSky']);
   assert.deepEqual(sev(run().findings, 'product.changed'), []);

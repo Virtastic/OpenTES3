@@ -11,24 +11,16 @@ namespace MWPhysics
 {
     bool ClosestNotMeRayResultCallback::needsCollision(btBroadphaseProxy* proxy) const
     {
-        return btCollisionWorld::ClosestRayResultCallback::needsCollision(proxy)
-            && (mRoomOf == nullptr ? unroomedQueryMeets(static_cast<const btCollisionObject*>(proxy->m_clientObject))
-                                   : sameRoom(mRoomOf, static_cast<const btCollisionObject*>(proxy->m_clientObject)));
-    }
+        const auto* object = static_cast<const btCollisionObject*>(proxy->m_clientObject);
+        if (!btCollisionWorld::ClosestRayResultCallback::needsCollision(proxy)
+            || !(mRoomOf == nullptr ? unroomedQueryMeets(object) : sameRoom(mRoomOf, object)))
+            return false;
 
-    btScalar ClosestNotMeRayResultCallback::addSingleResult(
-        btCollisionWorld::LocalRayResult& rayResult, bool normalInWorldSpace)
-    {
-        const auto* hitObject = rayResult.m_collisionObject;
-        if (std::find(mIgnoreList.begin(), mIgnoreList.end(), hitObject) != mIgnoreList.end())
-            return 1.f;
+        // Whom the ray goes past is settled here, before Bullet tests the shape (OT3-2212, upstream !5790).
+        if (std::find(mIgnoreList.begin(), mIgnoreList.end(), object) != mIgnoreList.end())
+            return false;
 
-        if (hitObject->getBroadphaseHandle()->m_collisionFilterGroup == CollisionType_Actor && !mTargets.empty())
-        {
-            if ((std::find(mTargets.begin(), mTargets.end(), hitObject) == mTargets.end()))
-                return 1.f;
-        }
-
-        return btCollisionWorld::ClosestRayResultCallback::addSingleResult(rayResult, normalInWorldSpace);
+        return proxy->m_collisionFilterGroup != CollisionType_Actor || mTargets.empty()
+            || std::find(mTargets.begin(), mTargets.end(), object) != mTargets.end();
     }
 }

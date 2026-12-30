@@ -40,6 +40,9 @@ namespace MWRender
         // haze's scale height for this weather (webaerial.hpp).
         float mFogDepthRatio = 1.f;
         float mAerialHeight = 1800.f;
+        // OT3-3696: 1 in the weathers whose fog stands nearer than the original's, and the depth its rule is given (webfog.hpp).
+        float mOriginalFog = 0.f;
+        float mOriginalFogDepth = 1.f;
 
         osg::Vec4f mAmbientColor;
 
@@ -47,6 +50,8 @@ namespace MWRender
 
         // sun light color
         osg::Vec4f mSunColor;
+        // OT3-1284: sun and ambient light now over that of the day in the same weather, by channel, 1 at most
+        osg::Vec4f mShareOfDay{ 1.f, 1.f, 1.f, 1.f };
 
         // alpha is the sun transparency
         osg::Vec4f mSunDiscColor;
@@ -146,7 +151,8 @@ namespace MWRender
     /// OT3-2068: the star field's own dome (a hemisphere, 144 triangles), to be driven by an AtmosphereNightUpdater.
     /// Not a layer of the retail night dome: that mesh's constellation patches lie on top of its base (10.7 of
     /// 6.3 steradians drawn), so every star there would be added twice, with the patches' straight edges.
-    osg::ref_ptr<osg::Node> createStarDome();
+    /// quads (OT3-3716): the same field as a mesh of its stars and its Milky Way, starfield.hpp.
+    osg::ref_ptr<osg::Node> createStarDome(bool quads);
 
     class AtmosphereNightUpdater : public SceneUtil::StateSetUpdater
     {
@@ -171,6 +177,7 @@ namespace MWRender
         CloudUpdater();
 
         void setTexture(osg::ref_ptr<osg::Texture2D> texture);
+        const osg::ref_ptr<osg::Texture2D>& getTexture() const { return mTexture; }
 
         void setEmissionColor(const osg::Vec4f& emissionColor);
         void setOpacity(float opacity);
@@ -329,6 +336,7 @@ namespace MWRender
         void shoot(osgParticle::Particle* particle) const override;
 
         void setVelocity(const osg::Vec3f& velocity);
+        const osg::Vec3f& getVelocity() const { return mVelocity; }
         void setAngle(float angle);
 
     private:

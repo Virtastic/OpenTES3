@@ -893,6 +893,36 @@ test('backlog 312: SelfStats.blk relays a whitelisted armor hit sound and drops 
   }
 });
 
+// Finding 2675: the peer's engine picks what a struck player cries out; they and whoever stands near hear it.
+test('finding 2675: the cry of a struck player goes to them and to who stands near, a file of a voice only', async (t) => {
+  const { server, peer, a } = await world(t);
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Watcher2675');
+  await b.waitEvent('PlayerList');
+  b.sendCellChange('0,0', 0, 0, 0);
+  let seq = 0;
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  let cry = 'Vo\\n\\m\\Hit_NM001.mp3', arm = 'Heavy Armor Hit'; // arm: finding 2781
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(42), cry, arm }] }), 100);
+  t.after(() => clearInterval(reporter));
+  const has = (v: unknown): boolean => (v as { cry?: unknown })?.cry !== undefined;
+  const own = (await a.waitEvent('SelfStats', has)).value as { cry: string; arm?: string };
+  assert.equal(own.cry, cry);
+  assert.equal(own.arm, arm, 'finding 2781: a blow rings on their armour');
+  const seen = await b.waitEvent('PlayerStatsDynamic', (v) => (v as { id?: number })?.id === a.playerId && has(v), 3000);
+  assert.equal((seen.value as { cry: string }).cry, cry);
+  assert.equal((seen.value as { arm?: string }).arm, arm, 'and who stands near hears it too');
+
+  cry = 'textures/a.dds'; arm = 'Explosion';
+  await new Promise((r) => setTimeout(r, 250));
+  a.inbox.events.length = 0;
+  const selfs = () => a.inbox.events.filter((e) => e.name === 'SelfStats');
+  await a.waitUntil(() => selfs().length >= 2, 'two SelfStats after the switch');
+  assert.ok(selfs().every((e) => !has(e.value) && (e.value as { arm?: unknown }).arm === undefined));
+});
+
 // Finding 1373: a spell is resisted on the peer, so only the peer knows; the caster's client says the
 // original's line. Theirs alone: nobody else is told, and nothing but the three words passes.
 test('finding 1373: SelfStats.rs tells a player that a spell was resisted, and only them', async (t) => {
@@ -1399,6 +1429,61 @@ test('the Wraithguard shock (one health drop of ~200 while it is worn) is accept
   a.sendEvent('PlayerStatsDynamic', { hp: { c: 40, b: 40, d: 0 } }); // a second big drop: not the shock
   await new Promise((r) => setTimeout(r, 500));
   assert.ok(!hpBase(peer, 40), 'a second drop was accepted');
+});
+
+// Finding 2669: ouch_wraithguard remembers in the item (doOnce) that it has done it. The loss is told in a quarter of a second, the
+// item's locals every five: gone in between, they came back with the loss and without the mark, and lost as much again.
+test('finding 2669: the shock is on the record together with the mark of the item that dealt it, and the next login hands it back', async (t) => {
+  const { server, peer, a } = await world(t);
+  const RIG = 'wraithguard_jury_rig', charId = server.roster.get(a.playerId)!.charId;
+  const vars = () => server.playerStore.getCached(charId)?.itemVars?.[RIG];
+  let seq = 0;
+  a.sendInput({ move: 1 }, ++seq);
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, hp: { c: 430, b: 430 }, mp: { c: 50, b: 50 }, ft: { c: 80, b: 100 } }] }), 150);
+  t.after(() => clearInterval(reporter));
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 430);
+  clearInterval(reporter);
+  a.sendEvent('PlayerInventory', { items: [{ id: RIG, n: 1 }] });
+  a.sendEvent('ItemScriptVars', { id: RIG, vars: { extradamage: 0, doonce: 0 } }); // as it lay in the pack
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 220, b: 220, d: 0 } }); // not worn as far as the server knows: refused
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(vars()?.doonce, 0, 'a loss that was refused leaves the item as it was');
+  a.sendEvent('GlobalVarUpdate', { name: 'wraithguardEquipped', value: 1 });
+  await new Promise((r) => setTimeout(r, 300));
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 220, b: 220, d: 0 } });
+  await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 220, 3000);
+  assert.equal(vars()?.doonce, 1, 'the loss is on the record and the mark is not'); // read while they are here: the store lets a record go with its owner
+  a.close(); // before the page has said the item's locals again
+  await new Promise((r) => setTimeout(r, 400));
+  const again = await TestClient.connect(server.port);
+  t.after(() => again.close());
+  await again.joinExisting('Runner');
+  await again.waitEvent('RestoreDone');
+  const sync = again.inbox.events.find((e) => e.name === 'GlobalScriptsSync')?.value as { items?: Record<string, Record<string, number>> } | undefined;
+  assert.equal(sync?.items?.[RIG]?.doonce, 1, 'the login does not hand the mark back');
+});
+
+test('finding 2669: the same while the simulator does not rule the bars and the page says all three of them itself', async (t) => {
+  const { server, a } = await world(t);
+  const RIG = 'wraithguard_jury_rig', charId = server.roster.get(a.playerId)!.charId;
+  const doc = () => server.playerStore.getCached(charId);
+  const bars = (hp: number) => a.sendEvent('PlayerStatsDynamic', { hp: { c: hp, b: hp }, mp: { c: 50, b: 50 }, ft: { c: 80, b: 100 } });
+  a.sendEvent('PlayerInventory', { items: [{ id: RIG, n: 1 }] });
+  bars(430);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(doc()?.stats?.dynamic?.hp?.b, 430, 'the page rules its bars here');
+  bars(220); // nothing worn: some other loss
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(doc()?.itemVars?.[RIG]?.doonce, undefined, 'a loss without the gauntlet marks nothing');
+  bars(430);
+  a.sendEvent('GlobalVarUpdate', { name: 'wraithguardEquipped', value: 1 });
+  await new Promise((r) => setTimeout(r, 300));
+  bars(220);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(doc()?.stats?.dynamic?.hp?.b, 220);
+  assert.equal(doc()?.itemVars?.[RIG]?.doonce, 1, 'the loss is on the record and the mark is not');
 });
 
 // OT3-300: a cure the owner's engine did WITHOUT a relayed effect (a shrine, a temple's cure or

@@ -10,6 +10,7 @@ set(SHADER_FILES
     lib/water/fresnel.glsl
     lib/water/rain_ripples.glsl
     lib/water/ripples.glsl
+    lib/water/fallfoam.glsl
     lib/view/depth.glsl
     lib/luminance/constants.glsl
     lib/particle/soft.glsl
@@ -41,10 +42,14 @@ set(SHADER_FILES
     lib/light/util.glsl
     lib/light/struct.glsl
     lib/sky/passes.glsl
+    lib/sky/horizon.glsl
     lib/material/parallax.glsl
     lib/material/alpha.glsl
     lib/material/grain.glsl
     lib/material/ghost.glsl
+    lib/material/wet.glsl
+    lib/material/whitewater.glsl
+    lib/material/treeshade.glsl
     compatibility/ripples_blobber.frag
     compatibility/ripples_simulate.frag
     compatibility/fog.glsl
@@ -75,6 +80,10 @@ set(SHADER_FILES
     compatibility/gui.frag
     compatibility/debug.vert
     compatibility/debug.frag
+    compatibility/rainfar.vert
+    compatibility/rainfar.frag
+    compatibility/rainsplash.vert
+    compatibility/rainsplash.frag
     compatibility/sky.vert
     compatibility/sky.frag
     compatibility/fullscreen_tri.vert

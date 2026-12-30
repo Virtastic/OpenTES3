@@ -20,8 +20,8 @@
 
 ## What
 
-In single player, and on the caster's own screen, a Fire Bite that strikes a mudcrab plays the hit burst on the crab,
-the explosion orb at the contact point, and the hit sound. A fireball also plays its area orb and area sound. On a
+In single player, and on the caster's own screen, a bolt without an area that strikes a mudcrab plays the hit burst on
+the crab and the hit sound (the explosion orb only where it meets no actor: a wall, the ground, water). A fireball also plays its area orb and area sound. On a
 third player's screen the bolt flew, touched the crab, and vanished: nothing was played. The peer applies the spell,
 and the crab's health bar drops, but nothing shows what did it. Effects that are relayed (Light, Levitate,
 Invisibility, Chameleon and so on) never play their burst on another screen. Their looping glow shows only after the
@@ -49,8 +49,11 @@ active spells are added from Lua, and the engine's `Flag_Lua` rule skips `playEf
 
 Done (f5728f3ca): when a mirrored bolt touches something, `ProjectileManager::showCosmeticBoltHit` plays the visual
 half of vanilla's inflict for each Target effect (`mwmp/cosmetichit.hpp`): the hit static and hit sound on an actor it
-struck (`playEffects`), the area static at the contact point (scale 1, or area x 2), and, for an area bolt, the area
+struck (`playEffects`), the area static at the contact point (area x 2; scale 1 without an area), and, for an area bolt, the area
 sound. Nothing is applied: no inflict, no damage, no OnPCHitMe. Host-compiled test: `server/test/cosmetichit.test.ts`.
+
+Mended later (OT3-3669, not run): that first form showed the orb on a struck actor as well when the bolt had no area,
+one more than the caster sees.
 
 Done (450b60157), the graphics notes' S5 second half, in client Lua with no engine flag
 (`scripts/mp/effectfx.lua`, pure, and puppet.lua's `MP_EffectFx`):

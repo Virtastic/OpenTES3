@@ -8,10 +8,10 @@
 //   3. B, a stranger, comes into Shishi for the first time: the slab is down on B's screen too, within SLOP of where A
 //      left it (FAIL before 817: it stood at its content place, and the skull did nothing).
 // WHAT ONLY A REAL RUN CAN CONFIRM: that the room is let go of within EMPTY_MS. If the sim peer held it all along, step 3
-// passes without the fix. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
+// passes without the fix. RETAIL DATA + managed peer + TEST_HOOKS. Played 28 December 2026: PASS, the room let go of 2 s after A left and taken again for B.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, scriptClassesEnv, waitClasses } from './_phase.mjs';
-import { PLATFORM, SKULL, lowered, poseZ } from './s1595-shishi-platform-lowers-after-relog.mjs';
+import { PLATFORM, SKULL, lowered, poseZ, toSkull } from './s1595-shishi-platform-lowers-after-relog.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -42,9 +42,11 @@ export default async function run(ctx) {
   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const a = await enter(ctx, 'first');
   const up = await zOf(a);
+  const stop = await toSkull(ctx, a);
   await a.cmd(`activate:${SKULL}`);
   await ctx.sleep(10_000); // 5 s of sinking, then the settled pose
   const down = await zOf(a);
+  await stop();
   assert.equal(lowered(up, down), null, `the first player: ${lowered(up, down) ?? ''}`);
   ctx.log(`ok: the slab went down for the first player (${up} -> ${down})`);
   assert.equal(a.luaErrors().length, 0, 'Lua errors:\n' + a.luaErrors().join('\n'));

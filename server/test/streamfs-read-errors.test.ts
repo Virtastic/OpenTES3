@@ -201,7 +201,7 @@ test('OT3-1813: a refreshed local file that is not the file the game mounted is 
 
 test('OT3-1813: a local mount tells the worker the size it was mounted with', { skip }, () => {
   const sfs = readFileSync(SFS, 'utf8');
-  const local = /mountLocal\(path, handle, size\) \{[\s\S]*?\n    \},/.exec(sfs);
+  const local = /mountLocal\(path, handle, size, stamp\) \{[\s\S]*?\n    \},/.exec(sfs);
   assert.ok(local, 'mountLocal');
   srcMatch(local[0], /const src = \{ id, size \};/);
   srcMatch(workerSrc(), /readLocalChunk\(m\.id, m\.start, m\.end, m\.size\)/);

@@ -32,5 +32,18 @@
   | pose batches while the 100 came in | 22 | 22 |
 
   The next nearest has a body 15 to 18 ms after somebody shown left (server and network on one machine, without the reading of files). Not played in a browser.
-- **Left:** the companions and summons of somebody who is not shown are actors of the cell and still stand there. Fighting beside a stranger against the same enemy does not count as company.
+- **Companions, pack animals and summons (OT3-3383), not yet run:** they are actors of the cell and stood there without the one they belong to. The simulator says whom each
+  serves (finding 1146), so the server now names to each page, at most twice a second and only on a change, the owners whom the cap keeps off its screen (`ServantsUnshown`), and the
+  page's engine does not draw who serves one of them. Drawn all the same: whoever fights you or your party or has one of you next on its list, the dead, and the people
+  and creatures of the world who are only under that player's Command (the simulator says so: `byCommand`): a shopkeeper or a guard does not vanish. An owner who is in another room or beyond the radius while there is
+  room for all is not named: what they left standing is seen. Test: `server/test/servants3383.test.ts`, Lua runner "OT3-3383". Server and engine image; an older page draws them as before.
+  Their poses still come (28 bytes each, 20 times a second), so this spares the graphics, not the line; and on the simulator they are there, so a blow can still meet one that is not drawn.
+  When only the reason changed (commanded first, then recruited before the Command ends), the simulator did not say so until their gear changed; mended in OT3-3566 (`streamStamps`
+  in `luabindings.cpp`, `refreshBodyMaster`, `servedByCommand` in `puppets.cpp`; `streamstamp.test.ts`, `servants3383.test.ts`): the reason is noted together with the player, once a second, and read
+  from that note. Until then it was asked of the packages at the moment of telling, and a Command that had just ended could read "for good" for up to a second. For the round after 1 January, simulator image, not run.
+- **And they cost the page nothing (OT3-3714), not yet run:** not drawn, each of them was still walked, animated and given its physics and its script on every page. The engine now treats
+  them as out of range (`offStage` in `actors.cpp`), and the page's script keeps back all but their newest pose (`restsUnseen` in `actors.lua`); it sets them down there, once, when they are to
+  be seen again, when they serve nobody any more, or when they die. Until then the body on this page stands where it no longer is, so it is not solid and no blow struck here meets it (`setBodiless` in
+  `actors.cpp`, `getHitContact` in `combat.cpp`); nor is it heard. The simulator is not touched. Tests: Lua runner "OT3-3714", `servants3383.test.ts`, s2368. Engine image; with it, always on.
+- **Left:** fighting beside a stranger against the same enemy does not count as company.
 - **Needs:** server rebuild only. **Ticket:** OT3-3325.

@@ -90,10 +90,28 @@
       if (t === 'PLNA') out.player = cstr(b, o, n);
       else if (t === 'PLLE' && n >= 4) out.level = u32(b, o);
       else if (t === 'PLCE') { var c = cstr(b, o, n); if (/^[\x20-\x7e -￿]+$/.test(c)) out.cell = c; }
+      else if (t === 'DESC') out.desc = cstr(b, o, n);
       else if (t === 'DEPE') out.depends.push(cstr(b, o, n));
       else if (t === 'SCRN') return false;     // the screenshot: nothing after it is listed
     });
     return out;
+  }
+  // Finding 2821: who the hero of a save is: race, class, head, hair and sex of the game's "player" record, as written.
+  // '' when the save has none that can be read.
+  function heroOf(b){
+    for (var o = 0, n; o + 16 <= b.length; o += 16 + n) {
+      n = u32(b, o + 4);
+      if (tag(b, o) !== 'NPC_' || o + 16 + n > b.length) continue;
+      var id = '', who = '';
+      subs(b, o + 16, o + 16 + n, function(t, at, len){
+        if (t !== 'NAME' && t !== 'RNAM' && t !== 'CNAM' && t !== 'BNAM' && t !== 'KNAM' && t !== 'FLAG') return;
+        var s = '';
+        for (var i = 0; i < len; i++) s += String.fromCharCode(b[at + i]);
+        if (t === 'NAME') id = s; else who += t + s + '|';
+      });
+      if (/(^|[^\w ])player\0?$/i.test(id)) return who.toLowerCase();
+    }
+    return '';
   }
   // Which game a save belongs to: retail if it names Morrowind.esm, the demo otherwise.
   function sourceOfSave(info){
@@ -113,14 +131,26 @@
     var dot = name.lastIndexOf('.'), stem = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : '';
     for (var i = 2; ; i++) { var c = stem + ' (' + i + ')' + ext; if (!has(c)) return c; }
   }
-  // Where an imported save goes. Never over an existing key: renamed instead.
-  function importTarget(source, info, fileName, existingKeys){
-    var p = spPaths(source);
-    var dir = p.saves + '/' + safeSegment(info.player, 'Imported');
+  // Where an imported save goes: never over an existing key, and never into the folder of somebody else.
+  // Finding 2821: the game takes a folder for one hero and keeps one quick save and one autosave in it, writing over the
+  // oldest. In the folder of a hero of the same name the next F5 was the end of the other's save. So: a folder nobody
+  // uses, or one that holds nothing but what this visit of the page imported for the same hero (`mine`: folder ->
+  // { dir, hero, files, quick }), as long as neither the file's name nor a second quick save or autosave is in the way.
+  function quick(info){ return /^(quick|auto)save$/i.test(info.desc || '') ? info.desc.toLowerCase() : ''; }
+  function importTarget(source, info, fileName, existingKeys, hero, mine){
+    var saves = spPaths(source).saves, base = safeSegment(info.player, 'Imported');
     var name = safeSegment(String(fileName || '').replace(/\.omwsave$/i, ''), 'Imported save') + '.omwsave';
-    var taken = new Set();
-    (existingKeys || []).forEach(function(k){ if (k.indexOf(dir + '/') === 0) taken.add(k.slice(dir.length + 1).toLowerCase()); });
-    return dir + '/' + uniqueName(name, taken);
+    var used = new Map(); // folder -> its files, all in small letters
+    (existingKeys || []).forEach(function(k){
+      var at = k.lastIndexOf('/'), dir = k.slice(0, at).toLowerCase();
+      if (k.indexOf(saves + '/') === 0 && at > saves.length) used.set(dir, (used.get(dir) || []).concat(k.slice(at + 1).toLowerCase()));
+    });
+    for (var i = 1; ; i++) {
+      var to = saves + '/' + base + (i > 1 ? ' (' + i + ')' : ''), low = to.toLowerCase(), m = mine && mine.get(low), has = used.get(low);
+      if (!has) { if (m) mine.delete(low); return to + '/' + name; }
+      if (m && hero && m.hero === hero && has.every(function(f){ return m.files.has(f); })
+          && !m.files.has(name.toLowerCase()) && !(quick(info) && m.quick.has(quick(info)))) return m.dir + '/' + name;
+    }
   }
 
   // ---- the one-time move out of the shared path --------------------------------------------
@@ -193,7 +223,9 @@
   }
   function keys(db){ return db ? req(db.transaction(STORE, 'readonly').objectStore(STORE).getAllKeys()) : Promise.resolve([]); }
   function get(db, key){ return req(db.transaction(STORE, 'readonly').objectStore(STORE).get(key)); }
-  function txDone(tx){ return new Promise(function(res, rej){ tx.oncomplete = function(){ res(); }; tx.onerror = function(){ rej(tx.error); }; tx.onabort = function(){ rej(tx.error || new Error('aborted')); }; }); }
+  // A request that fails tells the transaction before tx.error is set, and the abort always follows: that one says why,
+  // and only then is everything as it was.
+  function txDone(tx){ return new Promise(function(res, rej){ tx.oncomplete = function(){ res(); }; tx.onabort = function(){ rej(tx.error || new Error('aborted')); }; }); }
   function put(db, entries){
     var tx = db.transaction(STORE, 'readwrite'), st = tx.objectStore(STORE);
     entries.forEach(function(e){ st.put(e.value, e.key); });
@@ -205,7 +237,8 @@
     return txDone(tx);
   }
   function dirEntry(){ return { timestamp: new Date(), mode: DIR_MODE }; }
-  function fileEntry(bytes){ return { timestamp: new Date(), mode: FILE_MODE, contents: bytes }; }
+  // time: when the file was written (finding 2825); the present when nobody knows, and never the future.
+  function fileEntry(bytes, time){ var now = Date.now(); return { timestamp: new Date(time > 0 && time < now ? time : now), mode: FILE_MODE, contents: bytes }; }
 
   // Run before single player mounts its subtree (index.html) and before the front page lists
   // saves. Copies first, deletes the legacy copy only after the copy committed, records the
@@ -289,6 +322,35 @@
   async function readSave(source, key){
     return withDb(spPaths(source).db, async function(db){ var v = db && await get(db, key); return v && v.contents ? v.contents : null; }, true);
   }
+  // Finding 2824: the names of the rooms the saves of a game know: where the hero stands, and every room visited (a cell
+  // state, CSTA, begins with its name; a place outside has none). Loading drops a room whose name the game does not have.
+  function roomsOf(b){
+    var out = [], info = parseSave(b);
+    if (info.ok && info.cell) out.push(info.cell);
+    for (var o = 0, n; o + 16 <= b.length; o += 16 + n) {
+      n = u32(b, o + 4);
+      if (tag(b, o) !== 'CSTA' || o + 16 + n > b.length) continue;
+      subs(b, o + 16, o + 16 + n, function(t, at, len){
+        if (b[at] === 2) out.push(cstr(b, at + 1, len - 1));   // esm3 RefIdType::UnsizedString
+        else if (b[at] >= 32) out.push(cstr(b, at, len));      // the older formats
+        return false;
+      });
+    }
+    return out;
+  }
+  async function savedRooms(source){
+    var p = spPaths(source);
+    return withDb(p.db, async function(db){
+      var out = new Set();
+      for (var k of db ? await keys(db) : []) {
+        if (k.indexOf(p.saves + '/') !== 0 || !/\.omwsave$/i.test(k)) continue;
+        var v;
+        try { v = await get(db, k); } catch (e) { continue; }   // the game cannot load it either
+        if (v && v.contents) roomsOf(v.contents).forEach(function(r){ out.add(r); });
+      }
+      return Array.from(out);
+    }, true);
+  }
   // ---- "single player running": a Web Lock per game -----------------------------------------
   // A running game tab keeps the whole save tree in memory and writes it back on every save
   // (IDBFS syncfs), deleting from IndexedDB whatever its memory copy lacks. A save imported
@@ -322,28 +384,86 @@
   }
   // Import: validated, routed to the game it belongs to, never over an existing file, never
   // while that game runs in another tab (see above). `locks` is for tests (navigator.locks).
-  async function importSave(bytes, fileName, locks){
+  // Finding 2825: `of.time` is the file's own time. F9 at the title takes the newest save, the lists go by it, and the
+  // oldest quick save is the one written over: with the hour of the import on all of them the order was the picker's.
+  async function importSave(bytes, fileName, locks, of){
     var b = new Uint8Array(bytes);
     var info = parseSave(b);
     if (!info.ok) return { ok: false, why: info.why };
     var source = sourceOfSave(info);
     locks = locks || locksApi();
-    if (!locks) { var d0 = importDecision(false, null, source); return d0.ok ? writeImport(b, info, fileName, source) : d0; }
+    if (!locks) { var d0 = importDecision(false, null, source); return d0.ok ? writeImport(b, info, fileName, source, of) : d0; }
     return locks.request(runningLock(source), { ifAvailable: true }, function(lock){
       var d = importDecision(true, lock, source);
-      return d.ok ? writeImport(b, info, fileName, source) : d;
+      return d.ok ? writeImport(b, info, fileName, source, of) : d;
     });
   }
-  async function writeImport(b, info, fileName, source){
-    var p = spPaths(source);
-    var key = await withDb(p.db, async function(db){
-      var k = importTarget(source, info, fileName, await keys(db));
+  // Finding 2822: what a picked or dropped file holds: itself, or every save of a zip ("Download all" writes one). `from`
+  // says which folder of which zip: one hero, whatever the saves themselves say, and never the same as another folder's.
+  // -> { ok: true, saves: [{ name, from, time, bytes() }] } or { ok: false, why }
+  async function savesIn(file){
+    var head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    if (!(head[0] === 0x50 && head[1] === 0x4b))
+      return { ok: true, saves: [{ name: file.name, from: '', time: file.lastModified, bytes: function(){ return file.arrayBuffer(); } }] };
+    var M = root.OmwSpMods, z = await M.zipEntries(file);
+    if (!z.ok) return z;
+    var saves = z.entries.filter(function(e){ return !e.isDir && /\.omwsave$/i.test(e.path) && !/^__MACOSX\//i.test(e.path); });
+    if (!saves.length) return { ok: false, why: 'there is no .omwsave file in it' };
+    return { ok: true, saves: saves.map(function(e){
+      var at = e.path.lastIndexOf('/');
+      return { name: e.path.slice(at + 1), from: at < 0 ? '' : [file.name, file.size, file.lastModified, e.path.slice(0, at)].join('/'), time: e.time,
+        bytes: async function(){
+          var b = new Uint8Array(await new Response(await M.zipStream(file, e)).arrayBuffer());
+          if (b.length !== e.size || crc32(b) !== e.crc) throw new Error('the zip is damaged here');
+          return b;
+        } };
+    }) };
+  }
+  // Finding 2821: what this visit of the page has imported, and how long the saves already here are, so that a second
+  // look at them reads only one of the same length.
+  var MINE = new Map(), LENGTH = new Map();
+  // The key of a save that is this file to the byte, among the folders the hero of that name can have: ours, and the
+  // game's own way to write a name (CharacterManager::createCharacter).
+  async function alreadyHere(db, all, b, info, source){
+    var saves = spPaths(source).saves + '/', base = safeSegment(info.player, 'Imported');
+    var names = [base, Array.from(String(info.player || '')).map(function(c){ return /[a-z0-9]/i.test(c) ? c : '_'; }).join('')]
+      .map(function(s){ return s.toLowerCase(); });
+    for (var k of all) {
+      if (k.indexOf(saves) !== 0 || !/\.omwsave$/i.test(k)) continue;
+      var dir = k.slice(saves.length, k.lastIndexOf('/')).toLowerCase();
+      if (!names.some(function(n){ return dir === n || dir.indexOf(n + ' ') === 0; })) continue;
+      if (LENGTH.has(k) && LENGTH.get(k) !== b.length) continue;
+      var v;
+      try { v = await get(db, k); } catch (e) { continue; }   // finding 1081: one that cannot be read is not in the way
+      if (!v || !v.contents) continue;
+      var c = v.contents;
+      LENGTH.set(k, c.length);
+      if (c.length === b.length && c.every(function(x, i){ return x === b[i]; })) return k;
+    }
+    return '';
+  }
+  async function writeImport(b, info, fileName, source, of){
+    var p = spPaths(source), hero = (of && of.from ? of.from + '|' : '') + heroOf(b);
+    var key = '', here = '';
+    try { await withDb(p.db, async function(db){
+      var all = await keys(db);
+      here = await alreadyHere(db, all, b, info, source);
+      if (here) return;
+      var k = importTarget(source, info, fileName, all, hero, MINE);
       var ents = [];
       for (var d = k.slice(0, k.lastIndexOf('/')); d.length > p.root.length; d = d.slice(0, d.lastIndexOf('/'))) ents.push({ key: d, value: dirEntry() });
-      ents.push({ key: k, value: fileEntry(b) });
-      await put(db, ents);
-      return k;
-    });
+      ents.push({ key: k, value: fileEntry(b, of && of.time) });
+      await put(db, ents); // one transaction: all of it, or nothing and every other save as it was
+      key = k;
+    }); } catch (e) {
+      if (!e || e.name !== 'QuotaExceededError') throw e;
+      return { ok: false, why: 'there is no room left for it in this browser. Your other saves are as they were' };
+    }
+    if (here) return { ok: false, already: true, source: source, key: here, why: 'this save is here already' };
+    var dir = key.slice(0, key.lastIndexOf('/')), m = MINE.get(dir.toLowerCase());
+    if (!m) MINE.set(dir.toLowerCase(), m = { dir: dir, hero: hero, files: new Set(), quick: new Set() });
+    m.files.add(key.slice(dir.length + 1).toLowerCase());
+    if (quick(info)) m.quick.add(quick(info));
     return { ok: true, source: source, key: key, player: info.player };
   }
   // Run fn only while none of these games is running in another tab: each game's lock is
@@ -486,9 +606,9 @@
   root.OmwSpSaves = {
     SOURCES: SOURCES, ONLINE: ONLINE, MIGRATED_KEY: MIGRATED_KEY,
     sourceOf: sourceOf, sourceLabel: sourceLabel, spPaths: spPaths, rewriteCfg: rewriteCfg,
-    parseSave: parseSave, sourceOfSave: sourceOfSave, uniqueName: uniqueName, importTarget: importTarget,
+    parseSave: parseSave, sourceOfSave: sourceOfSave, uniqueName: uniqueName, importTarget: importTarget, heroOf: heroOf, savesIn: savesIn,
     planMigration: planMigration, planSeed: planSeed, crc32: crc32, zipStore: zipStore, fmtBytes: fmtBytes,
-    migrate: migrate, seed: seed, listSaves: listSaves, readSave: readSave, importSave: importSave,
+    migrate: migrate, seed: seed, listSaves: listSaves, savedRooms: savedRooms, readSave: readSave, importSave: importSave,
     deleteSave: deleteSave, newestInFs: newestInFs, exportFromFs: exportFromFs, askPersist: askPersist, askBeforePlay: askBeforePlay, asksPlayer: asksPlayer, usage: usage,
     runningLock: runningLock, holdRunning: holdRunning, whenNotRunning: whenNotRunning, importDecision: importDecision,
   };

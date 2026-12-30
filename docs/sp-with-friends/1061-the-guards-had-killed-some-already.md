@@ -20,7 +20,9 @@
   the attack the count stayed short without the fix and comes to four and four with it. The others: all eight dead before; both of a party
   counting; the leader short of two while the friend has all four, who counts none twice; nobody stands up once the count is complete; a
   record that is stuck at three goes on without a repair; the retail tables, every stage for which a script counts several dead.
-- **Still open (January):** in a party whose leader already has the full count, the kill of a friend who does not is not counted for that
+- **Behind a switch that is off:** `[rules] partyTarget` (finding [1802](1802-the-leader-has-killed-them-already.md)) lends the friend the room, and with it the
+  count can be completed; two cases in the same test, not run yet. As the server is set today:
+- **As it is set today:** in a party whose leader already has the full count, the kill of a friend who does not is not counted for that
   friend; with the friend leading it is. The same with the old table (played on the server by the reader of this fix, agent
   a50abe833deafaa0b, who also saw that the innocent of `BM_WolfGiver` rises no oftener than before, and never without end).
 - **Only read:** that the page's script writes 30 from these counts; script classes off (the same table and counts).

@@ -121,6 +121,40 @@ for (const [what, c] of CASES) test(`finding 2220: who ${what} while the ring wa
   assert.ok(page >= c.rings && page <= c.rings + (c.more ?? 0), `${page} rings, not ${c.rings}`);
   m.c.close();
 });
+// Finding 2203: the line stands still for longer than the second and a half, and their own report is on it all the while.
+for (const own of ['line', 'script', 'no'] as const) test(`finding 2203: the line stands still while the ring waits (one's own ${own}): one ring`, async (t) => {
+  const { m, step } = await pair(t);
+  const socket = (m.c.ws as unknown as { _socket: { pause(): void; resume(): void } })._socket;
+  m.line = 'deaf';
+  await step();
+  socket.pause();
+  await settle(TOLD);
+  say(m, own); // what it said long ago arrives now
+  socket.resume();
+  await m.answers();
+  m.line = 'live'; m.hear(); await settle(TOLD); m.hear();
+  await play(t, m, 'declare; settle; declare');
+  assert.deepEqual(await rings(m), { record: 1, page: 1 });
+  m.c.close();
+});
+test('finding 2203: a line that does not answer: the wait has an end, once', async (t) => {
+  const { m } = await pair(t);
+  const me = m.w.server.roster.inWorld().find((p) => p.name === 'Mover')!;
+  let done = 0;
+  me.peer.whenHeard!(5_000, () => { done++; });
+  await until(() => done === 1, 'the answer', 2000);
+  const socket = (m.c.ws as unknown as { _socket: { pause(): void; resume(): void } })._socket;
+  socket.pause();
+  me.peer.whenHeard!(300, () => { done++; });
+  await settle(150);
+  assert.equal(done, 1);
+  await settle(400);
+  assert.equal(done, 2);
+  socket.resume();
+  await settle(150);
+  assert.equal(done, 2);
+  m.c.close();
+});
 test('finding 2220: the pack\'s report comes before the stage: never without it', async (t) => {
   for (const early of ['before the friend\'s step', 'after it']) {
     const { m, step } = await pair(t);

@@ -13,7 +13,7 @@ export const VARIANTS = [
   { id: 'high-hdr', name: 'maps=2 pbr=1 hdr=1', query: '&tier=high&hdr=1' },
   { id: 'high', name: 'maps=2 pbr=1 hdr=0', query: '&tier=high&hdr=0' },
   // an integrated GPU on mid or high: the caps the page puts on it, asked for one by one
-  { id: 'igpu', name: 'maps=2 pbr=0 hdr=0', query: '&tier=high&pbr=0&hdr=0&gennormals=0&contact=0&distland=0&godrays=0&ssao=0&bloom=0&vd=12288&shadowres=2048&smaa=0&grain=0&suncap=1' },
+  { id: 'igpu', name: 'maps=2 pbr=0 hdr=0', query: '&tier=high&pbr=0&hdr=0&gennormals=0&contact=0&distland=0&godrays=0&ssao=0&bloom=0&vd=12288&shadowres=2048&smaa=0&grain=0&suncap=1&meshround=0&shelter=0&agediron=0&calmleaves=1&cloudshade=0&fallripple=0&grainfar=0&ownshadow=0&rainlamps=0&splash=0&softrim=0&farhills=0' },
   { id: 'low', name: 'maps=1 pbr=0 hdr=0', query: '&tier=low' },
 ];
 export function variantsOf(ids) {
@@ -57,7 +57,7 @@ export const LEGS = [
   // OT3-1253: with ?wind=1 a plant's vertex carries one number more, so its pipelines are others. The first leg keeps the
   // page as it ships, this one bends the plants: whichever way the maintainer answers, both sorts are in the list.
   { id: '2-tour', query: '&wind=1', camera: 'fargoth', stops: [
-    { ...STREET, name: 'seyda-noon', hour: noon, weather: WEATHER.clear, acts: ['windows', 'torch', 'weapon', 'spell'],
+    { ...STREET, name: 'seyda-noon', hour: noon, weather: WEATHER.clear, acts: ['windows', 'torch', 'weapon', 'spell', 'glow'],
       sky: [['Bitter Coast Region', WEATHER.clear], ['Ascadian Isles Region', WEATHER.clear], ['West Gash Region', WEATHER.clear],
         ['Ashlands Region', WEATHER.ash], ['Hirstaang Forest Region', WEATHER.snow], ['Moesring Mountains Region', WEATHER.blizzard], ['Felsaad Coast Region', WEATHER.clear]] },
     { name: 'arrille', interior: ARRILLE },

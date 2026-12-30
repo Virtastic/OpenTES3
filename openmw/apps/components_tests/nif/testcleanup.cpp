@@ -737,6 +737,23 @@ namespace Nif
             }
         }
 
+        TEST_F(NifRepairTest, aNormalThatIsNoNumberBecomesTheMeanOfItsFaces)
+        {
+            // OT3-2480, always on: such a normal draws black through any fog.
+            const float nan = std::numeric_limits<float>::quiet_NaN();
+            NiTriShapeData& d = withNormals(data(quad(), { 0, 1, 2, 0, 2, 3 }), { 0, 0, 1 });
+            const osg::Vec3f good = d.mNormals[1];
+            d.mNormals[0] = osg::Vec3f(nan, nan, nan);
+            d.mNormals[2] = osg::Vec3f(0, std::numeric_limits<float>::infinity(), 0);
+            root().mChildren = NiAVObjectList{ NiAVObjectPtr(&shape(d)) };
+            CleanupOptions off;
+            off.mRepairGeometry = false;
+            EXPECT_EQ(cleanupFile(mFile, off).mRepairedNormals, 2u);
+            for (const std::size_t i : { 0u, 2u })
+                EXPECT_NEAR(std::abs(d.mNormals[i].z()), 1.f, 1e-5f);
+            EXPECT_EQ(d.mNormals[1], good);
+        }
+
         TEST_F(NifRepairTest, aHairlineSeamIsWeldedOntoTheLowerVertexAndOnlyThat)
         {
             NiNode& root = renderOnlyRoot();

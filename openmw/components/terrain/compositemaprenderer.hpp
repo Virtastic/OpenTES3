@@ -28,6 +28,8 @@ namespace Terrain
         std::vector<osg::ref_ptr<osg::Drawable>> mDrawables;
         osg::ref_ptr<osg::Texture2D> mTexture;
         size_t mCompiled;
+        // OT3-1526: under WebGPU the next layer's pipeline is still being made; the map goes on from there.
+        bool mWaits = false;
 
         // OT3-811 (checked on the web only): the chunk this map is drawn for (cells), and what became
         // of it, so a chunk that draws black land can say whether its map was ever rendered, rendered

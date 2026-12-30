@@ -32,11 +32,12 @@ function scpt(id: string, text: string): Buffer {
   return record('SCPT', [['SCHD', schd], ['SCTX', raw(text)]]);
 }
 const dial = (id: string, type: number) => record('DIAL', [['NAME', z(id)], ['DATA', u8(type)]]);
-function info(o: { id: string; index?: number; text?: string; result?: string; actor?: string; faction?: string; rank?: number; name?: boolean; finished?: boolean; conds?: [string, number][] }): Buffer {
-  const data = Buffer.alloc(12); data.writeInt32LE(o.index ?? 0, 4); data.writeInt8(o.rank ?? -1, 8);
+function info(o: { id: string; index?: number; text?: string; result?: string; actor?: string; faction?: string; rank?: number; name?: boolean; finished?: boolean; conds?: [string, number][]; pcFaction?: string; pcRank?: number }): Buffer {
+  const data = Buffer.alloc(12); data.writeInt32LE(o.index ?? 0, 4); data.writeInt8(o.rank ?? -1, 8); data.writeInt8(o.pcRank ?? 0, 10);
   const subs: Sub[] = [['INAM', z(o.id)], ['PNAM', z('')], ['NNAM', z('')], ['DATA', data]];
   if (o.actor) subs.push(['ONAM', z(o.actor)]);
   if (o.faction) subs.push(['FNAM', z(o.faction)]);
+  if (o.pcFaction) subs.push(['DNAM', z(o.pcFaction)]);
   if (o.text) subs.push(['NAME', raw(o.text)]);
   for (const [c, v] of o.conds ?? []) subs.push(['SCVR', raw(c)], ['INTV', i32(v)]);
   if (o.result) subs.push(['BNAM', raw(o.result)]);
@@ -71,7 +72,7 @@ function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), talk: j('story-talk.json') as Record<string, [string, number, number][]>, refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, containerReads: (existsSync(join(out, 'container-reads.json')) ? j('container-reads.json') : undefined) as Record<string, Record<string, string[]>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), talk: j('story-talk.json') as Record<string, [string, number, number][]>, parts: (existsSync(join(out, 'story-parts.json')) ? j('story-parts.json') : {}) as Record<string, [string, number, number][]>, refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, containerReads: (existsSync(join(out, 'container-reads.json')) ? j('container-reads.json') : undefined) as Record<string, Record<string, string[]>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -314,6 +315,22 @@ test('story kills: from which stage on somebody asks after the death', () => {
   assert.deepEqual(k['foryn']?.map((x) => [x.index, x.asks]), [[90, undefined]], 'before a stage is from the first on');
 });
 
+// OT3-1063 finding 2096: Falco asks after Gamin Girith at one stage and never again; Habasi after Hecerinde at 5 and from 50 on.
+test('story kills: the stages at which nobody asks after the death', () => {
+  const t = run([[
+    dial('Q_Ask', 4), ...[5, 10, 20, 50, 60, 90].map((i) => info({ id: `j${i}`, index: i })),
+    dial('some topic', 0),
+    info({ id: 't1', result: 'Journal "Q_Ask" 90', conds: [['16003gamin', 1], ['14JX0Q_Ask', 10]] }),
+    info({ id: 't2', result: 'Journal "Q_Ask" 90', conds: [['16003hecer', 1], ['14JX0Q_Ask', 5]] }),
+    info({ id: 't3', result: 'Journal "Q_Ask" 90', conds: [['16003hecer', 1], ['14JX3Q_Ask', 50]] }),
+    info({ id: 't4', result: 'Journal "Q_Ask" 90', conds: [['16003always', 1]] }),
+    info({ id: 't5', result: 'Journal "Q_Ask" 90', conds: [['16003early', 1], ['14JX4Q_Ask', 20]] }),
+  ]]);
+  const k = t.storyKills as Record<string, { index: number; asks?: number; mute?: number[] }[]>;
+  assert.deepEqual(Object.fromEntries(['gamin', 'hecer', 'always', 'early'].map((a) => [a, k[a]?.map((x) => [x.index, x.asks, x.mute])])),
+    { gamin: [[90, 10, [20, 50, 60]]], hecer: [[90, 5, [10, 20]]], always: [[90, undefined, undefined]], early: [[90, undefined, [20, 50, 60]]] });
+});
+
 // OT3-1063 finding 230: a Dead-gated INFO that sets no stage itself but offers a Choice: the
 // answers (same topic, same speaker, Choice filter) set the stage (HR_GuardGuarHerds: Drulene Falen's
 // "trouble with bandits" needs both hrggh bandits dead and asks "Accept some Hackle-lo?", and either
@@ -419,6 +436,20 @@ test('quest table: an ending with standing on one line and none on another is th
   assert.deepEqual([q.q_step!.pick, q.q_both!.pick], [undefined, undefined], 'a step on the way, and an ending that only takes away');
 });
 
+// OT3-1063 finding 2686: what whoever says the line thinks of the player goes with the credit: the least any line gives a member, and none for a script's.
+test('quest table: by how much the speaker likes the player more for a stage (finding 2686)', () => {
+  const t = run([[
+    ...['Q_ALL', 'Q_LESS', 'Q_NONE', 'Q_LATE'].flatMap((q) => [dial(q, 4), info({ id: `${q}1`, index: 10 }), info({ id: `${q}2`, index: 50 })]),
+    dial('talk', 0), ...['Q_ALL', 'Q_LESS', 'Q_NONE', 'Q_LATE'].map((q) => info({ id: `s${q}`, result: `Journal ${q} 10` })),
+    info({ id: 'a1', result: 'Journal Q_ALL 50\nModDisposition 10\n"Somebody Else"->ModDisposition 20' }),
+    info({ id: 'l1', result: 'Journal Q_LESS 50\nModDisposition 15' }), info({ id: 'l2', result: 'ModDisposition, 5\nJournal Q_LESS 50' }),
+    info({ id: 'n1', result: 'Journal Q_NONE 50\nModDisposition 15' }), info({ id: 'n2', result: 'Journal Q_NONE 50' }),
+    info({ id: 'e1', conds: [['04JX0Q_LATE', 0]], result: 'Journal Q_LATE 50\nModDisposition -20' }), info({ id: 'e2', result: 'Journal Q_LATE 50\nModDisposition 10' }),
+  ]]);
+  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { likes?: unknown }>).map(([k, v]) => [k.toLowerCase(), v.likes]));
+  assert.deepEqual([q.q_all, q.q_less, q.q_none, q.q_late], [{ 50: 10 }, { 50: 5 }, undefined, { 50: 10 }]);
+});
+
 // OT3-1063 finding 504: what a stage gives is judged by the lines a member already on the quest can get, and a stage
 // whose lines give different things (by answer, by skill) is the member's own to take.
 test('quest table: a gift only a stranger to the quest misses is handed on, one that differs is `pick` (finding 504)', () => {
@@ -439,7 +470,52 @@ test('quest table: a gift only a stranger to the quest misses is handed on, one 
   assert.deepEqual([q.q_writ!.items, q.q_writ!.pick], [{ 50: { deed: 1 } }, undefined], 'the line for somebody never on the quest is not one a member can get');
   assert.deepEqual([q.q_hammer!.items, q.q_hammer!.pick], [undefined, [50]]);
   assert.deepEqual(q.q_spell!.pick, [50]);
-  assert.deepEqual([q.q_same!.items, q.q_same!.pick], [{ 50: { ring: 1 } }, undefined], 'the same thing, more or less of it, is still handed on');
+  assert.deepEqual([q.q_same!.items, q.q_same!.pick], [{ 50: { ring: 1 } }, [50]], 'finding 2333: more or less of the same thing differs too; the least is still what the server knows to give back to who took it (1161)');
+});
+
+// OT3-1063 finding 2745: what a stage's line changes between two factions, on top of what the files say they think.
+test('quest table: `views` names what each line of a stage changes between two factions (finding 2745)', () => {
+  const fact = (id: string, of: [string, number][]): Buffer => record('FACT', [['NAME', z(id)], ...of.flatMap(([f, n]): Sub[] => [['ANAM', z(f)], ['INTV', i32(n)]])]);
+  const t = run([[
+    fact('Temple', [['Hlaalu', 1], ['Nerevarine', -9]]), fact('Temple', [['Nerevarine', -8]]),
+    dial('Q_GOD', 4), info({ id: 'j30', index: 30 }), info({ id: 'j50', index: 50, finished: true }), dial('Q_RING', 4), info({ id: 'r50', index: 50 }), dial('Q_PLAIN', 4), info({ id: 'p50', index: 50 }),
+    dial('business', 0), info({ id: 'g0', pcRank: -1, result: 'Journal Q_GOD 30' }),
+    info({ id: 'g1', pcRank: -1, pcFaction: 'Temple', result: 'Journal Q_GOD 50\nmodFactionReaction Temple Nerevarine 6\nmodFactionReaction "Redoran", "Nerevarine", 2' }),
+    info({ id: 'g2', pcRank: -1, result: 'Journal Q_GOD 50\nmodFactionReaction Temple Nerevarine 10' }), info({ id: 'g3', pcRank: -1, conds: [['01500', 8]], result: 'Journal Q_GOD 50\nmodFactionReaction Temple Nerevarine 10' }),
+    info({ id: 'r1', pcRank: -1, result: 'Journal Q_RING 50\nmodFactionReaction Temple Nerevarine 4' }), scpt('ring', 'begin ring\nif ( OnActivate == 1 )\n Journal Q_RING 50\nendif\nend'), npc('somebody', 'ring'),
+    info({ id: 'p1', pcRank: -1, result: 'Journal Q_PLAIN 50' }),
+  ]]);
+  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { views?: Record<string, unknown[]> }>).map(([k, v]) => [k.toLowerCase(), v]));
+  assert.deepEqual(q.q_god!.views, { 50: [
+    { house: 'temple', views: { 'redoran|nerevarine': [0, 2], 'temple|nerevarine': [-8, 6] } }, { views: { 'temple|nerevarine': [-8, 10] } }] }, 'the last record of the Temple counts, and a line said twice is one');
+  assert.equal(q.q_ring!.views, undefined, 'a script writes it too, and it may run again for the friend');
+  assert.equal(q.q_plain!.views, undefined);
+  assert.equal(buildEffectTables({}, t.quests as never).stageViews?.get('q_god:50')?.length, 2);
+});
+
+// OT3-1063 finding 2744: the lines of a stage that give different standing are listed, each with what it asks for.
+test('quest table: `thanks` names what each line of a stage asks for where one gives more reputation or rank (finding 2744)', () => {
+  const at = (q: string, v: number): [string, number] => [`04JX3${q}`, v];
+  const t = run([[
+    dial('Q_SON', 4), info({ id: 'j70', index: 70 }), info({ id: 'j100', index: 100, finished: true }), dial('Q_VOTE', 4), info({ id: 'v50', index: 50 }), dial('Q_SAME', 4), info({ id: 's50', index: 50 }), dial('Q_ALSO', 4), info({ id: 'a50', index: 50 }),
+    dial('home', 0), info({ id: 'h0', result: 'Journal Q_SON 70' }),
+    info({ id: 'h1', pcFaction: 'Redoran', conds: [at('Q_SON', 70)], result: 'Journal Q_SON 100\nModPCFacRep 5 "Redoran"\nPCRaiseRank "Redoran"' }),
+    info({ id: 'h2', faction: 'Redoran', pcRank: -1, conds: [['01460', 0], at('Q_SON', 70)], result: 'Journal Q_SON 100' }),
+    dial('vote', 0), info({ id: 'h4', result: 'Choice "The title" 1 "Your vote" 2' }), info({ id: 'h3', conds: [at('Q_SON', 70), ['02sX2Votes', 5], ['01500', 2]], result: 'Journal Q_VOTE 50\nJournal Q_SON 100\nPlayer->ModReputation 4' }),
+    info({ id: 'e1', result: 'Journal Q_SAME 50\nModPCFacRep 5 "Redoran"' }), info({ id: 'e2', result: 'Journal Q_SAME 50\nModPCFacRep 5 "Redoran"' }),
+    info({ id: 'a1', result: 'Journal Q_ALSO 50\nModPCFacRep 5 "Redoran"' }), info({ id: 'a2', result: 'Journal Q_ALSO 50' }), scpt('also', 'begin also\nif ( OnDeath == 1 )\n Journal Q_ALSO 50\nendif\nend'), npc('somebody', 'also'),
+  ]]);
+  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { thanks?: Record<string, Record<string, unknown>[]>; standing?: unknown }>).map(([k, v]) => [k.toLowerCase(), v]));
+  assert.deepEqual([q.q_same!.thanks, q.q_vote!.thanks], [undefined, undefined], 'every line gives the same');
+  assert.equal(q.q_also!.thanks, undefined, 'a script writes it too: who has it from there heard no line');
+  assert.equal(q.q_son!.standing, undefined);
+  const rows = q.q_son!.thanks!['100']!.map(({ maybe: _, ...r }) => r);
+  assert.deepEqual(rows, [
+    { topic: 'home', at: [['q_son', 3, 70]], house: 'redoran', rank: 1, rep: { redoran: 5 }, raise: ['redoran'] },
+    { topic: 'home', at: [['q_son', 3, 70]], stranger: 'redoran' },
+    { topic: 'vote', at: [['q_son', 3, 70]], num: [['votes', 2, 5]], with: [['q_vote', 50]], raises: { reputation: 4 } },
+  ]);
+  assert.equal(buildEffectTables({}, t.quests as never).stageThanks?.get('q_son:100')?.length, 3);
 });
 
 // OT3-1063 finding 505: an ending every line of which needs somebody dead, past an ending that does not (TT_CuringTouch
@@ -485,6 +561,24 @@ test('story talk: per actor the stages at which a line of theirs moves a quest o
   assert.ok(t.talk.asker?.some(([q, lo, hi]) => q === 'q_job' && lo <= 10 && hi >= 10));
   assert.deepEqual(t.talk.door, [['q_job', 0, 9]]);
   assert.deepEqual(Object.keys(t.talk).sort(), ['asker', 'boss', 'door', 'late', 'rival']);
+});
+
+// Finding 2552: who has something to do in a quest that writes no stage of it by itself.
+test('story parts: arms taken, a walk, deaths a script counts, a death seen by the health', () => {
+  const t = run([[
+    dial('Q_RAID', 4), ...[10, 20, 30, 40, 60].map((n) => info({ id: `j${n}`, index: n })),
+    scpt('nordscript', 'begin nordscript\nshort equip\nend'), npc('nord', 'nordscript'),
+    scpt('tracker', 'begin tracker\nif ( GetJournalIndex Q_RAID >= 10 )\n enable\nendif\nif ( OnDeath == 1 )\n set trackersdead to ( trackersdead + 1 )\nendif\nif ( trackersdead >= 10 )\n if ( GetJournalIndex Q_RAID < 30 )\n  Journal Q_RAID 30\n endif\nendif\nend'), npc('tracker_1', 'tracker'),
+    scpt('wolfkill', 'begin wolfkill\nshort doonce\nif ( GetJournalIndex Q_RAID >= 10 )\n enable\nendif\nif ( doonce == 0 )\n if ( GetHealth < 1 )\n  Journal Q_RAID 40\n  set doonce to 1\n endif\nendif\nend'), npc('courier', 'wolfkill'),
+    scpt('host', 'begin host\nshort allout\nif ( GetDeadCount "robot" == 1 )\n set allout to 1\nendif\nend'), npc('host', 'host'), npc('robot', ''),
+    dial('equipment', 0),
+    info({ id: 't1', actor: 'Nord', conds: [['04JX0Q_RAID', 20]], result: 'player->removeitem "axe" 1\nadditem "axe" 1\nset equip to 1' }),
+    info({ id: 't2', actor: 'Nord', conds: [['04JX0Q_RAID', 30]], result: 'Goodbye' }), // only words
+    info({ id: 't3', actor: 'giver', conds: [['04JX3Q_RAID', 10]], result: 'player->additem "gold_001" 1' }), // no last stage: at any time after
+    info({ id: 't4', actor: 'teller', conds: [['04JX0Q_RAID', 20]], result: 'player->additem "axe" 1\nJournal Q_RAID 30' }), // story-talk.json has it
+    dial('greeting 1', 2), info({ id: 'g1', actor: 'host', conds: [['04JX3Q_RAID', 40], ['13sX0allout', 1]], result: 'Journal Q_RAID 60' }),
+  ]]);
+  assert.deepEqual(t.parts, { courier: [['q_raid', 10, 39]], nord: [['q_raid', 20, 20, 1]], robot: [['q_raid', 40, 59]], tracker_1: [['q_raid', 10, 29]] });
 });
 
 // Finding 1009: somebody escorted has no line left; their own script ends the walk where they arrive.
@@ -1414,6 +1508,21 @@ test('finding 164: a kill tally of actors a client script toggles (IgnatiusScrip
   assert.equal(c.ignatiusbbot2script.run, 'client');
   assert.deepEqual([c.ignatiusscript2.run, c.ignatiusscript2.analysis.readsPlayer], ['client', ['dead-tally']]);
   assert.equal(c.twintally.run, 'world', 'a tally of actors only a world script toggles stays world');
+});
+
+// OT3-3551 (finding 2625): the Imperfect's door asks for a kill. The kill is the character's, so their own page has to ask.
+test('finding 2625: a door that opens to whoever has made a kill is client class; one that does more, and an actor, stay as they were', () => {
+  const gate = (name: string, more = '') => `Begin ${name}\n;only after he dies\nif ( Onactivate == 1 )\n\tif ( getDeadCount "Boss" == 0 )\n\t\tMessageBox "It does not budge."\n\telse\n${more}\t\tactivate\n\tendif\nendif\nEnd`;
+  const t = run([[
+    npc('boss', ''), scpt('bossdoor', gate('BossDoor')), record('DOOR', [['NAME', z('boss_door')], ['SCRI', z('BossDoor')]]),
+    scpt('trapdoor', gate('TrapDoor', '\t\t"boss"->Disable\n')), record('DOOR', [['NAME', z('trap_door')], ['SCRI', z('TrapDoor')]]),
+    scpt('keeperscript', gate('KeeperScript')), npc('keeper', 'KeeperScript'),
+    cellRefs('Dome', [[1, 'boss'], [2, 'boss_door'], [3, 'trap_door'], [4, 'keeper']]),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.bossdoor.run, c.bossdoor.analysis.readsPlayer, c.bossdoor.analysis.deadCounts, c.bossdoor.analysis.onActivate], ['client', ['dead-gate'], ['boss'], true]);
+  assert.equal(c.trapdoor.run, 'world', 'it changes the world as well');
+  assert.equal(c.keeperscript.run, 'world', 'somebody, not a door');
 });
 
 // OT3-2003 (finding 472): Ignatius's script counts his robots' deaths into WinLose, which his payout line filters on. The twin

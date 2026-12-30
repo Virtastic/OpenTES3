@@ -70,6 +70,7 @@
 // table with no `writers`, derives it as before. Retail: one such stage enable
 // (HH_GuardMerchant 50 / drarel andus).
 import type { CellFacts } from './facts';
+import { layer } from './layers';
 import type { EffectTables, JournalCond, StageAct } from './effectcheck';
 
 export interface StageRef { cellKey: string; refKey: string; target: string; stage: string; selfBase?: true;
@@ -290,4 +291,26 @@ export function missedStageActs(tables: EffectTables | undefined, refsById: Refs
       && doc.facts?.[r.cellKey]?.[r.refKey] === undefined
       && !takenAwaySince(tables, r.target, quest, index, journal, CHANGES));
   });
+}
+
+// Finding 2469: AND A FIGHT THAT IS OVER BY THE STAGE, WITH SOMEBODY IT MISSED STILL STANDING. A death is a friend's only in their
+// sight; a stage reaches further (whoever is near as it is written, or whose page closed beside the leader). The seven
+// werewolves of the attack on the Skaal village are shown from BM_SkaalAttack 10 on and nothing takes them away: in the original nobody has 20
+// while one of them lives. So whoever holds 20 holds the seven dead. Only these seven: the pair in the Greathall is another fight.
+export const OVER_AT: readonly { quest: string; from: number; dead: readonly string[] }[] = [
+  { quest: 'bm_skaalattack', from: 20, dead: [...'abcdefg'].map((n) => `bm_werewolf_skaal1${n}3`) },
+];
+/** Those of them who are not dead for this character. A fight of theirs with one that is still going on ends by itself: not taken from them. */
+export function standingPastEnd(refsById: RefsById, doc: { journal?: Record<string, number>; facts?: Record<string, CellFacts> } | undefined, questId?: string): StageRef[] {
+  const out: StageRef[] = [];
+  if (!doc?.journal || (questId !== undefined && !OVER_AT.some((o) => o.quest === questId.toLowerCase()))) return out;
+  const journal = lowerJournal(doc.journal);
+  for (const o of OVER_AT) {
+    if ((questId !== undefined && o.quest !== questId.toLowerCase()) || (journal[o.quest] ?? 0) < o.from) continue;
+    for (const target of o.dead) for (const r of refsById(target)) {
+      const f = doc.facts?.[r.cellKey]?.[r.refKey];
+      if (r.home === undefined && f?.t !== 'dead' && !layer(f, 'forked')) out.push({ cellKey: r.cellKey, refKey: r.refKey, target, stage: `${o.quest}:${o.from}` });
+    }
+  }
+  return out;
 }

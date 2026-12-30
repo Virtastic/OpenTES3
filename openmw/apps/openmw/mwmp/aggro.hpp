@@ -72,6 +72,7 @@ namespace MWMP::Aggro
         float decay = 0.25f; // fraction lost per second while out of range or invisible
         float forget = 10.f; // seconds out of range or invisible before the entry is dropped
         bool resetHeal = true; // an actor whose table empties (everyone left) heals to full
+        std::vector<std::string> hired; // record ids of companions no quest needs alive (OT3-3409): see onlySummons
     };
 
     /** "key=value;key=value" (the server's OPENMW_MP_AGGRO). Unknown keys are ignored; a bad value
@@ -97,15 +98,28 @@ namespace MWMP::Aggro
      *  dropped and the actor stopped fighting the companion or summon that was still striking it, healed to full and
      *  forgave, again every time: a conjurer could not win. The side stands while one of its creatures fights the actor
      *  (`petFights`: each has the other for a target, both alive in one place) and blows fall; with none for `forget`
-     *  seconds (a creature stuck behind a wall) it is dropped as before. Only being unseen is overruled: a player who is
-     *  dead or in another room is dropped at once, creature or not, or the actor would go on to kill the person they
-     *  escort for a quest, who is dead for good (phase/escort.ts). */
+     *  seconds (a creature stuck behind a wall) it is dropped as before. A player who is dead or in another room is
+     *  dropped at once all the same, or the actor would go on to kill the person they escort for a quest, who is dead
+     *  for good (phase/escort.ts): but see onlySummons. */
     inline Presence withPet(Presence owner, bool petFights, float petDistance)
     {
         if (!owner.exists || !owner.alive || !owner.sameSpace || !petFights)
             return owner;
         owner.byPet = !owner.visible;
         owner.distance = owner.byPet ? petDistance : std::min(owner.distance, petDistance);
+        return owner;
+    }
+
+    /** Finding 2250: the player lies dead or has gone through a door, and all of theirs that the actor fights are summons of
+     *  their own, or hirelings the server names (Tunables::hired): the side stands as an unseen player's does (withPet comes
+     *  after this). Nobody a quest needs can be lost by it. */
+    inline Presence onlySummons(Presence owner, bool summonsAlone)
+    {
+        if (owner.exists && (!owner.alive || !owner.sameSpace) && summonsAlone)
+        {
+            owner.alive = owner.sameSpace = true;
+            owner.visible = false;
+        }
         return owner;
     }
 
@@ -120,7 +134,7 @@ namespace MWMP::Aggro
     enum class End
     {
         None, // no fight, or its players are still there
-        Spell, // a Calm or a Command took the actor out of it: it forgives and keeps its wounds
+        Spell, // a Calm or a Command took the actor, or its friend, out of it: it forgives and keeps its wounds
         Left, // nobody of it is there any more: it forgives and heals
     };
 
@@ -192,19 +206,22 @@ namespace MWMP::Aggro
         void noteFight()
         {
             mFought = true;
-            mSpared = false;
+            mSpared = mTruce = false;
         }
         bool fought() const { return mFought; }
         /** Finding 2251: a spell ended the fight, and its players have not gone yet. */
         void noteSpared() { mSpared = true; }
         bool spared() const { return mSpared; }
+        /** Finding 2251: a friend of the actor's follows the other side now, which ends the actor's own fight with it. */
+        void noteTruce() { mTruce = true; }
+        bool truce() const { return mTruce; }
         Key current() const { return mCurrent; }
         void setCurrent(Key who) { mCurrent = who; }
         void clear()
         {
             mEntries.clear();
             mCurrent = 0;
-            mFought = mSpared = false;
+            mFought = mSpared = mTruce = false;
             mIdleFor = mProbeIn = 0.f;
         }
         const std::unordered_map<Key, Entry>& entries() const { return mEntries; }
@@ -216,6 +233,7 @@ namespace MWMP::Aggro
         Key mCurrent = 0;
         bool mFought = false;
         bool mSpared = false;
+        bool mTruce = false;
         float mIdleFor = 0.f; // since its last blow
         float mProbeIn = 0.f;
     };

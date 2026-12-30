@@ -99,6 +99,7 @@ namespace Shader
             OpaqueDepthTexture,
             SkyTexture,
             ShadowMaps,
+            RainCover,
             SLOT_COUNT
         };
 

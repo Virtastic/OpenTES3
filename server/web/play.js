@@ -324,6 +324,7 @@
       if (again.startsWith(location.origin + '/auth/')) { location.href = again; return; }
     }
     const wait = Number(/[#&]mpwait=(\d{1,6})(?:&|$)/.exec(hash)?.[1] || 0);
+    const until = Number(/[#&]mpuntil=(\d{10})(?:&|$)/.exec(hash)?.[1] || 0);
     const minutes = Math.ceil(wait / 60);
     const waitWords = !minutes ? 'a few minutes' : minutes === 1 ? '1 minute' : `${minutes} minutes`;
     const named = (k) => Object.keys(NICE).find((p) => new RegExp('[#&]' + k + '=' + p + '(?:&|$)').test(hash)) || '';
@@ -344,7 +345,9 @@
         + `Sign in with ${NICE[named('mpwith')]} to find your characters.` : '',
       email_unverified: 'New accounts need a verified email address at that provider. Verify it there, then sign in again.',
       signup_limited: 'Too many new accounts from your network. Wait a while before trying again.',
-      banned: 'This account is banned from this server.',
+      // Finding 2830: a timed ban names its end, in the player's own time.
+      banned: until ? `This account is banned from this server until ${new Date(until * 1000).toLocaleString([], { dateStyle: 'long', timeStyle: 'short' })}. Sign in again after that.`
+        : 'This account is banned from this server.',
       link_conflict: 'That sign-in is already linked to a different account. Sign in with the account it belongs to, or use another provider.',
       provider_disabled: 'That sign-in provider is switched off on this server. Pick another.',
       unknown_provider: 'That sign-in provider is not set up on this server. Pick another.',

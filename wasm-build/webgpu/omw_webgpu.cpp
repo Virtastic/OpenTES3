@@ -38,9 +38,11 @@
 
 #include "wg_adapter.hpp"
 #include "wg_losttrail.hpp"
+#include "wg_split.hpp"
 #include "wg_api.hpp"
 #include "wg_device.hpp"
 #include "wg_rtscope.hpp"
+#include "wgpu_scene.hpp"
 
 #include <emscripten/emscripten.h>
 #include <emscripten/html5.h>
@@ -98,6 +100,7 @@ namespace
         // Bit i set: kFeatures[i] was requested on the device (omw::wg::hasFeature).
         std::uint32_t features = 0;
         std::uint64_t maxBufferSize = 0; // OT3-1821
+        bool splitFrames = false; // finding 824
         // OT3-1822: canvas textures still to be made inside error scopes (after a configure), and the
         // time until which none is asked for because the last one could not be made.
         int guardedAcquires = 2; // from the first: the bring-up has configured this size already
@@ -108,6 +111,9 @@ namespace
         int failedStarts = 0;
         bool plain = false;
         bool taken = false; // this device was handed to the engine, which may have made something with it
+        // OT3-3339: main() loads the first area while the prepared shaders are made: until it is over the engine
+        // sees what it saw before (deviceStarting), a device that is still on its way.
+        bool firstLoad = false;
     };
 
     // WG9-WG12 frame hooks (wg_device.hpp). Slots, not a vector: no allocation per frame.
@@ -362,7 +368,9 @@ namespace
         g.state = State::Lost;
         omw::wg::hiddenGlLoud();
         std::printf("[gpu] device lost reason=%d: %s\n", static_cast<int>(reason), msg.c_str());
-        std::printf("[gpu] at the loss: %s\n", omw::wg::lost::gTrail.describe(emscripten_get_now()).c_str());
+        const double now = emscripten_get_now();
+        std::printf("[gpu] at the loss: %s%s\n", omw::wg::lost::gTrail.verdict(now),
+            omw::wg::lost::gTrail.describe(now).c_str());
         notifyPageLost(static_cast<int>(reason), msg);
     }
 
@@ -430,6 +438,12 @@ namespace
         // Replaces the WebGL2 path's "[gl] renderer:" line.
         std::printf("[gpu] adapter: %s/%s (%s; %s)%s%s\n", vendor.c_str(), architecture.c_str(), device.c_str(),
             description.c_str(), software ? " software=" : "", software ? software : "");
+        g.splitFrames = omw::wg::split::wanted(vendor, architecture, EM_ASM_INT({
+            var m = /[?&]wgsplit=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+            return m ? Number(m[1]) : -1;
+        }));
+        if (g.splitFrames)
+            std::printf("[gpu] frames go to the card in pieces (finding 824; ?wgsplit=0 for one)\n");
         EM_ASM(
             {
                 if (typeof window !== 'undefined' && window.omwWebGpuEngineAdapter)
@@ -548,6 +562,25 @@ extern "C"
         return static_cast<int>(g.state);
     }
 
+    // OT3-3339 (?wgprepare=): the page calls this right before main(), once the device runs. While main() loads the
+    // first area no event of the browser arrives, so nothing can be topped up: `most` prepared pipelines are asked for
+    // now, and the browser's graphics process makes them meanwhile. How many were asked for; 0 without a device.
+    EMSCRIPTEN_KEEPALIVE int omw_webgpu_prepare(int most)
+    {
+        if (g.state != State::Running || g.firstLoad || most <= 0)
+            return 0;
+        const std::size_t n = OmwWgpu::Scene::instance().prepare(static_cast<std::size_t>(most));
+        g.firstLoad = true;
+        std::printf("[gpu] %zu prepared shaders asked for before the first area\n", n);
+        return static_cast<int>(n);
+    }
+
+    // The page calls this when main() has returned or thrown.
+    EMSCRIPTEN_KEEPALIVE void omw_webgpu_first_load_done()
+    {
+        g.firstLoad = false;
+    }
+
     // Frames presented so far (a harness probe that the loop is alive).
     EMSCRIPTEN_KEEPALIVE double omw_webgpu_frames()
     {
@@ -565,6 +598,12 @@ extern "C"
     {
         return static_cast<double>(omw::wg::lost::gTrail.stuckPipelines());
     }
+
+    // OT3-2107: the page gives such a frame up: what it held.
+    EMSCRIPTEN_KEEPALIVE void omw_webgpu_tell_stuck()
+    {
+        std::printf("[gpu] at the hang: %s\n", omw::wg::lost::gTrail.describe(emscripten_get_now()).c_str());
+    }
 }
 
 // wg_device.hpp: the device for the WG9-WG12 helpers (wg_*.cpp).
@@ -572,7 +611,7 @@ namespace omw::wg
 {
     WGPUDevice device()
     {
-        if (g.state != State::Running)
+        if (g.state != State::Running || g.firstLoad)
             return nullptr;
         g.taken = true;
         return g.device;
@@ -580,12 +619,12 @@ namespace omw::wg
 
     WGPUQueue queue()
     {
-        return g.state == State::Running ? g.queue : nullptr;
+        return g.state == State::Running && !g.firstLoad ? g.queue : nullptr;
     }
 
     bool deviceStarting()
     {
-        return g.state == State::Requesting;
+        return g.state == State::Requesting || (g.state == State::Running && g.firstLoad);
     }
 
     WGPUTextureFormat surfaceFormat()
@@ -601,6 +640,11 @@ namespace omw::wg
     void holdSurface()
     {
         g.surfaceHeldUntil = emscripten_get_now() + 1500.0;
+    }
+
+    bool splitFrames()
+    {
+        return g.splitFrames;
     }
 
     std::uint64_t maxBufferSize()

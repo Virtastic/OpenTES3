@@ -102,6 +102,49 @@ int main()
     far.choose(1);
     CHECK(far.shows(3 - holder) && !far.shows(holder));
 
+    // OT3-3529: five places in a crowd, what low and built-in graphics have. The rest of a full party has them all, whoever
+    // stands nearer.
+    far.begin();
+    for (int i = 0; i < 24; ++i)
+        ask(far, i, 4000.f + i);
+    for (int i = 50; i < 55; ++i)
+        ask(far, i, 8000.f, true);
+    far.choose(5);
+    CHECK(shown(far, 24) == 0);
+    for (int i = 50; i < 55; ++i)
+        CHECK(far.shows(i));
+
+    // Without a party: 24 people at about the same distance, each swaying by 4 percent. Nobody comes and goes.
+    const auto sway = [&](int frame, int nearer) {
+        far.begin();
+        for (int i = 0; i < 24; ++i)
+            ask(far, i, i == nearer ? 4000.f : (5000.f + 2.f * i) * ((frame + i) % 2 ? 0.96f : 1.04f));
+        far.choose(5);
+    };
+    sway(0, -1);
+    bool had[24];
+    for (int i = 0; i < 24; ++i)
+        had[i] = far.shows(i);
+    int came = 0;
+    for (int frame = 1; frame < 200; ++frame)
+    {
+        sway(frame, -1);
+        CHECK(shown(far, 24) == 5);
+        for (int i = 0; i < 24; ++i)
+            came += far.shows(i) != had[i];
+    }
+    CHECK(came == 0);
+    // Somebody clearly nearer gets a place at once, and one of the five loses it.
+    int outsider = 0;
+    while (had[outsider])
+        ++outsider;
+    sway(200, outsider);
+    CHECK(far.shows(outsider) && shown(far, 24) == 5);
+    int left = 0;
+    for (int i = 0; i < 24; ++i)
+        left += had[i] && !far.shows(i);
+    CHECK(left == 1);
+
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

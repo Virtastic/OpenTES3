@@ -18,6 +18,9 @@
 //      quest open, they come back at the place's own arrival spot: no door leads back in.
 //   1. The last town with a temple or chapel this character visited (entered a building of):
 //      outside the door they used. All items kept. Ahead of even the configured point.
+//      Behind that door instead when the outside kills them again (finding 2804, [rules] respawnInside):
+//      a vampire by day, a bounty of 5000, or a death close to it. In a town without an outside
+//      (Mournhold): the room they came from when they died in the last one (finding 2805).
 //   1b. The operator's configured respawn point, if they set one.
 //   1c. The nearest temple or shrine this character has visited (OT3-174), all items kept.
 //   2. WHERE YOU DIED. Not ideal (it can loop in a bad spot) but it is recoverable, and it is
@@ -38,6 +41,7 @@ import type { Plugin, PluginApi, PluginPlayer } from '../api';
 import { msg } from '../../l10n';
 import { serverLine } from '../../core/chat';
 import { questPlaceEntry } from '../../core/questplace';
+import { townReturn } from '../../core/comeback';
 import { guardedTimeout } from '../../core/beat';
 
 export const DOWNED_MS = 30_000;
@@ -47,6 +51,15 @@ const downedBy = new WeakMap<PluginApi, Map<number, ReturnType<typeof setTimeout
 const downedOf = (api: PluginApi) => {
   let m = downedBy.get(api);
   if (!m) downedBy.set(api, (m = new Map()));
+  return m;
+};
+
+// Finding 2807: the last resurrect sent to each player, as it was.
+type Sent = { cellKey?: string; x?: number; y?: number; z?: number; restoreHp?: boolean; weakened?: boolean; standUp?: boolean; hp?: number };
+const lastSentBy = new WeakMap<PluginApi, Map<number, Sent>>();
+const lastSentOf = (api: PluginApi) => {
+  let m = lastSentBy.get(api);
+  if (!m) lastSentBy.set(api, (m = new Map()));
   return m;
 };
 
@@ -111,7 +124,9 @@ export function respawnNow(api: PluginApi, player: PluginPlayer) {
   const entry = questPlaceEntry(whereTheyFell?.cellKey, api.journalOf?.(player.id)); // finding 692: ahead of every other
   const questPlace = dry(entry) ?? entry;
   const town = api.settlementOf?.(player.id); // ahead of even the configured point
-  const settlement = dry(town ? { cellKey: town.cellKey, x: town.x, y: town.y, z: town.z } : undefined);
+  // Findings 2804, 2805: not where the same thing kills them again (core/comeback.ts).
+  const back = town && townReturn(town, whereTheyFell, api.outsideKills?.(player.id), r.respawnInside === true);
+  const settlement = dry(back?.at);
   const shrine = configured || settlement ? undefined : dry(nearestShrine(api, player.id, whereTheyFell));
   const surfaced = whereTheyFell && !configured && !settlement && !shrine && /^-?\d+,-?\d+$/.test(whereTheyFell.cellKey) && whereTheyFell.z < 0
     ? { ...whereTheyFell, z: 32 }
@@ -125,16 +140,30 @@ export function respawnNow(api: PluginApi, player: PluginPlayer) {
     return;
   }
 
+  // Finding 2501: ahead of the place, so that they are turning back when they get there. Not in Hircine's maze: that hunt is the wolf's.
+  if (!questPlace) api.endWolfNight?.(player.id);
   // OT3-163: a duel or Arena death was agreed to; it neither weakens nor counts.
   const weak = !api.diedInDuel?.(player.id) && weakened(api, player);
-  api.sendEvent(player.id, 'PlayerResurrect', { ...dest, restoreHp: true, ...(weak ? { weakened: true } : {}) });
+  const body = { ...dest, restoreHp: true, ...(weak ? { weakened: true } : {}) };
+  lastSentOf(api).set(player.id, body);
+  api.sendEvent(player.id, 'PlayerResurrect', body);
   if (weak) api.chat(player.id, serverLine(msg('srv.respawn.weakened')));
   api.log('info', 'respawn.sent', {
     id: player.id, cellKey: dest.cellKey,
-    via: questPlace ? 'quest_place' : settlement ? `settlement:${town!.name}` : configured ? 'configured' : shrine ? 'shrine' : surfaced ? 'surfaced' : 'where_they_fell', weakened: weak,
+    via: questPlace ? 'quest_place' : settlement ? `settlement:${town!.name}${back!.why ? `:${back!.why}` : ''}` : configured ? 'configured' : shrine ? 'shrine' : surfaced ? 'surfaced' : 'where_they_fell', weakened: weak,
     ...(town && !settlement ? { skipped: 'settlement_underwater' } : {}),
     ...(whereTheyFell && dest === whereTheyFell && !fellDry ? { underwater: true } : {}),
   });
+}
+
+/** Finding 2807: the same respawn once more, for a body the first did not stand up. Worked out anew it could be another one: whole
+ *  where the first was at half (a second within RESEND_MS is not weakened), and to another place (the simulator has moved the
+ *  body, so "where they fell" was the place of the return with the old cell's name). */
+export function respawnAgain(api: PluginApi, player: PluginPlayer) {
+  const body = lastSentOf(api).get(player.id);
+  if (!body) { respawnNow(api, player); return; }
+  api.sendEvent(player.id, 'PlayerResurrect', body);
+  api.log('info', 'respawn.sent', { id: player.id, cellKey: body.cellKey, via: body.standUp ? 'raised_again' : 'again', weakened: body.weakened === true });
 }
 
 /** OT3-294: a downed-mode respawn (core/downed.ts ended the downed state, or the death went
@@ -147,11 +176,11 @@ export function respawnDowned(api: PluginApi, player: PluginPlayer, reason: stri
 /** OT3-294: [rules] downed = true. The state machine decides; this plugin says where. */
 function onDeathDowned(api: PluginApi, player: PluginPlayer) {
   const r = api.downed!.onDeath(player.id);
-  if (r === 'again') { respawnNow(api, player); return; }
+  if (r === 'again') { respawnAgain(api, player); return; }
   if (r !== 'respawn') return;
   // Nobody to wait for: told like before (the cell and the party), then home.
   const party = api.partyOnline?.(player.id) ?? [];
-  const cell = api.posOfPlayer?.(player.id)?.cellKey;
+  const cell = api.cellOfFall?.(player.id) ?? api.posOfPlayer?.(player.id)?.cellKey;
   const told = new Set([player.id, ...party]);
   if (cell !== undefined) {
     for (const p of api.players()) if (api.posOfPlayer?.(p.id)?.cellKey === cell) told.add(p.id);
@@ -175,7 +204,7 @@ export const respawn: Plugin = {
     // or a disconnect rather than as a death. OT3-176: the same cell and the party only --
     // a server-wide "X has fallen" is noise to everyone else (and a free stalker feed).
     const party = api.partyOnline?.(player.id) ?? [];
-    const cell = api.posOfPlayer?.(player.id)?.cellKey;
+    const cell = api.cellOfFall?.(player.id) ?? api.posOfPlayer?.(player.id)?.cellKey;
     const told = new Set([player.id, ...party]);
     if (cell !== undefined) {
       for (const p of api.players()) if (api.posOfPlayer?.(p.id)?.cellKey === cell) told.add(p.id);
@@ -188,7 +217,7 @@ export const respawn: Plugin = {
     if (api.deathWait) {
       api.deathWait.begin(player.id, 'death');
       const left = api.deathWait.leftMs(player.id);
-      if (left !== undefined && party.length > 0) {
+      if (left !== undefined && left >= 1_000 && party.length > 0) { // finding 2600: nothing left to heal within
         const secs = Math.round(left / 1000);
         for (const id of party) {
           api.chat(id, { ...serverLine(msg('srv.respawn.party_member_down', { name: player.name, s: secs })), channel: 'party' });
@@ -221,7 +250,9 @@ export const respawn: Plugin = {
     const max = api.maxHealthOf?.(victimId);
     const hp = Math.max(1, Math.round((max ?? 40) * REVIVE_HP_FRACTION));
     // Up where they lie: standUp skips the client's teleport; the position is the peer's.
-    api.sendEvent(victimId, 'PlayerResurrect', { ...(api.posOfPlayer?.(victimId) ?? {}), standUp: true, hp });
+    const body = { ...(api.posOfPlayer?.(victimId) ?? {}), standUp: true, hp };
+    lastSentOf(api).set(victimId, body); // finding 2808: a body that lies on is raised again, not sent to town
+    api.sendEvent(victimId, 'PlayerResurrect', body);
     api.log('info', 'respawn.revived', { id: victimId, by: healer.id, hp });
     return true;
   },
@@ -231,6 +262,7 @@ export const respawn: Plugin = {
   },
 
   onPlayerDisconnect(api, player) {
+    lastSentOf(api).delete(player.id);
     api.deathWait?.onDisconnect(player.id); // OT3-1076: the stored end stays; the next join resumes it
     if (api.config.rules.downed === true && api.downed) { api.downed.onDisconnect(player.id); return; }
     const downed = downedOf(api);

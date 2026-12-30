@@ -18,8 +18,8 @@ const gives = (f: Friend) => eventsOf(f.c, 'AdminGive').filter((g) => g['recordI
 const each = <T>(fs: Friend[], of: (f: Friend) => T): Record<string, T> => Object.fromEntries(fs.map((f) => [f.name, of(f)]));
 const same = <T>(fs: Friend[], v: T): Record<string, T> => each(fs, () => v);
 
-async function friends(t: TestContext, n: number): Promise<{ w: GroupWorld; f: Friend[] }> {
-  const w = await groupWorld(t, { limits: { harness: true, maxConnsPerIp: 64, loginPerMinPerIp: 1000 } }, REFS);
+async function friends(t: TestContext, n: number, config: Record<string, unknown> = {}): Promise<{ w: GroupWorld; f: Friend[] }> {
+  const w = await groupWorld(t, { limits: { harness: true, maxConnsPerIp: 64, loginPerMinPerIp: 1000 }, ...config }, REFS);
   const f: Friend[] = [];
   for (const name of NAMES.slice(0, n)) f.push(await w.join(name));
   return { w, f };
@@ -38,6 +38,17 @@ test('finding 1797: a party of six takes a quest: each is paid as a helper for e
   // The next step is another one.
   f[0]!.c.sendEvent('JournalEntry', { questId: 'q_ten', index: 20 });
   await until(() => f.every((p) => journal(w, p)['q_ten'] === 20), 'the step counts for all six');
+});
+
+test('finding 1797: with helperGold = "step" each of the six is paid once', async (t) => {
+  const { w, f } = await friends(t, 6, { rules: { helperGold: 'step' } });
+  w.party(f[0]!, ...f.slice(1));
+  await settle();
+  for (const p of f) p.c.sendEvent('JournalEntry', { questId: 'q_ten', index: 10 });
+  await until(() => f.every((p) => journal(w, p)['q_ten'] === 10), 'all have the quest');
+  await until(() => f.every((p) => gives(p).length >= 1), 'all are paid');
+  await settle(500);
+  assert.deepEqual(each(f, (p) => gives(p).map((g) => g['count'])), same(f, [40]));
 });
 
 test('ten friends, two parties: the fight, the body, a friend who leaves, a leader who drops, the escort, the door', async (t) => {

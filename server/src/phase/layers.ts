@@ -56,6 +56,14 @@ export function layer<K extends FactKind>(f: Fact | undefined, kind: K): Of<K> |
   return undefined;
 }
 
+/** Finding 2554: have these two facts of one ref put it in the same place (or both in none)? The place of a walk over the edge of a
+ *  cell is where each one's own copy went over, some units apart. */
+export function samePlace(a: Fact | undefined, b: Fact | undefined, within = 100): boolean {
+  const x = layer(a, 'moved'), y = layer(b, 'moved');
+  if (!x || !y) return x === y;
+  return x.cell === y.cell && Math.hypot(...x.pos.map((n, i) => n - y.pos[i]!)) <= within;
+}
+
 /** `f` with this layer put in (in place of the one at its level). */
 export const put = (f: Fact | undefined, l: Fact): Fact => stack([...layersOf(f), l])!;
 

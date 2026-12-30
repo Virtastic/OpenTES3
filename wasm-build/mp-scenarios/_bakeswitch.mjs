@@ -11,8 +11,9 @@ const KEYCHECK = JSON.parse(readFileSync(new URL('../webgpu/keycheck.json', impo
 
 /** The switches of a page query ('&tier=low&noshadow=1') the WebGPU bake has no shaders for, as 'name=value'. */
 export function offBake(query, keycheck = KEYCHECK) {
-  const out = [];
+  const out = [], tier = /[?&]tier=(low|mid|high)(?:&|#|$)/.exec(String(query ?? ''))?.[1] ?? 'high'; // what the harness machine gets
   for (const m of String(query ?? '').matchAll(/[?&]([a-z0-9]+)=([^&#]*)/gi)) {
+    if (keycheck.partly?.[`${m[1]}=${m[2]}`]?.[tier] === 'water') out.push(`${m[1]}=${m[2]}`); // OT3-1189: not on this tier
     if (!Object.hasOwn(keycheck.switches.dev, m[1])) continue;
     const held = keycheck.devBaked?.[m[1]];
     if (!held || !new RegExp(held).test(m[2])) out.push(`${m[1]}=${m[2]}`);

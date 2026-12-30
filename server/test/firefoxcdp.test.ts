@@ -187,3 +187,33 @@ test('firefox: a browser that crashes leaves its dump beside the logs and says w
     assert.ok(existsSync(kept), 'the dump is kept after the profile goes');
   } finally { console.log = log; rmSync(kept, { force: true }); rmSync(dir, { recursive: true, force: true }); }
 });
+
+// OT3-1733: the scenarios that compare WebGPU with WebGL2 (s1000 to s1013) run in Firefox too.
+test('firefox, OT3-1733: a half-size screenshot is half the size, and a size it cannot give is refused', { skip }, async () => {
+  const { encodePng, decodePng } = await import(pathToFileURL(join(ROOT, 'wasm-build', 'image-diff.mjs')).href) as any;
+  const data = new Uint8Array(4 * 2 * 4).fill(255); // 4 x 2: the left half black, the right half 200
+  for (let i = 0; i < 8; i++) data.fill(i % 4 < 2 ? 0 : 200, i * 4, i * 4 + 3);
+  const full = Buffer.from(encodePng({ width: 4, height: 2, data })).toString('base64');
+  const c = await client((m) => m === 'browsingContext.captureScreenshot' && { data: full });
+  const clip = { x: 0, y: 0, width: 4, height: 2 };
+  const half = decodePng(Buffer.from((await c.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 0.5 } })).data, 'base64'));
+  assert.deepEqual([half.width, half.height, [...half.data]], [2, 1, [0, 0, 0, 255, 200, 200, 200, 255]]);
+  assert.equal((await c.send('Page.captureScreenshot', { format: 'png' })).data, full, 'a whole one is passed on as it is');
+  assert.equal((await c.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 } })).data, full);
+  await assert.rejects(c.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 0.7 } }), /scale 0\.7/);
+});
+
+test('firefox, OT3-1733: its pictures lie beside Chrome\'s, its adapter needs no name, and its speed is not judged', { skip }, async () => {
+  const { inBrowserDir } = await load(), FF = { HARNESS_BROWSER: 'firefox' };
+  assert.equal(inBrowserDir('s1010', FF), 's1010-firefox');
+  assert.equal(inBrowserDir('s1010', { HARNESS_BROWSER: 'chrome' }), 's1010');
+  assert.equal(inBrowserDir('s1010', {}), 's1010');
+  const { requiredVendor } = await import(pathToFileURL(join(ROOT, 'wasm-build', 'gpu-modes.mjs')).href) as any;
+  assert.equal(requiredVendor({ HARNESS_GPU_VENDOR: 'intel', ...FF }), null, 'Firefox names no adapter: every client would fail');
+  assert.equal(requiredVendor({ HARNESS_GPU_VENDOR: 'intel', HARNESS_BROWSER: 'chrome' }), 'intel');
+  const sc = (f: string) => readFileSync(join(ROOT, 'wasm-build', 'mp-scenarios', f), 'utf8');
+  for (const [f, dir] of [['s1010-webgpu-post', "'s1010'"], ['s1011-webgpu-gui', "'s1011'"], ['s1012-webgpu-depth', "'s1012'"], ['s1013-webgpu-soft', "'s1013'"], ['_webgpuab', 'dir']] as const) {
+    assert.ok(sc(`${f}.mjs`).includes(`'harness-out', inBrowserDir(${dir}))`), `${f}: a folder for each browser`);
+  }
+  assert.match(sc('_webgpuab.mjs'), /const speed = wantsFirefox\(\) \? \{[^\n]*not measured in Firefox[^\n]*: speedSummary\(rows\);/);
+});

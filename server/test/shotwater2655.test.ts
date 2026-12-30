@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 2655 (OT3-3602): the simulator threw away every arrow fired lower than the sea, in whatever room: it asked for the water where its own idle body stands, outdoors, and not where
-// the shooter stands. The rule (mwworld/waterplane.hpp shotWaterCell) is compiled with the host c++; the wiring in worldimp.cpp is read. Bow, arrow and bodies need the game (s2420).
+// the shooter stands. The rule (mwworld/waterplane.hpp shotWaterCell) is compiled with the host c++; the wiring in worldimp.cpp is read. Bow, arrow and bodies need the game (s2422).
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';

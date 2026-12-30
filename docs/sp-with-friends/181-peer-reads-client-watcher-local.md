@@ -41,3 +41,13 @@ that local and no per-character `cellChanged`.
    harder return fight for the character who left. Low severity.
 3. General lead: audit every world-class script that reads `"<ref>".<local>` where `<ref>`'s script is
    client class; any whose effect is a quest fact (journal, item, disable) is a real defect. Not yet done.
+
+## Looked at again, 24 December (OT3-3306): left as it is
+
+There is a third way to option 1: when the watcher's number moves on at a character's return, write each of the fight's survivors down as dead for that character alone. It was weighed and not built:
+
+- no journal stage, no item and no door waits for these dead: the quest goes on from `TR_Bamz` 50, which the character has;
+- a death that is one character's own takes the body out of their world. In the original the wrecks lie there and can be emptied; the character would get neither the wreck nor the fight, and what they can now win by fighting would be gone;
+- it would give the hall a world of its own for each visitor, for up to sixteen actors, who are everybody's today.
+
+What remains is a harder way back than in the original, for whoever left in the middle of the fight.

@@ -171,6 +171,9 @@ export const PLACES = [
     what: "Sadrith Mora outside Rolis Garvon's house (cell 18,4), south-west: six lamps in view" },
   { name: 'vivec-walk', optIn: true, region: 'Ascadian Isles Region', spot: { x: 36541.8, y: -88450.2, z: 1900 }, yaw: 180, pitch: 3, walkYaw: 180,
     what: 'Vivec, on the walk outside the Arena waistworks (cell 4,-11), south: lamps over the walk, the next cantons' },
+  // OT3-3500: on a height, the nearest house some 17 m off (reckoned from a picture): as one turns, the near shadow map's end moves out to it and back.
+  { name: 'balmora-landing', optIn: true, region: 'West Gash Region', spot: { x: -21319, y: -18232, z: 1300 }, yaw: -5, pitch: 14, walkYaw: -5,
+    what: "Balmora from the strider's landing (cell -3,-3), down over the town: does the grain of the shadows change as one turns" },
   { name: 'vivec-waistworks', interior: { cell: 'Vivec, Foreign Quarter Upper Waistworks', outsideCell: '3,-10', outside: { x: 32199, y: -79119, z: 3095 } },
     yaw: 90, pitch: 5, what: 'a Vivec canton interior with many lights (Foreign Quarter Upper Waistworks: 44 light refs)' },
   { name: 'balmora-mages', interior: { cell: 'Balmora, Guild of Mages', outsideCell: '-3,-2', outside: { x: -22067, y: -14040, z: 621 } },
@@ -365,7 +368,7 @@ function shadowDelta(a, b, push) {
 }
 
 /** The settings of a settings.cfg text, by section: { Section: { key: value } } for the sections asked (later lines win). */
-export const SETTING_SECTIONS = ['Shadows', 'Shaders', 'Camera', 'Fog', 'Terrain', 'Post Processing', 'Video', 'Water'];
+export const SETTING_SECTIONS = ['Shadows', 'Shaders', 'Camera', 'Fog', 'Terrain', 'Post Processing', 'Video', 'Water', 'General', 'Models'];
 export function settingsSections(text, sections = SETTING_SECTIONS) {
   const want = new Set(sections);
   const out = Object.fromEntries(sections.map((s) => [s, {}]));
@@ -1050,10 +1053,11 @@ export function stateSummary(states) {
   const pg = s.filter((x) => x.paging);
   const pgd = pg.length >= 2 ? pg[pg.length - 1].paging[0] - pg[0].paging[0] : null;
   const ms = s.map((x) => x.misses).filter(Number.isFinite);
+  const sh = s[0].shadows; // OT3-3500: the near shadow map of the first frame, for its end moves out when nothing near is in view
   return `view distance ${vds.length ? vds.join('/') : '?'}${s.some((x) => x.vdPinned) ? ' (pinned)' : ''}; sky ${sky.join('/') || '?'}; hour ${hours.length ? `${Math.min(...hours)}-${Math.max(...hours)}` : '?'}; `
     + `cell ${uniq(s.map((x) => x.cell)).join('/') || '?'} (${uniq(s.map((x) => x.region)).join('/') || 'no region'}); engine frame p50 ${fm.length ? fm[fm.length >> 1] : '?'} ms; `
     + `paging +${pgd ?? '?'} chunks; streamed reads +${ms.length >= 2 ? ms[ms.length - 1] - ms[0] : '?'}; light stats ${s.some((x) => x.lights !== null) ? 'recorded' : 'not exposed by this engine'}; `
-    + `shadow stats ${s.some((x) => x.shadows !== null) ? 'recorded' : 'not exposed by this engine'}`;
+    + `shadow stats ${s.some((x) => x.shadows !== null) ? 'recorded' : 'not exposed by this engine'}${sh ? `, first frame: near map ${sh.width0} units wide, ends at ${sh.split}` : ''}`;
 }
 
 /** The colour a finding is drawn in. */

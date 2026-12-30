@@ -1567,6 +1567,15 @@ namespace MWMechanics
             }
         }
 
+        // Finding 2661: the owner's "Intruder!" was heard by the one at the lock alone. As "Thief!" (commitCrime above).
+        if (reported && type == OT_Trespassing && player == getPlayer() && MWMP::isClient())
+        {
+            MWMP::ScriptNote note;
+            note.mKind = "theftseen";
+            note.mRecordId = "trespass";
+            MWMP::recordScriptNote(std::move(note));
+        }
+
         for (const MWWorld::Ptr& actor : neighbors)
         {
             if (!canReportCrime(actor, victim, notWitnesses, player))
@@ -1644,7 +1653,28 @@ namespace MWMechanics
                 dispositionModifier = std::clamp(dispositionModifier, -currentDisposition, 100 - currentDisposition);
                 int baseDisposition = observerStats.getBaseDisposition();
                 if (!avatarCrime)
+                {
                     observerStats.setBaseDisposition(baseDisposition + dispositionModifier);
+                    // Finding 2660: a hand caught in a pocket is judged on the thief's own page. Kept with the
+                    // character like a script's change of disposition; unsaid, it was gone at the next login.
+                    if (type == OT_Pickpocket && player == getPlayer() && MWMP::isClient() && MWMP::notesEffectOn(actor))
+                    {
+                        MWMP::ScriptNote note = MWMP::effectNote("disposition", actor);
+                        note.mRecordId = "mod";
+                        note.mValue = static_cast<float>(dispositionModifier);
+                        note.mLevel = baseDisposition;
+                        MWMP::recordScriptNote(std::move(note));
+                    }
+                }
+                else if (type == OT_Assault)
+                {
+                    // Finding 2660: and a blow here, where it is only this engine's: the server keeps it with the
+                    // character, tells their page, and tells us (personalDisposition). A private copy is never told.
+                    MWMP::recordResentment(
+                        player.getCellRef().getRefNum(), actor.getCellRef().getRefNum(), dispositionModifier);
+                    if (!actor.getCellRef().getRefNum().hasContentFile())
+                        avatarPermanent = dispositionModifier;
+                }
                 else
                     avatarPermanent = dispositionModifier;
             }
@@ -1868,7 +1898,9 @@ namespace MWMechanics
                 {
                     const int fight
                         = target.getClass().getCreatureStats(target).getAiSetting(AiSetting::Fight).getModified();
-                    peaceful = (fight == 0);
+                    // Finding 2430: not one who fought them when they died. He would stand there for good.
+                    peaceful = (fight == 0)
+                        && !MWMP::isDoneWith(target.getCellRef().getRefNum(), attacker.getCellRef().getRefNum());
                 }
 
                 if (!peaceful)
@@ -1904,6 +1936,13 @@ namespace MWMechanics
         if (MWMP::isAvatar(target.getCellRef().getRefNum()) || MWMP::isPlayerPuppet(target.getCellRef().getRefNum()))
             return false;
         if (attacker.isEmpty() || !cls.isNpc())
+            return false;
+        // Finding 2556: a quest has set him on this player. The fight was broken off here (they were away, fell, the party
+        // parted), and he stands calm until it goes on; in the original he would be in it.
+        if (MWMP::isAvatarFoe(attacker.getCellRef().getRefNum(), target.getCellRef().getRefNum()))
+            return false;
+        // Finding 2430: nor one who fought this player when they died, and has left them alone since.
+        if (MWMP::doneWithExcuses(target.getCellRef().getRefNum(), attacker.getCellRef().getRefNum()))
             return false;
         // Finding 1862: a fight with a person excuses the blow, but on the sim peer that person may be another player. The
         // guards who fight somebody wanted were free for every stranger to kill.
@@ -2112,6 +2151,9 @@ namespace MWMechanics
 #endif
         MWMP::noteOwnFight(ptr.getCellRef().getRefNum());
         stats.getAiSequence().stack(MWMechanics::AiCombat(target), ptr);
+        // Finding 2430: whoever is done with them does not come here by itself (Actors::update): a script, a crime or a blow did it.
+        if (!target.getClass().getCreatureStats(target).isDead())
+            MWMP::endDoneWith(ptr.getCellRef().getRefNum(), target.getCellRef().getRefNum());
         // An AVATAR is a player too (the sim peer's real players; getPlayer() there is its dummy):
         // a guard fighting one must not give up when it is out of reach, and guards pursuing that
         // same avatar join -- only those, not guards chasing someone else.
@@ -2370,6 +2412,9 @@ namespace MWMechanics
 
             // Finding 1781: a login as the wolf changes nobody before anybody's eyes.
             if (MWMP::isWolfFormRestoring())
+                return;
+            // Finding 2501: nor does the morning somebody is given who died as the wolf and came back in town.
+            if (MWMP::takeQuietTurn(werewolf))
                 return;
 
             // Witnesses of the player's transformation will make them a globally known werewolf

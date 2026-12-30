@@ -27,6 +27,7 @@
 #   grit: [globs]             P3: speck-dense metal: roughness at least 0.55, so it does not sparkle
 #   grain: [names]            OT3-2213: even materials that may repeat themselves small as grain up close
 #   light-joints: [globs]     joints painted lighter than the stones: light is low in the normal map
+#   aged-iron: {class, match}  one rule more, before the others, with [Shaders] web aged iron alone
 #   fallback:                 the name heuristic's class (NormalGen::classify) -> a class here
 #
 # The values: the glass-metal note's measured class table supersedes the pbr-lite note's first
@@ -54,6 +55,7 @@ classes:
   glass-pale:  {f0: 0.04, roughness: 0.10, glass: true, wet: false, normal: off}  # pale potion vessels (G3 later)
   glass-lamp:  {f0: 0.04, roughness: 0.20, glass: true, wet: false, normal: off}  # lantern and candle glass
   glass-potion: {f0: 0.04, roughness: 0.20, glass: true, wet: false, normal: off} # tx_bottle_*
+  statue:      {normal: default}                   # what the guess gives the rest of a stone statue: wet in rain, relief
   crystal:     {f0: 0.05, roughness: 0.15, wet: false, normal: off}             # Telvanni crystals
   # Gear and metal (M1 half metal; P1 painted scale on gear).
   glass-armour: {f0: 0.05, roughness: 0.15, painted: 0.35, wet: false, normal: metal}
@@ -64,24 +66,64 @@ classes:
   steel:       {f0: 0.55, roughness: 0.5, metal: 0.5, painted: 0.35, wet: false, normal: metal}  # steel, iron, gear metal
   bronze:      {f0: 0.7, roughness: 0.4, metal: 0.5, painted: 0.35, wet: false, normal: metal}   # bronze, brass, gold
   lacquer:     {f0: 0.04, roughness: 0.45, painted: 0.6, wet: false, normal: metal}  # chitin, bonemold, bone gear
-  dwemer:      {f0: 0.55, roughness: 0.45, metal: 0.5, wet: false, normal: dwemer}   # gear and architecture: not painted
+  dwemer:      {f0: 0.55, roughness: 0.45, metal: 0.5, wet: false, normal: dwemer}   # the ruins: not painted
+  dwemer-gear: {f0: 0.55, roughness: 0.45, metal: 0.5, painted: 0.35, wet: false, normal: dwemer}   # armour and weapons, painted like all gear
   dwemer-trim: {f0: 0.55, roughness: 0.7, metal: 0.5, wet: false, normal: dwemer}    # verdigris
+  dwemer-machine: {f0: 0.55, roughness: 0.45, metal: 0.5, painted: 0.35, wet: false, normal: off}   # centurions: metal like the gear; their rivets and seams are painted on, as on every creature
   arch-metal:  {f0: 0.55, roughness: 0.5, metal: 0.5, wet: false, normal: metal}     # matte patina, no painted shine
   lantern-iron: {f0: 0.55, roughness: 0.65, metal: 0.5, wet: false, normal: metal}
+  old-iron:    {f0: 0.25, roughness: 0.75, metal: 0.2, wet: false, normal: metal}     # dull black iron, see aged-iron below
+
+# OT3-3645 ([Shaders] web aged iron, ?agediron=1): door bands, window bars, locks and lanterns whose texture is painted dark (the
+# bands 39, 42, 34 of 255, none above 72). As arch-metal (tx_metal_* below; the Skaal's tx_s_metal_* as steel) they mirror a fifth of the bright horizon, more light than their own paint gives, and gleam white, in the shade too.
+# With the switch this rule comes before all others. Pewter, silver, brass, Dwemer and Daedric metal are not in it.
+aged-iron: {class: old-iron, match: ["tx_metal_strip_*", "tx_metal_iron_rusty*", "tx_rustedmetal*", "tx_metal_rust*", "tx_metal_square_01", "tx_metal_hlaalulock",
+    "tx_metal_lid", "tx_metal_de_knob", "tx_s_metal_strip", "tx_s_metal_lock"]}
 
 rules:
   - {class: stone, match: ["tx_sewer_waterwell00"]}   # the well's wall, before *water* takes it
+  # OT3-3292: the asset pack's sheets, several of the original's textures on one: the material of what covers most of it.
+  # Without a line here they are guessed ("furniture" is fur, "ashtree" is ash). Pointless once the pack is gone.
+  - {class: none, match: ["atlad_a_helm_bearclaw", "atlad_black_anther", "atlad_kelp", "atlad_marshmerrow", "atlad_siltstrider*",
+      "atlad_skeleton", "atlad_stoneflower", "atlad_willow_flower", "tx_bc_mushroom_atlas"]}
+  - {class: wood, match: ["atlad_ashtree", "atlad_bm_cavedoor", "atlad_colony_roof", "atlad_colony_wood", "atlad_shack", "atlad_ship_hull",
+      "atlad_wood_docks", "atlas_de_furniture", "atlas_doors_01", "atlas_woodpoles",
+      "tx_bm_ic_cavedoor_*"]}                          # planks, taken for a cave's rock by the name
+  - {class: stone, match: ["atlad_colony_rock", "tx_imperial_atlas*", "tx_nord_atlas"]}
+  - {class: plaster, match: ["atlad_stat_saints", "atlas_velothi_*", "tx_hlaalu_atlas", "tx_nordcommon_atlas", "tx_redoran_atlas", "tx_redwall_atlas"]}
+  - {class: fibre, match: ["atlas_furn_basket"]}
+  - {class: glass-dark, match: ["atlad_bottle_*"]}
+  - {class: leather, match: ["atlad_a_boots_apostle"]}
+  - {class: steel, match: ["atlad_a_eleidon", "atlad_a_helm_red_watch", "atlad_molagbal", "atlad_w_umbra"]}
+  - {class: arch-metal, match: ["atlad_silverware"]}
+  - {class: default, match: ["atlad_6th*", "atlad_a_cuirass_ebon", "atlad_barnacle", "atlad_coins", "atlad_dae_*", "atlad_lw*",
+      "atlad_tree_ac", "tx_drag_stat_atlas", "tx_item_pot_redware_atlas", "tx_parasol_atlas",
+      "tx_redware_atlas", "tx_urns_atlas"]}             # no single material, or the original's texture has none here
   # Exclusions first (the name rules' false positives).
+  # OT3-3710: the parts of the great stone statues whose names say face, hair, sun or wing, and which so were skin or sky: dry in the rain
+  # above a wet body. Before "*hair*". They get what their own bodies get. Whole names: the living have faces too. If a painted face shows wrinkles,
+  # "normal: off" in the class keeps the wetness alone. server/test/statuematerials.test.ts.
+  - {class: statue, match: ["tx_daed_azura_face", "tx_daed_azura_headthing", "tx_daed_azura_sun", "tx_daed_azura_moon", "tx_daed_azura_flowerpetal",
+      "tx_daed_boethiah_face", "tx_daed_boethiah_hair", "tx_daed_malacath_face", "tx_daed_malacath_hair", "tx_daed_mehrunesdagon_face",
+      "tx_daed_mehrunesdagon_cowhead", "tx_daed_molagbal_head", "tx_daed_sheogorath_head", "tx_statue_vivechead", "tx_statue_vivec_n",
+      "tx_shrine_statue1_face", "tx_shrine_statue2__face", "tx_dragonstatue_body", "tx_dragonstatue_eye", "tx_dragonstatue_head",
+      "tx_dragonstatue_wing", "mehrunesdagon"]}
   - {class: none, match: ["tx_b_*", "b_*", "tx_cr_*", "*hair*", "*_fx*", "fx_*", "*sky*", "*cloud*", "*water*"]}
   - {class: paper, match: ["tx_book_*", "*_book_*", "*journal*", "*parchment*", "*paper*", "*scroll*", "*map_*"]}
+  # OT3-3693: the Dwemer's machines, before "tx_creature*".
+  - {class: dwemer-machine, match: ["tx_steam_centurion_*", "tx_steam_centurions_*", "tx_creature_goldsipder*", "tx_spherearcher_00"]}
   # OT3-2510: names the word lists below and in NormalGen::classify get wrong, from a list of all 4,783 retail
   # textures with their class; the common ones were looked at. Painted figures, pictures and cut-out plants
   # have no depth to show; the rest is the material it is painted as.
   - {class: none, match: ["tx_creature*", "*bonewalker*", "tx_skeleton_*", "tx_skull_*", "tx_bone_skull*", "tx_bonelord*",
-      "tx_mummy_*", "tx_c_slaughterfish*", "tx_c_t_golem*", "*siltstrider*", "*udyrfrykte*", "frost_giant", "sludgehound", "raven01", "mehrunesdagon"]}
+      "tx_mummy_*", "tx_c_slaughterfish*", "tx_c_t_golem*", "*siltstrider*", "*udyrfrykte*", "raven01"]}
+  # OT3-3693: the rest of the creatures, whose names no word list knows or knows wrongly ("sotha", "ash"). What is painted on a
+  # hide is a picture and gets no relief. server/test/creaturematerials.test.ts goes over the textures of every retail creature.
+  - {class: none, match: ["tx_ashshalk00", "tx_mount", "tx_sludgehound", "tx_frost_giant", "c_hircine_01", "tx_sotha sil_var1",
+      "tx_yagam_hand2", "tx_dwarven_robe5"]}
   - {class: none, match: ["tx_alpha_*", "tx_*alpha0*", "tx_bluealpha*", "tx_*_steam*", "tx_bm_blizzard*", "tx_bm_snowflakes*",
       "tx_black_01", "tx_labels_01", "tx_note_*", "tx_fresco_*", "tx_mural*", "tx_plate_*", "tx_dwe_weat_*", "tx_gem_*",
-      "tx_soulgem_*", "tx_portal_*", "tx_flare", "tx_hot_oil", "tx_lava_crust"]}
+      "tx_soulgem_*", "tx_portal_*", "tx_flare", "tx_hot_oil", "tx_oil_crust", "tx_lava_crust"]}
   - {class: none, match: ["tx_wickwheat_*", "tx_marshmerrow_*", "tx_bittergreen_*", "tx_bittercup_*", "tx_kreshweed_*",
       "tx_hackle-lo_*", "tx_chokeweed_*", "tx_comberry_*", "tx_roobrush_*", "tx_ivy_*", "tx_black_anther_*", "tx_branches_*",
       "tx_bc_mushroom_*", "tx_bc_fungus*", "tx_bc_lilypad_*", "tx_bm_belladona_*", "tx_bm_holly_*", "tx_bm_pine_0*",
@@ -93,6 +135,9 @@ rules:
       "tx_imp_half_01", "tx_imp_full_01", "tx_imp_plaza_*", "tx_imp_foursquares_01", "tx_imp_archtop_01", "tx_v_floor_01",
       "tx_dae_floor_01", "tx_redoran_floor_01", "tx_pit_concretefloor", "tx_shack_foundation", "tx_telv_roof01",
       "tx_m_sewer_floor_*", "tx_strongblock*", "tx_ex_stronghold_block*", "tx_ex_stronghold_plaster00", "tx_dwe_brick00", "tx_dwe_mosaic00"]}
+  # OT3-3695: Molag Amur's cold black rock, on its hills and its ground. The guess leaves out every name with "lava" in it, which is
+  # right for what glows (tx_lava*). server/test/lavarock.test.ts holds every such name to one side.
+  - {class: stone, match: ["tx_ma_lava03", "tx_ma_lava05", "tx_ma_lava05a", "tx_ma_lava06a", "tx_ma_lavaflow"]}
   - {class: plaster, match: ["tx_wall_adobe*", "tx_border_adobe*", "tx_block_adobe*", "tx_hlaalu_wall*", "tx_hlaalu_ceiling*",
       "tx_hlaalu_*edge_*", "tx_hlaalu_hallt_wall", "tx_redoran_hut_*", "tx_redoran_border_*", "tx_redoran_blue_01",
       "tx_telv_floor_int_*", "tx_mh_wall_*", "tx_mh_ceiling_*", "tx_sewer_wall*", "tx_wall_workedstone*", "tx_dwe_stucco*",
@@ -109,6 +154,19 @@ rules:
       "boarleather", "tx_a_netch*", "tx_a_belt_*", "tx_a_shieldgrip", "tx_a_apostle_boots*", "tx_a_tenpaceboot", "tx_a_chuzei_*",
       "tx_a_moragtong_h", "tx_w_*_grip", "tx_w_grip03"]}
   - {class: fur, match: ["tx_a_*fur_*", "tx_a_bearskin*", "tx_a_colovian_helm*", "tx_*wolfrug*"]}
+  # OT3-3680: armour and weapons with names of their own, taken for animals ("bear", "wolf") or for nothing.
+  # Whole names, but for Bloodmoon's fur sets, whose names begin like nothing else. server/test/gearmaterials.test.ts goes
+  # over every texture of every retail armour, clothing and weapon and fails on one without a line here or a reason there.
+  - {class: fur, match: ["a_bear_*", "a_bear2_*", "a_wolf_*", "a_wolf2_*", "tx_helm_bearclaw00", "tx_helm_bearclaw02"]}
+  - {class: leather, match: ["darkbrotherhood_arm", "darkbrotherhood_foot", "darkbrotherhood_g", "darkbrotherhood_head",
+      "tx_darkbrotherhood_torso"]}
+  - {class: lacquer, match: ["tx_helm_bearclaw01"]}         # claws
+  - {class: ebony, match: ["tx_cuirass_ebon00", "tx_cuirass_ebon01"]}
+  - {class: daedric, match: ["tx_daedra_glove2"]}           # bound armour
+  - {class: steel, match: ["tx_lordsmail00", "tx_lordsmail01", "tx_lordsmail02", "tx_fist_rand00", "tx_fist_rand01", "tx_fist_rand02",
+      "tx_ringmail_cuirass_c", "tx_ringmail_cuirass_c_01", "tx_eb_helm of tohan", "tx_art_battle axe", "tx_art_metal_shaft2",
+      "tx_art_volendrung", "tx_weapon_stendar"]}
+  - {class: bronze, match: ["tx_art_crosier"]}
   - {class: cloth, match: ["c_wool*", "c_nordic*", "tx_c_*", "tx_a_*cloth*", "tx_a_*_fabric", "tx_a_chitin_h_scarf",
       "tx_a_templar_shirt", "tx_canvaswrap*", "tx_ashl_tent_*", "tx_sail", "tx_longboatsail*", "tx_brocade_*", "tx_cushion_*",
       "tx_flag_*"]}
@@ -124,6 +182,13 @@ rules:
   - {class: crystal, match: ["*crystal*"]}
   # Metal.
   - {class: arch-metal, match: ["tx_metal_*", "tx_brassmech_*", "tx_daed_metal_*", "tx_rustedmetal*", "tx_mh_metal_*"]}
+  # OT3-3707: the brass, copper, steel and lead of the Clockwork City's walls and pipes, which the metal words below take for gear
+  # and so shade with a third of their highlight, as if the shine were painted in. server/test/clockworkcity.test.ts.
+  - {class: arch-metal, match: ["tx_brassmech00", "tx_brassmech01", "tx_coilcopper0*", "tx_copper_inset00", "tx_copperarm00",
+      "tx_copperpipe00", "tx_oldcopper0*", "tx_scraped_copper0*", "tx_swampycopper0*", "tx_scraped_metal0*", "tx_rawsteel*",
+      "tx_steelgrid0*", "tx_steel_inset*", "tx_steelspike00", "tx_leadtrim00", "tx_dark_lead0*", "tx_stl_cop_pipe00"]}
+  # OT3-3747: before the ruins' own line: with the walls' whole highlight, knees and chests glared white.
+  - {class: dwemer-gear, match: ["tx_a_dwemer_*", "tx_w_dwemer_*", "tx_w_crossbow_dwemer", "tx_spherearcherdart"]}
   - {class: dwemer-trim, match: ["tx_dwrv_trim*", "*verdigris*"]}
   - {class: dwemer, match: ["tx_dwrv_*", "tx_dwe_*", "*dwemer*", "*dwrv*", "*sotha*"]}
   - {class: ebony, match: ["*ebony*"]}
@@ -255,6 +320,11 @@ grain:
   - tx_land_darkstone_grass
   - tx_m_sewer_wall_01
   - tx_ma_dirtash
+  - tx_ma_lava03
+  - tx_ma_lava05
+  - tx_ma_lava05a
+  - tx_ma_lava06a
+  - tx_ma_lavaflow
   - tx_ma_rock04
   - tx_ma_rock04a
   - tx_ma_sulphur_rock01

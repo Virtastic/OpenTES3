@@ -10,6 +10,8 @@
 //  - Every run is on a display: Firefox without a window has no WebGL at all (measured, 162: "Exhausted GL driver
 //    options"), and the page asks for WebGL2 before it starts, with WebGPU too (GLCHECK in play/index.html). A headless
 //    Wayland compositor (weston) gives it one, on the box's GPU. A WebGL2 run is what a Linux player gets.
+//  - That display had a clock of 39 pictures a second until OT3-3548: every frame time of a Firefox run before 25 December
+//    2026 is a multiple of 25.2 ms, and "over 100 ms" began at a wait of 76. DISPLAY_CLOCK below gives it about 58 (17 ms).
 //  - Firefox sets prefs of its own for every driven browser (remote.prefs.recommended): among them the "this page is
 //    slowing down Firefox" bar is off. That bar cannot be tested here.
 //  - FIREFOX_PREFS='{"name":value}' adds prefs for one run and says so in the log, to tell suspects apart:
@@ -22,8 +24,12 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readdirSync, readFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { decodePng, downscale, encodePng } from './image-diff.mjs';
 
 export const wantsFirefox = (opts = {}, env = process.env) => (opts.browser ?? env.HARNESS_BROWSER ?? 'chrome') === 'firefox';
+
+/** OT3-1733: where a run's pictures go: beside Chrome's, so that the one sheet never takes the other's place. */
+export const inBrowserDir = (dir, env = process.env) => (wantsFirefox({}, env) ? `${dir}-firefox` : dir);
 
 export const PREFS = {
   always: { 'browser.shell.checkDefaultBrowser': false, 'browser.aboutwelcome.enabled': false, 'datareporting.policy.dataSubmissionEnabled': false,
@@ -32,11 +38,17 @@ export const PREFS = {
   webgl2: {},
 };
 
+// weston 13 without a screen shows a picture 16 ms after the last one, then waits a whole frame (16.7 ms) less the repaint window (7 ms, its
+// default) before it asks for the next: 25.2 ms measured. A window of 16 leaves the 16 ms, plus the 1 ms it always waits.
+export const DISPLAY_CLOCK = '[core]\nrepaint-window=16\n';
+export const westonArgs = (socket, ini) => ['--backend=headless', '--renderer=gl', '--width=1920', '--height=1200', '--idle-time=0', '--config=' + ini, '--socket=' + socket];
+
 let display = null; // the compositor of this harness process, one for all its clients
 async function wayland(env) {
   if (display) return display;
-  const dir = mkdtempSync(join(tmpdir(), 'omw-wl-')), socket = 'omw';
-  const p = spawn(env.WESTON_BIN || 'weston', ['--backend=headless', '--renderer=gl', '--width=1920', '--height=1200', '--idle-time=0', '--no-config', '--socket=' + socket],
+  const dir = mkdtempSync(join(tmpdir(), 'omw-wl-')), socket = 'omw', ini = join(dir, 'weston.ini');
+  writeFileSync(ini, DISPLAY_CLOCK);
+  const p = spawn(env.WESTON_BIN || 'weston', westonArgs(socket, ini),
     { stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, XDG_RUNTIME_DIR: dir } });
   let said = ''; for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { said = (said + d).slice(-4000); });
   p.on('error', (e) => { said += e.message; });
@@ -126,6 +138,15 @@ export function keyValue({ key, code }) {
   if (side) return side;
   throw new Error(`firefox: no WebDriver key for ${JSON.stringify({ key, code })}`);
 }
+/** OT3-1733: a PNG (base64) at 1/n of its size, as CDP's clip.scale gives it: BiDi has no such thing. */
+export function scaledPng(data, scale) {
+  const n = 1 / scale;
+  if (!Number.isInteger(n)) throw new Error(`firefox: a screenshot at scale ${scale} (only 1/2, 1/3, ...)`);
+  if (n === 1) return data;
+  const { width, height, rgb } = downscale(decodePng(Buffer.from(data, 'base64')), n), out = new Uint8Array(width * height * 4).fill(255);
+  for (let i = 0; i < width * height; i++) for (let c = 0; c < 3; c++) out[i * 4 + c] = Math.round(rgb[i * 3 + c]);
+  return Buffer.from(encodePng({ width, height, data: out })).toString('base64');
+}
 const BUTTON = { left: 0, middle: 1, right: 2, back: 3, forward: 4 };
 
 /** In the page, before its own scripts: capturing the mouse as the page sees it, without asking the browser (above). */
@@ -177,6 +198,7 @@ export async function bidiAsCdp(url, { width = 640, height = 360, WS = WebSocket
   });
   const stackOf = (s) => ((s && s.callFrames) || []).map((f) => `\n    at ${f.functionName || '<anonymous>'} (${f.url}:${f.lineNumber + 1}:${f.columnNumber + 1})`).join('');
   const caps = await bidi('session.new', { capabilities: { alwaysMatch: { unhandledPromptBehavior: { default: 'ignore' } } } });
+  console.log('[harness] firefox: version ' + caps.capabilities.browserVersion); // the image takes the newest when it is built
   await bidi('script.addPreloadScript', { functionDeclaration: `() => {${NO_MOUSE}\n}` });
   await bidi('session.subscribe', { events: ['log.entryAdded', 'browsingContext.load', 'browsingContext.userPromptOpened'] });
 
@@ -205,9 +227,9 @@ export async function bidiAsCdp(url, { width = 640, height = 360, WS = WebSocket
     'Page.bringToFront': (p, ctx) => bidi('browsingContext.activate', { context: ctx }),
     'Page.handleJavaScriptDialog': (p, ctx) => bidi('browsingContext.handleUserPrompt', { context: ctx, accept: p.accept !== false, ...(p.promptText !== undefined ? { userText: p.promptText } : {}) }),
     'Page.addScriptToEvaluateOnNewDocument': async ({ source }, ctx) => ({ identifier: (await bidi('script.addPreloadScript', { functionDeclaration: `() => {\n${source}\n}`, contexts: [ctx] })).script }),
-    'Page.captureScreenshot': async ({ format = 'png', quality, clip }, ctx) => ({ data: (await bidi('browsingContext.captureScreenshot', { context: ctx,
+    'Page.captureScreenshot': async ({ format = 'png', quality, clip }, ctx) => ({ data: scaledPng((await bidi('browsingContext.captureScreenshot', { context: ctx,
       format: { type: 'image/' + format, ...(quality !== undefined && format !== 'png' ? { quality: quality / 100 } : {}) },
-      ...(clip ? { clip: { type: 'box', x: clip.x, y: clip.y, width: clip.width, height: clip.height } } : {}) })).data }),
+      ...(clip ? { clip: { type: 'box', x: clip.x, y: clip.y, width: clip.width, height: clip.height } } : {}) })).data, clip?.scale ?? 1) }),
     'Network.setCacheDisabled': ({ cacheDisabled }) => bidi('network.setCacheBehavior', { cacheBehavior: cacheDisabled ? 'bypass' : 'default' }),
     'Input.dispatchKeyEvent': (p, ctx) => {
       if (p.type === 'char') return Promise.resolve({});

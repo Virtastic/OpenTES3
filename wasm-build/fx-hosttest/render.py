@@ -3,12 +3,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 """Draw a post effect's own passes over a small known scene, on the CPU.
 
-stdin: JSON { width, height, scene, uniforms, passes, probes, png? }
+stdin: JSON { width, height, sceneWidth?, sceneHeight?, scene, uniforms, passes, probes, png? }
+  sceneWidth, sceneHeight  the size the scene is drawn at when the picture has another (a render scale); no png then
   scene     GLSL ES 3.00: `void scene(vec2 uv, out vec4 color, out float depth)`; depth as the depth buffer holds it
   uniforms  { name: number | [2..4 or 16 numbers] }, applied to every program that has the name (ints by their GL type)
-  passes    [{ vert, frag, target?, scale?, format?, reads: { sampler: target } }] in order, as permutations.mjs
+  passes    [{ vert, frag, target?, scale?, format?, nearest?, reads: { sampler: target } }] in order, as permutations.mjs
             assembles them. No target = the picture, which the next pass reads as omw_SamplerLastShader.
   shadows   { sampler2DShadow name: { size, scene } }: `float shadow(vec2 uv)`, the depth the light sees first
+  pictures  { sampler2D name: { size, scene } }: `vec4 picture(vec2 uv)`, a repeating RGBA8 picture without mip levels
   probes    [[u, v], ...]
 stdout: JSON { renderer, before: [rgba...], after: [rgba...], targets: { name: [rgba...] } }, one value per probe.
 Exit 3: no software GLES here (the caller skips). LIBGL_ALWAYS_SOFTWARE: never the GPU.
@@ -50,6 +52,7 @@ if 'llvmpipe' not in renderer and 'softpipe' not in renderer:
 
 job = json.load(sys.stdin)
 W, H = job['width'], job['height']
+SW, SH = job.get('sceneWidth', W), job.get('sceneHeight', H)
 RGBA16F, R32F, R16F = (0x881A, 0x1908, 0x140B), (0x822E, 0x1903, 0x1406), (0x822D, 0x1903, 0x140B)
 RGBA8 = (0x8058, 0x1908, 0x1401)
 FORMATS = {'rgba8': RGBA8, 'rgba16f': RGBA16F, 'r16f': R16F, 'r32f': R32F}
@@ -190,23 +193,32 @@ gl.glEnableVertexAttribArray(0)
 
 FULL = '#version 300 es\nlayout(location = 0) in vec3 at; out vec2 uv; void main() { uv = at.xy * 0.5 + 0.5; gl_Position = vec4(at.xy, 0.0, 1.0); }'
 HEAD = '#version 300 es\nprecision highp float; in vec2 uv; out vec4 o;\n' + job['scene']
-picture, depth = target(W, H, RGBA16F, True), target(W, H, R32F, False)  # the opaque depth is NEAREST on the web
+if job.get('png') and (SW, SH) != (W, H):
+    fail('no png of a scene that has another size than the picture')
+picture, depth = target(SW, SH, RGBA16F, True), target(SW, SH, R32F, False)  # the opaque depth is NEAREST on the web
 draw(program(FULL, HEAD + '\nvoid main() { float d; scene(uv, o, d); }', 'scene colour'), picture, job['uniforms'], {}, 'scene colour')
 draw(program(FULL, HEAD + '\nvoid main() { float d; vec4 c; scene(uv, c, d); o = vec4(d); }', 'scene depth'), depth, job['uniforms'], {}, 'scene depth')
 for name, m in job.get('shadows', {}).items():
     shadows[name] = shadow_map(m['size'], m['scene'], job['uniforms'], 'shadow map ' + name)
+pictures = {}
+for name, m in job.get('pictures', {}).items():
+    pictures[name] = target(m['size'], m['size'], RGBA8, True)
+    for wrap in (0x2802, 0x2803):
+        gl.glTexParameteri(0x0DE1, wrap, 0x2901)  # still bound
+    draw(program(FULL, '#version 300 es\nprecision highp float; in vec2 uv; out vec4 o;\n' + m['scene'] + '\nvoid main() { o = picture(uv); }', 'picture ' + name),
+         pictures[name], job['uniforms'], {}, 'picture ' + name)
 before = probe(picture)
 targets, first = {}, read(picture) if job.get('png') else None
 for n, p in enumerate(job['passes']):
     label = p.get('name', f'pass {n}')
     if p.get('target'):
         if p['target'] not in targets:
-            targets[p['target']] = target(int(W * p.get('scale', 1)), int(H * p.get('scale', 1)), FORMATS[p.get('format', 'rgba16f')], True)
+            targets[p['target']] = target(int(W * p.get('scale', 1)), int(H * p.get('scale', 1)), FORMATS[p.get('format', 'rgba16f')], not p.get('nearest'))
         dst = targets[p['target']]
     else:
         dst = target(W, H, RGBA16F, True)
     reads = {s: targets[t] for s, t in p.get('reads', {}).items()}
-    draw(program(p['vert'], p['frag'], label), dst, job['uniforms'], {'omw_SamplerDepth': depth, 'omw_SamplerLastShader': picture, **reads}, label)
+    draw(program(p['vert'], p['frag'], label), dst, job['uniforms'], {'omw_SamplerDepth': depth, 'omw_SamplerLastShader': picture, **pictures, **reads}, label)
     if not p.get('target'):
         picture = dst
 if job.get('png'):  # before | after, side by side, gamma 2.2

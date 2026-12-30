@@ -107,17 +107,23 @@ const obey = async (): Promise<void> => {
   await fence(world.peer);
 };
 type Seen = { deaths: string[]; disabled: string[]; deleted: string[]; spawned: number; locks: J; doors: J; traps: J; memberVars: J };
+const standsIn = new Map<Soul, string>(); // the cell each declared last
 const enter = async (u: Soul, cell: string, at?: readonly [number, number, number]): Promise<Seen> => {
   const n = evs(u.c, 'WorldCellState').length, m = /^(-?\d+),(-?\d+)$/.exec(cell), p = at ?? (m ? [Number(m[1]) * 8192 + 4096, Number(m[2]) * 8192 + 4096, 200] : cells.get(cell)?.find((t) => t.type === 'DOOR')?.at ?? [0, 0, 0]);
   u.cell = cell;
   u.c.sendCellChange(cell, p[0]!, p[1]!, p[2]!);
   await fence(u.c); u.awake();
+  // Finding 2816: from one place of a cell to another within a second is a flight, and brings nothing anew; said again on the spot, it asks for it all.
+  if (standsIn.get(u) === cell) { u.c.sendCellChange(cell, p[0]!, p[1]!, p[2]!); await fence(u.c); }
+  standsIn.set(u, cell);
   await until(() => evs(u.c, 'WorldCellState').slice(n).some((e) => e['cellKey'] === cell), 3000); // (the two rooms of the opening have none)
   const s = evs(u.c, 'WorldCellState').filter((e) => e['cellKey'] === cell).at(-1) ?? {}, list = (k: string): string[] => Array.isArray(s[k]) ? s[k] as string[] : [], map = (k: string): J => (s[k] ?? {}) as J;
   return { deaths: list('deaths'), disabled: list('disabled'), deleted: list('deleted'), spawned: Object.keys(map('spawned')).length, locks: map('locks'), doors: map('doors'), traps: map('traps'), memberVars: map('memberVars') };
 };
-const beside = async (u: Soul, t: Thing): Promise<void> => { u.c.sendCellChange(t.cell, t.at[0], t.at[1], t.at[2]); await fence(u.c); u.awake(); };
+const beside = async (u: Soul, t: Thing): Promise<void> => { standsIn.set(u, t.cell); u.c.sendCellChange(t.cell, t.at[0], t.at[1], t.at[2]); await fence(u.c); u.awake(); };
+const spokeAt = new Map<Soul, number>(); // nobody begins more than two talks a second (quests.ts EVENT_RATES), and since finding 2816 the bots walked faster than that
 const speak = async (u: Soul, t: Thing): Promise<J | undefined> => {
+  await nap(Math.max(0, (spokeAt.get(u) ?? 0) + 550 - performance.now())); spokeAt.set(u, performance.now());
   const had = evs(u.c, 'DialogueLockResult').length;
   u.c.sendEvent('DialogueLock', { ref: wire(t), cellKey: t.cell, want: true });
   await until(() => evs(u.c, 'DialogueLockResult').length > had, 5000);

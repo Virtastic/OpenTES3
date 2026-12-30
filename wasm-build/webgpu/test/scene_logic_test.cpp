@@ -420,6 +420,26 @@ int main()
         CHECK(!passes.whole(&tile));
     });
 
+    run("a minimap tile drawn beside a land that waits for a layer is not whole (OT3-1526)", [] {
+        OneShotPasses passes;
+        int map = 0, tile = 0, doll = 0;
+        const auto draw = [&] {
+            passes.begin(&map, 0, &tile);
+            passes.end(0);
+        };
+        passes.begin(&doll, 0);
+        passes.end(0);
+        passes.frameWaits(); // the composite map is drawn before the tiles
+        draw();
+        CHECK(passes.incomplete(&map));
+        CHECK(!passes.whole(&tile));
+        CHECK(!passes.incomplete(&doll)); // was drawn before it
+        passes.newFrame();
+        draw();
+        CHECK(!passes.incomplete(&map));
+        CHECK(passes.whole(&tile));
+    });
+
     run("a camera with nothing to draw still clears its texture (OT3-2145)", [] {
         constexpr std::uint32_t depth = 0x100, stencil = 0x400, color = 0x4000; // GL_*_BUFFER_BIT
         // GlobalMap::clear(): a camera with no quad at all, there for its clear.
@@ -1048,6 +1068,12 @@ int main()
         CHECK(nearestCost(fire, solid) > 20);
         CHECK_EQ(nearestCost(add, fire), -1); // no alpha reference on that draw
         CHECK_EQ(nearestCost(solid, add), -1); // no depth for the soft edge
+        // OT3-1232: rain in lamplight falls as plain rain, never plain rain as lit
+        const std::string rain = "diffuseMap=1|diffuseMapUV=0|particle=1|simpleLighting=1", lit = rain + "|rainPointLighting=1";
+        CHECK_EQ(nearestCost(lit, rain), 2);
+        const std::string roofs = "|particleOcclusion=1";
+        CHECK(nearestCost(lit + roofs, rain + roofs) < nearestCost(lit + roofs, lit)); // rather unlit than in the house
+        CHECK_EQ(nearestCost(rain, lit), -1);
         // maps: never one the draw has not; the same map on another unit reads other coordinates
         CHECK_EQ(nearestCost("diffuseMap=1|diffuseMapUV=0", "diffuseMap=1|diffuseMapUV=0|envMap=1|envMapUV=3"), -1);
         CHECK_EQ(nearestCost("normalMap=1|normalMapUV=2", "normalMap=1|normalMapUV=1"), -1);
@@ -1366,15 +1392,15 @@ int main()
             }
         }
         // The blobber's block is laid out exactly as layoutBlock computes it for the GLSL
-        // uniforms (positions[100] vec3, positionCount, osg_SimulationTime, offset).
+        // uniforms (positions[100] vec4, positionCount, osg_SimulationTime, offset).
         Reflection r;
         std::string err;
         CHECK(parseReflection(read("core/ripples_blobber.comp.wgsl.reflect"), r, err));
         std::uint32_t size = 0;
         const std::vector<std::uint32_t> off = layoutBlock(
-            { { UType::Vec3, 100 }, { UType::Int, 0 }, { UType::Float, 0 }, { UType::Vec2, 0 } }, size);
+            { { UType::Vec4, 100 }, { UType::Int, 0 }, { UType::Float, 0 }, { UType::Vec2, 0 } }, size);
         CHECK_EQ(r.blocks.size(), 1u);
-        CHECK_EQ(r.blocks[0].size, size);
+        CHECK(r.blocks.size() == 1 && r.blocks[0].size == size); // a sidecar that was not read leaves none
         CHECK_EQ(r.uniforms.size(), 4u);
         for (std::size_t i = 0; i < r.uniforms.size() && i < off.size(); ++i)
             CHECK_EQ(r.uniforms[i].offset, off[i]);

@@ -93,8 +93,8 @@ test('retail: Fort Frostmoth altar and the temple shrines are found', { skip: !e
   assert.deepEqual(menuLocals(texts.get('bardoor')), { on: [1], open: [1], timer: ['*'] });
   assert.deepEqual(menuLocals(texts.get('holamayancover')).timer, ['*']);
   assert.deepEqual(menuLocals(texts.get('holamayancover')).open, [1]);
-  // finding 819: the crank's visit block only hides the wall it has moved out of the way
-  assert.deepEqual(menuLocals(texts.get('nchulfetingthright')), { doonce: [1, 2], counter: ['*'] });
+  // findings 819 and 2761: the crank half turned is a pose; that the wall is out of the way (2) is the character's
+  assert.deepEqual(menuLocals(texts.get('nchulfetingthright')), { doonce: [1], counter: ['*'] });
   // finding 1452: a lever that floods its room starts over with the water (DECISIONS OT3-943)
   assert.deepEqual(menuLocals(texts.get('torch_lever')), { state: [1], direction: [1], waterlift: ['*'], newwaterlevel: ['*'] });
   assert.deepEqual(menuLocals(texts.get('changewater_-550_400')).changelevel, [1]);

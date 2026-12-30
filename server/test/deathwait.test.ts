@@ -157,15 +157,20 @@ test('the 5 s resends while waiting re-tell the time left and are never a new de
   assert.equal(r.store.get('c1')?.until, r.now() - 5_000 + MIN);
 });
 
-test('the resend racing the respawn gets the respawn again; a numbered new death is new', () => {
+test('the resend racing the respawn says nothing, the next one gets the respawn again; a numbered new death is new', () => {
   const r = rig();
   const a = mk(1); r.add(a);
   a.deathSeq = 3;
   r.w.begin(a, 'death');
   r.advance(MIN);
   assert.equal(r.respawns.length, 1);
-  r.advance(2_000);
-  assert.equal(r.w.onDeathReport(a), 'again', 'same death number inside the guard');
+  r.advance(294);
+  assert.equal(r.w.onDeathReport(a), 'raced', 'finding 2807: the page sent it before the respawn could arrive (s170: 294 ms)');
+  assert.equal(r.agains.length, 0);
+  r.advance(5_000);
+  assert.equal(r.w.onDeathReport(a), 'again', 'five seconds later: the body still lies there');
+  r.advance(200);
+  assert.equal(r.w.onDeathReport(a), 'raced', 'and that answer has its time to arrive too');
   assert.equal(r.agains.length, 1);
   a.deathSeq = 4;
   assert.equal(r.w.onDeathReport(a), 'new', 'killed again at the respawn point: a new death and a new wait');

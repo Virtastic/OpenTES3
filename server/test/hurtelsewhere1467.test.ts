@@ -59,9 +59,16 @@ test('finding 1467: a page hurts nobody but its own player while the world is si
 test('finding 1467: weapons and our own spells ask it; what an NPC wears works on it as before', src, () => {
   const read = (p: string) => readFileSync(join(ENG, p), 'utf8');
   srcMatch(read('mwmechanics/spelleffects.cpp'), /caster == getPlayer\(\) \? MWMP::isHurtElsewhere\(target\) : MWMP::isPuppet\(target\.getCellRef\(\)\.getRefNum\(\)\)/);
-  srcMatch(read('mwmp/puppets.cpp'), /if \(!isClient\(\) \|\| !peerRulesBody\(\)\)[^\n]*\n\s*return false;/);
   srcMatch(read('mwmp/luabindings.cpp'), /api\["isHurtElsewhere"\]/);
-  srcMatch(read('mwmp/puppets.cpp'), /void recordMagicHit\(const MagicHit& hit\)\s*\{\s*keepNewest\(pending\(\), hit, sMaxPending\);/); // finding 1327
+  srcMatch(read('mwmp/puppets.cpp'), /void recordMagicHit\(const MagicHit& hit\)\s*\{[\s\S]{0,300}?keepNewest\(pending\(\), hit, sMaxPending\);/); // finding 1327
   const lua = readFileSync(join(ENG, '..', '..', 'files', 'data-mw', 'scripts', 'omw', 'combat', 'local.lua'), 'utf8');
   srcMatch(lua, /local function onHit\(data\)\n(?:\s*--[^\n]*\n)*\s*if mp\.isHurtElsewhere\(self\.object\) then return end/);
+});
+
+test('finding 2139: with the simulator away our blows and spells hurt nobody on this page either, and none is kept for later', src, () => {
+  const p = readFileSync(join(ENG, 'mwmp/puppets.cpp'), 'utf8');
+  const ask = /bool isHurtElsewhere\(const MWWorld::Ptr& target\)\s*\{([\s\S]*?)\n    \}/.exec(p)?.[1] ?? '';
+  srcMatch(ask, /if \(puppet \|\| !isClient\(\)\)[^\n]*\n\s*return puppet;/);
+  assert.ok(!ask.includes('peerRulesBody'), 'the answer does not hang on whether the simulator is up');
+  srcMatch(p, /void recordMagicHit\(const MagicHit& hit\)\s*\{\s*(?:\/\/[^\n]*\n\s*)*if \(isClient\(\) && !peerRulesBody\(\) && !isPlayerPuppet\(hit\.mTarget\)\)\s*return;/);
 });

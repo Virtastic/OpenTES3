@@ -16,6 +16,8 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/statemanager.hpp"
 #include "../mwbase/world.hpp"
+
+#include "../mwmp/puppets.hpp"
 #include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/esmstore.hpp"
 
@@ -168,7 +170,8 @@ namespace MWLua
         api["l10n"] = context.cachePackage("openmw_core_l10n",
             [lua]() { return LuaUtil::initL10nLoader(lua, MWBase::Environment::get().getL10nManager()); });
 
-        api["getGameDifficulty"] = []() { return Settings::game().mDifficulty.get(); };
+        // OpenTES3 finding 2785: online the server's [rules].difficulty, as in difficultyscaling.cpp.
+        api["getGameDifficulty"] = []() { return MWMP::effectiveDifficulty(Settings::game().mDifficulty); };
 
         sol::table readOnlyApi = LuaUtil::makeReadOnly(api);
         return context.setTypePackage(readOnlyApi, "openmw_core");

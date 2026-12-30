@@ -230,9 +230,9 @@ async function evening(t: TestContext, tables: Record<string, unknown>): Promise
   for (const f of all) declare(f);
   await heardBack(avis);
   avis.c.sendEvent('MailSend', { name: 'Brannoc', payload: JSON.stringify({ subject: 'yours', body: 'thanks', items: [{ id: 'steel longsword', n: 1 }], gold: 25 }) });
+  await applied(avis); // OT3-3804: the letter goes out when her engine has given the goods up
   const sent = (await avis.c.waitEvent('MailResult')).value as { ok: boolean };
   assert.equal(sent.ok, true, JSON.stringify(sent));
-  await applied(avis);
   brannoc.c.sendEvent('MailList', {});
   const box = (await brannoc.c.waitEvent('MailBox', (v) => ((v as { mails: unknown[] }).mails ?? []).length > 0)).value as { mails: { id: number }[] };
   brannoc.c.sendEvent('MailCollect', { id: String(box.mails[0]!.id) });

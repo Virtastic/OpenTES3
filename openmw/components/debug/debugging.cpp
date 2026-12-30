@@ -2,7 +2,12 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "debugging.hpp"
 
+#include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <fstream>
 #include <iostream>
@@ -43,6 +48,12 @@
 #endif
 
 #include <SDL_messagebox.h>
+
+// OT3-3461: the log is written by threads of its own, except on the web, where a line goes to the browser's console.
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#define OMW_ASYNC_LOG
+#include "asynclog.hpp"
+#endif
 
 namespace Debug
 {
@@ -292,6 +303,60 @@ namespace Debug
             bool mUseColor;
         };
 
+#ifdef OMW_ASYNC_LOG
+        // The file, stdout and stderr: each has its own thread, so a file that blocks holds up neither the frame nor the
+        // lines for stdout, which the server reads.
+        std::array<std::atomic<AsyncLog*>, 3> asyncLogs{};
+
+        AsyncLog* makeAsyncLog(std::size_t index, std::ostream* stream)
+        {
+            asyncLogs[index] = new AsyncLog([stream](const char* data, std::size_t size) {
+                stream->write(data, static_cast<std::streamsize>(size));
+                stream->flush();
+            });
+            return asyncLogs[index];
+        }
+
+        void finishLogs()
+        {
+            // Once, and 3 s for all of them together: the server gives a simulator it stops 5 s (STOP_GRACE_MS).
+            static std::atomic<bool> begun{ false };
+            if (begun.exchange(true))
+                return;
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            for (const auto& log : asyncLogs)
+                if (AsyncLog* const v = log.load())
+                    v->finish(static_cast<int>(std::max<std::int64_t>(1,
+                        std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now())
+                            .count())));
+        }
+
+        class Queued
+        {
+        public:
+            explicit Queued(AsyncLog* log, bool useColor = false)
+                : mLog(log)
+                , mUseColor(useColor)
+            {
+            }
+
+            void write(const char* str, std::streamsize size, Level level)
+            {
+                const std::string_view text(str, static_cast<std::size_t>(size));
+                if (!mUseColor)
+                    return mLog->push(text);
+                std::string coloured = "\033[0;" + std::to_string(getColor(level)) + 'm';
+                coloured += text;
+                coloured += "\033[0;" + std::to_string(Reset) + 'm';
+                mLog->push(coloured);
+            }
+
+        private:
+            AsyncLog* mLog;
+            bool mUseColor;
+        };
+#endif
+
         class Buffer
         {
         public:
@@ -355,13 +420,23 @@ namespace Debug
         static std::unique_ptr<std::ostream> rawStdout = nullptr;
         static std::unique_ptr<std::ostream> rawStderr = nullptr;
         static std::unique_ptr<std::mutex> rawStderrMutex = nullptr;
+#ifdef OMW_ASYNC_LOG
+        // Never closed or destroyed: at the exit its thread may still be held up in it. Every write is flushed.
+        std::ofstream& logfile = *new std::ofstream;
+#else
         static std::ofstream logfile;
+#endif
 
 #if defined(_WIN32) && defined(_DEBUG)
         static boost::iostreams::stream_buffer<DebugOutput> sb;
 #else
-        static boost::iostreams::stream_buffer<Tee<Identity, Coloured>> standardOut;
-        static boost::iostreams::stream_buffer<Tee<Identity, Coloured>> standardErr;
+#ifdef OMW_ASYNC_LOG
+        using StandardSink = Tee<Queued, Queued>;
+#else
+        using StandardSink = Tee<Identity, Coloured>;
+#endif
+        static boost::iostreams::stream_buffer<StandardSink> standardOut;
+        static boost::iostreams::stream_buffer<StandardSink> standardErr;
         static boost::iostreams::stream_buffer<Tee<Buffer, Coloured>> bufferedOut;
         static boost::iostreams::stream_buffer<Tee<Buffer, Coloured>> bufferedErr;
 #endif
@@ -380,6 +455,15 @@ namespace Debug
     Misc::Locked<std::ostream&> getLockedRawStderr()
     {
         return Misc::Locked<std::ostream&>(*rawStderrMutex, getRawStderr());
+    }
+
+    void waitForLogs(int timeoutMs) noexcept
+    {
+#ifdef OMW_ASYNC_LOG
+        for (const auto& log : asyncLogs)
+            if (const AsyncLog* const v = log.load())
+                v->drained(timeoutMs);
+#endif
     }
 
     Level getDebugLevel()
@@ -405,7 +489,9 @@ namespace Debug
 
 #if !(defined(_WIN32) && defined(_DEBUG))
         const std::string logName = Misc::StringUtils::lowerCase(appName) + ".log";
+#ifndef __EMSCRIPTEN__
         logfile.open(logDir / logName, std::ios::out);
+#endif // finding 2793: in the browser this file is the tab's memory, stored anew whole every 15 s. The console has every line
 
         Identity log(logfile);
 
@@ -414,8 +500,16 @@ namespace Debug
 
         globalBuffer.clear();
 
+#ifdef OMW_ASYNC_LOG
+        const Queued file(makeAsyncLog(0, &logfile));
+        const bool useColor = useColoredOutput();
+        standardOut.open(Tee(file, Queued(makeAsyncLog(1, new std::ostream(rawStdout->rdbuf())), useColor)));
+        standardErr.open(Tee(file, Queued(makeAsyncLog(2, new std::ostream(rawStderr->rdbuf())), useColor)));
+        std::atexit(finishLogs);
+#else
         standardOut.open(Tee(log, Coloured(*rawStdout)));
         standardErr.open(Tee(log, Coloured(*rawStderr)));
+#endif
 
         std::cout.rdbuf(&standardOut);
         std::cerr.rdbuf(&standardErr);
@@ -500,6 +594,9 @@ namespace Debug
         // RETURNS immediately while the game keeps running. Running this here (mid-game) would
         // restore unformatted cout and set sMinDebugLevel=All, flooding the console with every
         // Debug/Verbose line (e.g. the per-job DetourNavigator spam) with no timestamp/level.
+#ifdef OMW_ASYNC_LOG
+        finishLogs();
+#endif
         // Restore cout and cerr
         std::cout.rdbuf(rawStdout->rdbuf());
         std::cerr.rdbuf(rawStderr->rdbuf());

@@ -20,6 +20,7 @@
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/containerstore.hpp"
 #include "../mwworld/customdata.hpp"
+#include "../mwworld/doorview.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/failedaction.hpp"
 #include "../mwworld/ptr.hpp"
@@ -192,8 +193,10 @@ namespace MWClass
                 }
                 else
                 {
+                    ESM::Position destination = ptr.getCellRef().getDoorDest();
+                    destination.rot[0] = MWWorld::doorPitch(destination.rot[0]); // finding 2900
                     std::unique_ptr<MWWorld::Action> action = std::make_unique<MWWorld::ActionTeleport>(
-                        ptr.getCellRef().getDestCell(), ptr.getCellRef().getDoorDest(), true);
+                        ptr.getCellRef().getDestCell(), destination, true);
                     action->setSound(openSound);
                     return action;
                 }

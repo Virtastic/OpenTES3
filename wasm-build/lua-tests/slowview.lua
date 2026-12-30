@@ -110,7 +110,7 @@ function M.sim(o)
     puppetState = function() return shown.x, shown.y, 0, yaw, 0, o.swims ~= nil, 0, false,
       stage >= 1 and (o.told or physLag) or nil, stage >= 3 and frameReal or nil end,
     puppetAtRest = function(_, x, y) return shown.x == x and shown.y == y end,
-    puppetControls = function(_, f, s, dyaw, _, _, run, _, gf, gs)
+    puppetControls = function(_, f, s, dyaw, _, _, run, _, _, _, _, gf, gs)
       c.f, c.s, c.yaw, c.gf, c.gs = f, s, dyaw, gf or 0, gs or 0
       if run ~= nil then c.run = run end
       c.changed = true

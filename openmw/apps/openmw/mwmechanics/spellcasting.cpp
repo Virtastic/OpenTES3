@@ -1,5 +1,6 @@
 #include "spellcasting.hpp"
 
+#include <components/esm3/loadclot.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadmgef.hpp>
@@ -128,6 +129,10 @@ namespace MWMechanics
                     continue;
                 // OT3-875: nor another held interior's bodies at the same coordinates (sim peer).
                 if (!mCaster.isEmpty() && !MWMP::roomsMeet(mCaster, affected))
+                    continue;
+                // Finding 3848: a ring that a script lays down (ritual_ring and three more, all of Bloodmoon) casts a light for the eye,
+                // with one point of damage in it. It carries no phase: one friend's rite killed the victim of the other's, who has one health.
+                if (MWMP::isSimPeer() && !mCaster.isEmpty() && mCaster.getType() == ESM::Clothing::sRecordId)
                     continue;
 
                 auto& list = toApply[affected];

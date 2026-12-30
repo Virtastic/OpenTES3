@@ -12,6 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
+import { glslCut, hasGpp, runGlsl } from './glslhost';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -103,7 +104,8 @@ test('OT3-1073: material.cpp groups four layers a pass on the web, only for plai
   srcMatch(src, /constexpr std::size_t kLayersPerPass = 4;/);
   const elig = src.slice(src.indexOf('bool groupedLayersApply('), src.indexOf('static std::vector<osg::ref_ptr<osg::StateSet>> createGroupedPasses('));
   srcMatch(elig, /if \(isComposite \|\| esm4terrain \|\| layers\.size\(\) < 2 \|\| blendmaps\.size\(\) != layers\.size\(\)\)\s*return false;/);
-  srcMatch(elig, /if \(layer\.mNormalMap \|\| layer\.mSpecular \|\| layer\.mParallax\)\s*return false;/);
+  srcMatch(elig, /if \(layer\.mSpecular \|\| layer\.mParallax\)\s*return false;/);
+  srcMatch(elig, /if \(layer\.mNormalMap\s+&& !\(Settings::terrain\(\)\.mWebGroundOnePass && Settings::shadows\(\)\.mEnableShadows\s+&& Settings::shadows\(\)\.mNumberOfShadowMaps > 1 && isTwoChannel\(\*layer\.mNormalMap\)\s+&& mappedGroupFits\(layers\.size\(\), freeUnits\)\)\)\s*return false;/, 'two channels only, and only where a shader is baked and has room');
   srcMatch(elig, /std::getenv\("OMW_TERRAIN_MULTIPASS"\)/);
   const grouped = src.slice(src.indexOf('static std::vector<osg::ref_ptr<osg::StateSet>> createGroupedPasses('), src.indexOf('std::vector<osg::ref_ptr<osg::StateSet>> createPasses(Resource::SceneManager*'));
   // the per-layer path's blending, depth and bins, group by group
@@ -120,7 +122,7 @@ test('OT3-1073: material.cpp groups four layers a pass on the web, only for plai
   srcMatch(grouped, /getShader\("terrain\.vert", defineMap, osg::Shader::VERTEX\)/);
   srcMatch(grouped, /getShader\("terrain_layers\.frag", fragDefines, osg::Shader::FRAGMENT\)/);
   // web only, before the per-layer loop
-  srcMatch(src, /#ifdef __EMSCRIPTEN__\s*if \(groupedLayersApply\(layers, blendmaps, isComposite, esm4terrain\)\)\s*return createGroupedPasses\(/);
+  srcMatch(src, /#ifdef __EMSCRIPTEN__\s*if \(groupedLayersApply\(layers, blendmaps, isComposite, esm4terrain,\s*sceneManager->getShaderManager\(\)\.getAvailableTextureUnits\(\)\)\)\s*return createGroupedPasses\(/);
 });
 
 test('OT3-1073: terrain_layers.frag sums the group before lighting, guards an empty group, in both trees and the install list', engine, () => {
@@ -129,7 +131,16 @@ test('OT3-1073: terrain_layers.frag sums the group before lighting, guards an em
   assert.equal(strip(a!), strip(b!), 'the two copies are the same shader');
   for (let k = 1; k <= 3; k++) {
     srcMatch(a!, new RegExp(`#if @layerCount > ${k}\\nuniform sampler2D diffuseMap${k};\\nuniform sampler2D blendMap${k};`));
-    srcMatch(a!, new RegExp(`weight = texture2D\\(blendMap${k}, blendMapUV\\)\\.a;\\n\\s+layers \\+= texture2D\\(diffuseMap${k}, adjustedUV\\)\\.xyz \\* weight \\* selfGrainScale\\(diffuseMap${k}, adjustedUV, uvStep, weight > 0\\.0 \\? layerGrain\\.${'xyzw'[k]} : 0\\.0\\);\\n\\s+coverage \\+= weight;`));
+    srcMatch(a!, new RegExp(`weight = texture2D\\(blendMap${k}, blendMapUV\\)\\.a;\\n\\s+layers \\+= texture2D\\(diffuseMap${k}, adjustedUV\\)\\.xyz \\* weight \\* selfGrainScale\\(diffuseMap${k}, adjustedUV, uvDx, uvDy, weight > 0\\.0 \\? layerGrain\\.${'xyzw'[k]} : 0\\.0\\);\\n\\s+coverage \\+= weight;`));
+  }
+  srcMatch(a!, /#if @normalMap\n#include "lib\/util\/dither\.glsl"\n#endif/);
+  srcMatch(a!, /passViewPos\);\n\n#if @normalMap && @sceneDither\n[^\n]*\n\s+gl_FragData\[0\]\.rgb \+= omw_dither\(gl_FragCoord\.xy\);\n#endif/, 'after the fog, as terrain.frag has it');
+  // [Terrain] web ground one pass: with normal maps the weights come in one texture and each layer brings its normal
+  for (let k = 1; k <= 3; k++) {
+    const c = 'xyzw'[k];
+    srcMatch(a!, new RegExp(`#if @layerCount > ${k}\\nuniform sampler2D diffuseMap${k};\\nuniform sampler2D normalMap${k};\\n#endif`));
+    srcMatch(a!, new RegExp(`#if @layerCount > ${k}\\n\\s+layers \\+= texture2D\\(diffuseMap${k}, adjustedUV\\)\\.xyz \\* weights\\.${c} \\* selfGrainScale\\(diffuseMap${k}, adjustedUV, uvDx, uvDy, weights\\.${c} > 0\\.0 \\? layerGrain\\.${c} : 0\\.0\\);\\n#endif`));
+    srcMatch(a!, new RegExp(`#if @layerCount > ${k}\\n\\s+normal \\+= layerNormal\\(texture2D\\(normalMap${k}, adjustedUV\\)\\.xy, layerRelief\\.${c}\\) \\* weights\\.${c};\\n#endif`));
   }
   srcMatch(a!, /gl_FragData\[0\] = vec4\(layers \/ max\(coverage, 0\.00001\), coverage\);/);
   srcMatch(a!, /float shadowing = unshadowedLightRatio\(euclideanDepth\);/, 'the radial shadow fade (OT3-1042)');
@@ -151,6 +162,60 @@ test('OT3-1073: the page\'s ?terrainpasses=multi A/B and the WebGPU corpus\'s gr
     assert.ok(vert, `program ${ids[0]} pairs terrain.vert`);
     const { layerCount: _l, ...rest } = d;
     assert.deepEqual(vert[1], rest, 'the vertex shader is the per-layer blended layer\'s (same defines, same hash)');
-    assert.deepEqual(vert[1], m.terrainDefines({ blendMap: true, writeNormals: vert[1].writeNormals === '1' }));
+    const mapped = d.normalMap === '1';
+    assert.deepEqual(vert[1], m.terrainDefines({ blendMap: true, writeNormals: vert[1].writeNormals === '1', normalMap: mapped, reconstructNormalZ: mapped }));
   }
+  // The key with normal maps reads its weights from one texture: were it missing, WebGPU would take the one without
+  // and read them from textures that are not there. So all eight are baked, for every define set that makes maps.
+  const sets = m.GLOBAL_DEFINE_SETS.filter((g: Record<string, string>) => m.generatesMaps(g));
+  assert.ok(sets.length > 0);
+  for (const g of sets) for (const normalMap of ['0', '1'])
+    assert.equal(frag.filter((e: unknown[]) => (e[1] as Record<string, string>).normalMap === normalMap && (!e[5] || (e[5] as (x: unknown) => boolean)(g))).length, 8, `normalMap ${normalMap}`);
+});
+
+test('OT3-1073: with normal maps: one texture on the ground gives the per-layer normal; where two meet, the light is within a few levels', { skip: engine.skip ?? (hasGpp ? false : 'no g++') }, () => {
+  const src = read(join(trees[0]!, 'compatibility', 'terrain_layers.frag'));
+  srcMatch(src, /vec4 weights = texture2D\(blendMap, blendMapUV\);/, 'the weights in one texture');
+  srcMatch(src, /normal = normalize\(vec3\(normal\.xy \* \(1\.0 - smoothstep\(6000\.0, 8192\.0, euclideanDepth\)\), normal\.z \+ 0\.00001\)\);/);
+  const [line] = runGlsl(glslCut(src, 'vec3 layerNormal', 'layerNormal'), `
+  auto r = [s = 1u]() mutable { s = s * 1664525u + 1013904223u; return float(s >> 8) / float(1 << 24); };
+  auto code = [&](float steep) { float a = 6.2832f * r(), l = steep * r(); return vec2(0.5f + 0.5f * l * cos(a), 0.5f + 0.5f * l * sin(a)); };
+  auto perLayer = [](vec2 c, float fade) { vec3 n(c.x * 2 - 1, c.y * 2 - 1, 0); n.z = sqrt(1 - n.x * n.x - n.y * n.y); return normalize(vec3(n.x * fade, n.y * fade, n.z)); };
+  float one = 0, flat = 0, most = 0, sum = 0; const int N = 20000;
+  vec3 none = normalize(vec3(0, 0, 0) + vec3(0, 0, 0.00001f));
+  for (int i = 0; i < N; i++) {
+    vec2 a = code(0.7f), b = code(0.7f); float fade = r(), w = r(), sun = 1.5708f * r();
+    vec3 g = layerNormal(a, 1); one = max(one, length(normalize(vec3(g.x * fade, g.y * fade, g.z + 0.00001f)) - perLayer(a, fade)));
+    flat = max(flat, length(layerNormal(a, 0) - vec3(0, 0, 1)));
+    vec3 light(cos(sun), 0, sin(sun)), m = layerNormal(a, 1) * w + layerNormal(b, 1) * (1 - w);
+    float each = w * max(dot(perLayer(a, 1), light), 0.f) + (1 - w) * max(dot(perLayer(b, 1), light), 0.f), both = max(dot(normalize(m), light), 0.f);
+    most = max(most, std::fabs(each - both)); sum += std::fabs(each - both); }
+  printf("%g %g %g %g %g\\n", one, flat, most, sum / N, none.z);`);
+  const [one, flat, most, mean, none] = line!.split(' ').map(Number) as number[];
+  assert.ok(one! < 2e-5 && flat! === 0 && none === 1, `${line}`);
+  console.log(`two textures at any mix, slopes up to 44 degrees: the light differs by ${(mean! * 100).toFixed(1)}% of full sun on average, ${(most! * 100).toFixed(1)}% at most`);
+  assert.ok(mean! < 0.04 && most! < 0.3, `${line}`);
+});
+
+test('OT3-1073: never a seventeenth texture: what the shader names is counted, and where it would not fit the old way is taken', { skip: engine.skip ?? (hasGpp ? false : 'no g++') }, () => {
+  // The names of the shared text: one more here has to be counted in material.cpp too.
+  const glsl = (...p: string[]) => read(join(trees[0]!, ...p)), names = (s: string) => [...s.matchAll(/^\s*uniform sampler\w+ (\w+)/gm)].map((m) => m[1]!);
+  const shared = glsl('lib', 'core', 'fragment.glsl').replace(/#if @waterRefraction[\s\S]*?#endif/, '');
+  assert.deepEqual(names(shared), ['reflectionMap', 'lastShader', 'sky', 'opaqueDepthTex']);
+  srcMatch(shared, /#if @skyBlending\s+uniform sampler2D sky;/);
+  assert.deepEqual(names(glsl('lib', 'material', 'wet.glsl')), ['wetCoverMap']);
+  const own = glsl('compatibility', 'terrain_layers.frag');
+  const includes = [...own.matchAll(/#include "([^"]+)"/g)].map((m) => m[1]!).filter((f) => !/wet\.glsl|shadows_fragment/.test(f));
+  for (const f of includes) assert.deepEqual(names(existsSync(join(trees[0]!, f)) ? glsl(f) : glsl('compatibility', f)), [], f);
+  const mapped = own.slice(own.indexOf('uniform sampler2D diffuseMap;'), own.indexOf('vec3 layerNormal(')); // four layers with maps
+  assert.equal(names(mapped).length, 9);
+
+  const src = read(material), at = src.indexOf('constexpr std::size_t kNamedWithoutUnit'), rule = src.slice(at, src.indexOf('bool groupedLayersApply('));
+  // Kept for others: the depth always; the sky; the roofs with PBR; the shadow maps (reserveGlobalTextureUnits, shadermanager.cpp).
+  const out = runGlsl(`constexpr std::size_t kLayersPerPass = 4;\n${rule}`, `
+  int kept[][2] = { { 5, 4 }, { 5, 3 }, { 6, 4 }, { 6, 3 }, { 4, 4 }, { 1, 9 }, { 8, 2 }, { 9, 2 }, { 15, 2 } };
+  for (auto& k : kept) printf("%d ", int(mappedGroupFits(k[1], 16 - k[0])));`);
+  // mid and high: two shadow maps, roofs, sky, depth = 5 kept, 9 for the ground, 2 only named: 16, it fits. A third shadow map: four layers do not, three do.
+  assert.equal(out[0]!.trim(), '1 1 0 1 1 1 1 1 0');
+  srcMatch(read(join(root, 'openmw', 'apps', 'openmw', 'engine.cpp')), /mMaxTextureImageUnits = std::min\(mMaxTextureImageUnits, 16\);/, 'no card counts for more than 16');
 });

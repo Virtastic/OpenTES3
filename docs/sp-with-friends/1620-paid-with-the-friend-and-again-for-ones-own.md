@@ -63,4 +63,4 @@ from the lines; `HH_RentCollector` and `MG_PayDues` were run on the server.
 | `HH_RentCollector` | Rovone Arvel, Odral Helvi | 100 | 100 |
 | `HR_TaxCollector` | Hetman Abelmawia, Hlaren Ramoran | 50 or 60 | the same |
 
-Whether the errand's money should come with the credit is the maintainer's to say; nothing was changed.
+Decided on 25 December 2026: the money comes with the credit, and is handed in with it. See finding [2685](2685-the-dues-my-friend-did-not-get.md); the table above is how it was before.

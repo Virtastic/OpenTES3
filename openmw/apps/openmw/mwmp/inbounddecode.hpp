@@ -50,6 +50,15 @@ namespace MWMP
         std::map<std::tuple<std::uint16_t, std::uint32_t, std::uint64_t>, int> mSeen; // type, epoch, who
     };
 
+    // Finding 2673: THE NUMBER ON A POSE FRAME COMES ROUND. It is one count of 32 bits for the whole server, some thousands of
+    // them a second in a full world: after a few weeks without a restart it begins at 0 again. Compared as a plain number, everything after that
+    // was "old" to every page and to the simulator until they connected anew, and nobody moved any more. Older is what lies less than
+    // half the range behind. A line that has had none yet (0) takes the first as it comes.
+    inline bool isStaleSeq(uint32_t seq, uint32_t last)
+    {
+        return last != 0 && static_cast<int32_t>(seq - last) <= 0;
+    }
+
     // Decodes one frame. `isText`: a session-tier text frame (handed on as MP_SessionJson).
     // `lastMoveSeqIn` is the movement family's stale-drop watermark; it is read and advanced
     // exactly as the pump did (a newer seq advances it even when the rest of the frame is bad).

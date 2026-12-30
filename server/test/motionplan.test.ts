@@ -39,6 +39,25 @@ test('the same movements in both takes: in order, inside the film, and every row
   }
 });
 
+test('OT3-3787: the film of the turned legs differs in its one line too, and shows the way at an angle, backwards and straight', opts, async () => {
+  const m = await plan(), l = m.LOOKS.legturn;
+  const [off, on] = l.takes.map((t: Any) => bootPage(`?stream${t.query}`).text.split('\n'));
+  assert.ok(!off.includes(l.line) && on.includes(l.line));
+  assert.equal(on.filter((x: string) => x !== l.line).join('\n'), off.join('\n'));
+  const [s] = l.scenes, ways: number[] = [];
+  let yaw = s.from.yaw;
+  for (const [at, cmd] of s.acts) {
+    const face = /^face:(-?\d+),(-?\d+)/.exec(cmd), walk = /^walk:(-?\d+),(-?\d+),(\d+):run$/.exec(cmd);
+    if (face) yaw = Math.round(Math.atan2(Number(face[1]) - s.from.x, Number(face[2]) - s.from.y) * 180 / Math.PI);
+    else {
+      assert.ok(walk && at + Number(walk[3]) < s.seconds * 1000, cmd);
+      ways.push((yaw + Math.atan2(Number(walk[1]), Number(walk[2])) * 180 / Math.PI + 360) % 360);
+    }
+  }
+  assert.deepEqual(ways.map(Math.round), [90, 270, 90], 'across the picture, back, and across again');
+  assert.ok(m.motionSheet({ angle: { on: { clip: 'angle-on.webm', stills: [] } } }, 'webgpu', l).includes('legs turned'));
+});
+
 test('a turn is made in steps, ends on its heading and goes the way it says', opts, async () => {
   const m = await plan();
   const yaw = (cmd: string) => { const [x = 0, y = 0] = cmd.slice(5).split(',').map(Number); return (Math.atan2(x - m.MARK.x, y - m.MARK.y) * 180 / Math.PI + 360) % 360; };

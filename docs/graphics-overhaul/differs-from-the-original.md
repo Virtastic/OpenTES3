@@ -85,7 +85,7 @@ Effects shorter than about a tenth of a second (a cure, a dispel) can still be m
 | what | who sees it | state |
 |---|---|---|
 | **A werewolf's wide view is missing** in first person: `General_Werewolf_FOV` (100) is in no `openmw.cfg`, so the wolf keeps the normal view. Adding the line is not enough: with it, `RenderingManager::getFieldOfView` answers 1 instead of 100 (a slip in OpenMW itself), and scripts that ask for the view get that | players who are werewolves | OT3-2665, low, after the release: the setting in both `openmw.cfg` files, and the one word in the function |
-| **The flash round a friend who arrives by Divine or Almsivi Intervention** (`VFX_Summon_end`). *Corrected in pass 335:* the original shows it only for the two Interventions and only where they arrive. Recall has none, and nobody has one where they leave | whoever stands at the temple or shrine | OT3-2696, low, after the release: it needs the mover's page and the server, not only a few lines on the watcher's side |
+| **The flash round a friend who arrives by Divine or Almsivi Intervention** (`VFX_Summon_end`). *Corrected in pass 335:* the original shows it only for the two Interventions and only where they arrive. Recall has none, and nobody has one where they leave | whoever stands at the temple or shrine | OT3-2696, low: mended on ot3-january, not yet run (finding 2508) |
 | **Solstheim's six standing stones ring again**, once in a session, after their ritual is done: the one script of the 118 above without a further condition | whoever comes back there | OT3-2726, low, after the release: hold a cell's scripts until its record has come, for a second at most, as the server's side does (`awaitedrecord.hpp`) |
 | **Colour-changing meshes share one colour**: two copies of the same mesh show the state of whichever moved last | six meshes have such a colour change (counted) | OT3-1540, open |
 | **A door moved by a world script** reaches the screen after it has come to rest, as one turn; a `PlaySound` without a place is heard only by who caused it | 22 doors and gates | as designed (OT3-307); not a fault |
@@ -132,7 +132,7 @@ I found no new mistake that is only on low. The three above are the same on ever
 - **Repeating textures in a shared picture (atlas): cannot happen in ours.** Only shapes whose texture coordinates all lie between 0 and 1 are packed, without a moving texture, and the edges are filled by the texture's own rule. *Not checked:* the
   packs of the optional download (Project Atlas), which were packed by others.
 - **Arrows, bolts and spells in flight** from others are drawn as copies (OT3-517). **What people wear** is sent by record and put on by OpenMW's own code, so robes cover armour as they should.
-- **Weather** is shared by region, also its changes; whoever comes later gets the present state. Lightning differs from player to player (OT3-1693, known).
+- **Weather** is shared by region, also its changes; whoever comes later gets the present state. Lightning differs from player to player (OT3-1693, mended on ot3-january, not played yet).
 - **Things a script moves** turn in the time the peer's script took (finding 731).
 
 **Added by pass 336** (*read*, or *counted* where it says so):

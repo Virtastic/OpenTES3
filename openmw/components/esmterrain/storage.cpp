@@ -3,6 +3,7 @@
 #include <components/resource/generatedmaps.hpp>
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <stdexcept>
 
@@ -284,6 +285,31 @@ namespace ESMTerrain
             validHeightDataExists = true;
         }
 
+        // OT3-1275: near ground only. No real shadow reaches a coarser chunk (the shadow distance ends well before 8192
+        // units), and the far cells' references need not be read.
+        std::map<std::pair<int, int>, std::shared_ptr<const TreeShade::Shade>> shades;
+        const auto splitTreeShade = [&](osg::Vec4ub& color, ESM::ExteriorCellLocation cellLocation, std::size_t col,
+                                        std::size_t row) {
+            if (lodLevel != 0 || cellSize != TreeShade::sSteps + 1)
+                return;
+            // A border vertex has the colour of the next cell (fixColour), so it takes that cell's shade too.
+            if (col == cellSize - 1)
+            {
+                ++cellLocation.mY;
+                col = 0;
+            }
+            if (row == cellSize - 1)
+            {
+                ++cellLocation.mX;
+                row = 0;
+            }
+            const auto [it, isNew] = shades.try_emplace({ cellLocation.mX, cellLocation.mY });
+            if (isNew)
+                it->second = getTreeShade(cellLocation);
+            if (it->second != nullptr)
+                TreeShade::split(color.r(), color.g(), color.b(), color.a(), (*it->second)[col * TreeShade::sSteps + row]);
+        };
+
         const auto handleSample = [&](std::size_t cellShiftX, std::size_t cellShiftY, std::size_t row, std::size_t col,
                                       std::size_t vertX, std::size_t vertY) {
             const int cellX = startCellX + static_cast<int>(cellShiftX);
@@ -359,6 +385,8 @@ namespace ESMTerrain
             // Unlike normals, colors mostly connect seamlessly between cells, but not always...
             if (col == cellSize - 1 || row == cellSize - 1)
                 fixColour(color, cellLocation, static_cast<int>(col), static_cast<int>(row), cache);
+
+            splitTreeShade(color, cellLocation, col, row);
 
             colours[vertIndex] = color;
         };

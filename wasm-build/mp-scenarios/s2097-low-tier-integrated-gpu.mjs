@@ -22,6 +22,8 @@
 // page switches (?watercut=1 ?rainlite=1 ?shore=1 ?foam=1 ?volfog=1 ?stars=1 ?moonlight=1), as in s989, and
 // MEASURE_LOW_WEATHER=rain asks for rain, when a water pixel costs three times as much:
 //   MEASURE_AB_QUERY='rainlite=1' MEASURE_LOW_WEATHER=rain
+// MEASURE_LOW_PITCH=60 looks down at the ground in every outdoor view (degrees below the horizon), where the fine grain
+// (OT3-2213) costs the most: once with MEASURE_AB_QUERY='grain=1' and once with 'grain=0'.
 // WRITTEN, NOT RUN (2026-12-22): the verdict and the names it reads are checked by server/test/lowtierscenario.test.ts.
 import assert from 'node:assert/strict';
 import { acceptSkip, bootClient, errMsg } from './_abrun.mjs';
@@ -43,7 +45,9 @@ const TURN_STEPS = 24;
 export function lowRun(env = process.env) {
   const q = (env.MEASURE_AB_QUERY ?? '').trim().replace(/^[?&]+/, ''), weather = env.MEASURE_LOW_WEATHER || 'clear';
   if (!(weather in WEATHER)) throw new Error(`MEASURE_LOW_WEATHER=${weather}: one of ${Object.keys(WEATHER).join(', ')}`);
-  return { query: `&tier=low${q ? `&${q}` : ''}`, weather };
+  const pitch = env.MEASURE_LOW_PITCH ? Number(env.MEASURE_LOW_PITCH) : null;
+  if (pitch !== null && !(pitch >= -80 && pitch <= 80)) throw new Error(`MEASURE_LOW_PITCH=${env.MEASURE_LOW_PITCH}: -80 to 80 degrees`);
+  return { query: `&tier=low${q ? `&${q}` : ''}`, weather, pitch };
 }
 
 /** The three towns with s989's views, then the interior, viewed from where its door puts the character. */
@@ -77,7 +81,7 @@ async function sample(ctx, c, name, { turnFrom = null } = {}) {
   const got = c.evalAsync(FRAMES(SAMPLE_S * 1000));
   if (turnFrom) {
     for (let i = 1; i <= TURN_STEPS; i++) {
-      await c.cmd(faceCommand(turnFrom, turnFrom.yaw + (i * 360) / TURN_STEPS, 3));
+      await c.cmd(faceCommand(turnFrom, turnFrom.yaw + (i * 360) / TURN_STEPS, turnFrom.down));
       await ctx.sleep((SAMPLE_S * 1000) / TURN_STEPS);
     }
   }
@@ -87,11 +91,11 @@ async function sample(ctx, c, name, { turnFrom = null } = {}) {
   const vd = await viewDistNow(c), dead = deadClient({ frame, presented });
   const kept = perf?.leaves > 0 ? Math.round((100 * perf.keptDraws) / perf.leaves) : null;
   ctx.log(`S2097 ${name.replace(/ /g, '_')} p50=${frame.p50} p95=${frame.p95} max=${frame.max} bound=${boundBy(perf?.gpuMs, mainMs)} mainMs=${mainMs} gpuMs=${perf?.gpuMs ?? null} `
-    + `draws=${Math.round(perf?.draws ?? 0)} kept=${kept}% vd=${vd.raw}${perf?.graphNodes > 0 ? ` graphMade=${perf.graphMade}/${perf.graphNodes}` : ''}${perf ? ` held=${Math.round(perf.keptHeld ?? 0)} refused=${Math.round(perf.keepScene ?? 0)}` : ''}${perf?.unkept ? `; not kept a frame: ${perf.unkept}` : ''}${dead ? ` DEAD: ${dead}` : ''}`);
+    + `draws=${Math.round(perf?.draws ?? 0)} kept=${kept}% vd=${vd.raw} res=${await c.eval('window.__omwDynRes ? window.__omwDynRes.scale : 1')}${perf?.graphNodes > 0 ? ` graphMade=${perf.graphMade}/${perf.graphNodes}` : ''}${perf ? ` held=${Math.round(perf.keptHeld ?? 0)} refused=${Math.round(perf.keepScene ?? 0)}` : ''}${perf?.unkept ? `; not kept a frame: ${perf.unkept}` : ''}${dead ? ` DEAD: ${dead}` : ''}`);
   return { name, frame, dead, perf, mainMs, viewDist: vd.vd, bound: boundBy(perf?.gpuMs, mainMs) };
 }
 
-async function place(ctx, sc, n, seen, { query, weather }) {
+async function place(ctx, sc, n, seen, { query, weather, pitch }) {
   const views = [];
   let c = null;
   try {
@@ -110,7 +114,7 @@ async function place(ctx, sc, n, seen, { query, weather }) {
     }
     await setupCamera(ctx, c, sc.ref);
     let spot = null;
-    for (const v of sc.views) {
+    for (const v of sc.views.map((x) => (pitch !== null && Number.isFinite(x.x) ? { ...x, pitch } : x))) {
       const name = `${sc.scene}/${v.name}`;
       try {
         if (Number.isFinite(v.x)) await reachPose(ctx, c, v, { snap: v.spot !== spot, rec: sc.ref });
@@ -119,7 +123,7 @@ async function place(ctx, sc, n, seen, { query, weather }) {
         await settleScene(ctx, c, { minS: first ? 15 : 6, quietS: 4, capS: 60 });
         views.push(await sample(ctx, c, name));
         const at = await poseNow(c);
-        if (first) views.push(await sample(ctx, c, `${name}, turning`, { turnFrom: { ...at, yaw: v.yaw ?? 0 } }));
+        if (first) views.push(await sample(ctx, c, `${name}, turning`, { turnFrom: { ...at, yaw: v.yaw ?? 0, down: pitch ?? 3 } }));
       } catch (e) {
         views.push({ name, error: errMsg(e) });
         ctx.log(`${name}: ERROR ${errMsg(e)}`);

@@ -2,6 +2,13 @@
 
 OT3-1065, notes only, 2026-12-23. Read on `7b60cefda`; nothing here has run. Ticket OT3-3339. Findings 830 (OT3-2302) and 1669 (OT3-2967) are the ground it stands on.
 
+**Built 2026-12-24, switched off, nothing has run.** `?wgprepare=64` turns it on for one start; the default is one number,
+`OMW_WGPREPARE` in `play/index.html`. Different from the plan below: (a) off for everybody until s2093 and s2094 have measured
+it, or the week of `[boot]` lines has answered section 1; (b) so `[fx] off` does not know it yet (add `wgprepare` there on the day
+it goes on); (c) no separate number for low: decide it from a run on a small card; (d) a hidden tab does not wait, its timers can
+be a minute apart; (e) the engine's own loading screen answers "do not wait" inside `main()`, where nothing can land;
+(f) `Scene::prepare` calls `prewarmTick` twice, once to read the lists and once with the higher limit.
+
 ## 1. What is done, and what is left
 
 - **The prepared list itself is built.** Its recording is booked for this night (24 December, 00:20 to 02:00, s2096, `docs/RELEASE-2026-12-25.md`), and the file is committed before 08:00. The January plan did not say so. **Record it again after every release that changes shaders**, with the rebuild's switch off.

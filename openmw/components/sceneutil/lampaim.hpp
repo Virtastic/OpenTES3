@@ -38,8 +38,8 @@ namespace SceneUtil::LampAim
     /// times over, and shows on the far side of a wall (walls cast none).
     constexpr float sLowest = 0.5736f;
 
-    /// The highest: sin 80 degrees. Within 8 degrees of straight up the shadow map swaps its axes
-    /// (MWShadowTechnique::computeShadowCameraSettings), which would show as a jump.
+    /// The highest: sin 80 degrees. Straight overhead a light's bearing swings round at once. (The shadow map
+    /// itself swaps its axes only for a light within 8 degrees of level from north or south: MWShadowTechnique::setBesideLight.)
     constexpr float sHighest = 0.9848f;
 
     /// A light this near counts for nothing, and fully only at sFull: the torch in the player's own hand must not swing

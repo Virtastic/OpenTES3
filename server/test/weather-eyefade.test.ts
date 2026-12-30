@@ -21,16 +21,16 @@ test('OT3-1260: sky.cpp gives the loader-soft weather systems the eye fade befor
   const block = sky.slice(at, rec);
   srcMatch(block, /Settings::shaders\(\)\.mWeatherParticleEyeFade\s*&& ps->getUserValue\(Misc::OsgUserValues::sXSoftEffect, soft\) && soft/);
   srcMatch(block, /new osg::StateSet\(\*shared, osg::CopyOp::SHALLOW_COPY\)/);
-  srcMatch(block, /\.mFalloffDepth = sWeatherEyeFadeDepth/);
+  srcMatch(block, /\.mFalloffDepth = full \? 0\.5f \* size : sWeatherEyeFadeDepth/); // full: OT3-2838, fulldust2838.test.ts
   srcMatch(sky, /constexpr float sWeatherEyeFadeDepth = 450\.f;/);
   srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweather particle eye fade = true\n/);
-  // The shader's fade: 1 for a camera-facing quad at 450+ units, 0 at the eye.
+  // The shader's fade by the distance: 1 at 450+ units, 0 at the eye. (By the angle as well: OT3-2838.)
   const quickstep = (x: number) => { x = Math.min(Math.max(x, 0), 1); return x * x * (3 - 2 * x); };
   const bias = (d: number) => 1 * quickstep(d / 450) * (1 - Math.pow(0, 1.3));
   assert.equal(bias(0), 0);
   assert.equal(bias(450), 1);
   assert.ok(bias(100) < 0.2);
-  srcMatch(read('openmw', 'files', 'shaders', 'lib', 'particle', 'soft.glsl'), /quickstep\(euclidianDepth \/ softFalloffDepth\)/);
+  srcMatch(read('openmw', 'files', 'shaders', 'lib', 'particle', 'soft.glsl'), /quickstep\(euclidianDepth \/ abs\(softFalloffDepth\)\)/);
 });
 
 test('OT3-2473: the drops of rain stay out of the depth, or ambient occlusion shades their cards as grey rectangles on the sky', opts, () => {

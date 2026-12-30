@@ -52,6 +52,10 @@ namespace MWMP
     /** How many refs carry a tag (OT3-80 measurement; 0 on an unphased world). */
     std::size_t phasedRefCount();
 
+    /** Finding 2533: the most keys in use at one time since this was last asked (keys, not bits: past PhaseMask::sBits two
+     *  share one). For the simulator's line "phase marks in use". */
+    std::size_t takeMostPhaseKeys();
+
     /** OT3-562: WHICH PHASE'S COPY AN EXPLICIT REFERENCE READS (sim peer). A variant
      *  (scripts/mp/variants.lua) is a runtime copy of a content actor, same record id, that only
      *  phase K sees; the fight with a forked NPC X happens on it. A script that names X by id
@@ -73,6 +77,9 @@ namespace MWMP
      *  by id). Unset when `reader` is untagged, when it still sees the original (their masks
      *  meet), or when no registered copy shares a phase with it. */
     ESM::RefNum variantInPhaseOf(ESM::RefNum original, ESM::RefNum reader);
+
+    /** Finding 1449: every registered copy of `original`, in the order of their RefNums. */
+    std::vector<ESM::RefNum> variantsOf(ESM::RefNum original);
 
     /** Forget every tag (and every registered variant) -- session loss. */
     void clearPhases();

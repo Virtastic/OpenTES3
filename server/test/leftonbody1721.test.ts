@@ -107,6 +107,94 @@ test('finding 1721: a creature of a list with somebody\'s things on it lies ther
   assert.deepEqual((await w.enter('Dorn')).deaths, []);
 });
 
+test('finding 2620: the simulator goes and another comes: a body with somebody\'s things on it lies there still, for the rest of its three days', async (t) => {
+  const w = await cave(t);
+  const a = await w.enter('Avis');
+  const spawn = async (tempId: number): Promise<{ net: number }> => {
+    w.peer.sendEvent('ObjectSpawnRequest', { tempId, recordId: 'rat', cellKey: CELL, x: 1, y: 2, z: 3, rotZ: 0, count: 1, actor: true });
+    return { net: ((await w.peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === tempId)).value as { netId: number }).netId };
+  };
+  const rat = await spawn(1), other = await spawn(2);
+  for (const r of [rat, other]) await w.kill(r, 1, a, { lev: true, killedRecordId: 'rat', x: 40, y: 50, z: 6 });
+  assert.equal(await w.doOp(a, rat, 'put', SWORD), true);
+  w.peer.close();
+  await w.peer.closed;
+  await settle();
+  const next = await TestClient.simPeer(w.server.port, PASS, 'Peer2');
+  t.after(() => next.close());
+  next.sendCellChange(CELL, 0, 0, 0);
+  await next.waitEvent('ActorAuthorityGrant', (v) => (v as Body)['cellKey'] === CELL);
+  const told = (await next.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === CELL)).value as { placed: { netId: number; x: number; y: number; z: number }[]; deaths: string[] };
+  assert.deepEqual(told.placed.map((p) => [p.netId, p.x, p.y, p.z]), [[rat.net, 40, 50, 6]], 'to build where it fell; the other one went with its engine');
+  assert.deepEqual(told.deaths, [`n:${rat.net}`]);
+  assert.equal(await w.doOp(a, rat, 'take', SWORD), true);
+  assert.equal(await w.doOp(a, rat, 'put', SWORD), true);
+  await w.leave(a);
+  w.advance(73);
+  assert.deepEqual((await w.enter('Brannoc')).deaths, []);
+  await settle();
+  assert.deepEqual(next.inbox.events.filter((e) => e.name === 'ObjectDelete').map((e) => (e.value as { net: number }).net), [rat.net], 'and the simulator is told that the body is gone');
+});
+
+test('finding 2622: a trader is killed and stands again: what was sold to him is on his body meanwhile, and for sale again after', async (t) => {
+  const w = await cave(t);
+  const trades = () => w.peer.sendEvent('ContainerOpen', { ...BANDIT, cellKey: CELL, contents: [{ id: 'arrow', n: 10 }], gold: 500 } as never);
+  const a = await w.enter('Avis');
+  trades();
+  a.c.sendEvent('PlayerInventory', { items: [{ id: SWORD, n: 1 }] });
+  await settle();
+  assert.equal(await w.doOp(a, BANDIT, 'put', SWORD), true, 'sold');
+  await w.kill(BANDIT, 1, a);
+  for (const h of [25, 25]) {
+    w.advance(h);
+    assert.deepEqual(await w.items(a, BANDIT), ['arrow 10', `${SWORD} 1`], 'a body clears nothing out');
+  }
+  await w.leave(a);
+  w.advance(24);
+  const b = await w.enter('Brannoc');
+  assert.deepEqual(b.deaths, [], 'he stands');
+  trades();
+  await settle();
+  assert.deepEqual(await w.items(b, BANDIT), ['arrow 10', `${SWORD} 1`]);
+  assert.deepEqual([await w.doOp(b, BANDIT, 'take', SWORD), await w.doOp(b, BANDIT, 'take', SWORD)], [true, false], 'one, as he had');
+});
+
+// A Respawn-flagged trader is stood up by the simulator's engine, only when his place loads again: until then the simulator still has
+// the old body, with what was sold to him on it. `body`: it is read as a body; else as a living trader's pack (a page that answers itself).
+for (const body of [true, false]) test(`finding 2622: his old pack is read once more (${body ? 'a body' : 'a trader'}): what was sold to him is there once, for one`, async (t) => {
+  const w = await cave(t);
+  const own = [{ id: 'arrow', n: 10 }], old = [{ id: 'arrow', n: 15 }, { id: SWORD, n: 1 }];
+  const read = (contents: Body[], gold?: number) => w.peer.sendEvent('ContainerOpen', { ...BANDIT, cellKey: CELL, contents, ...(gold === undefined ? {} : { gold }) } as never);
+  const a = await w.enter('Avis');
+  read(own, 500);
+  a.c.sendEvent('PlayerInventory', { items: [{ id: SWORD, n: 1 }, { id: 'arrow', n: 5 }] });
+  await settle();
+  assert.equal(await w.doOp(a, BANDIT, 'put', SWORD), true, 'sold');
+  assert.equal(await w.doOp(a, BANDIT, 'put', 'arrow', 5), true, 'sold, of a kind he has himself');
+  await w.kill(BANDIT, 1, a, { respawns: true });
+  await w.leave(a);
+  w.advance(74);
+  let b = await w.enter('Brannoc');
+  assert.deepEqual(b.deaths, [], 'forgotten');
+  read(old, body ? undefined : 500);
+  await settle();
+  if (body) {
+    assert.deepEqual(await w.items(b, BANDIT), ['arrow 10'], 'the body has his own things');
+    assert.equal(await w.doOp(b, BANDIT, 'take', SWORD), false);
+    await w.kill(BANDIT, 2, b, { respawns: true });
+    await w.leave(b);
+    w.advance(74);
+    b = await w.enter('Cyra');
+    assert.deepEqual(b.deaths, []);
+    read(own, 500);
+    await settle();
+  }
+  assert.deepEqual(await w.items(b, BANDIT), ['arrow 15', `${SWORD} 1`], 'he trades');
+  a.c.sendCellChange(CELL, 9000, 0, 0);
+  await settle(300);
+  assert.deepEqual([await w.doOp(b, BANDIT, 'take', SWORD), await w.doOp(a, BANDIT, 'take', SWORD), await w.doOp(b, BANDIT, 'take', SWORD)], [true, false, false], 'one');
+});
+
 test('finding 1722: who has had the artifact from him finds none on his next body; a stranger does', async (t) => {
   const w = await cave(t);
   const a = await w.enter('Avis');

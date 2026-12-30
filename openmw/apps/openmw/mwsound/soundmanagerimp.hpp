@@ -6,6 +6,7 @@
 #include <chrono>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -18,6 +19,7 @@
 #include "../mwbase/soundmanager.hpp"
 
 #include "pendingsays.hpp"
+#include "pendingsounds.hpp"
 #include "regionsoundselector.hpp"
 #include "soundbuffer.hpp"
 #include "type.hpp"
@@ -123,6 +125,21 @@ namespace MWSound
         int pageHas(VFS::Path::NormalizedView filename) const;
         bool deferSay(const MWWorld::ConstPtr& ptr, VFS::Path::NormalizedView filename);
         void updatePendingSays(float duration);
+
+        /// OT3-3685: how an effect sound that waits for its file was asked for.
+        struct SoundAsk
+        {
+            float mVolume;
+            float mPitch;
+            Type mType;
+            PlayMode mMode;
+            float mOffset;
+            std::optional<osg::Vec3f> mAt = std::nullopt; // a sound of a place, not of a thing
+        };
+        PendingSounds<MWWorld::ConstPtr, ESM::RefId, SoundAsk> mPendingSounds;
+        int pageHasEffect(const ESM::RefId& soundId);
+        bool deferSound(const MWWorld::ConstPtr& ptr, const ESM::RefId& soundId, const SoundAsk& ask);
+        void updatePendingSounds(float duration);
 #endif
 
         StreamPtr mMusic;
@@ -298,6 +315,9 @@ namespace MWSound
 
         void stopSound3D(const MWWorld::ConstPtr& reference) override;
         ///< Stop the given object from playing all sounds.
+
+        void stopBodyLoops(const MWWorld::ConstPtr& reference) override;
+        ///< Finding 2783: stop the loops that go with this actor's body.
 
         void stopSound(const MWWorld::CellStore* cell) override;
         ///< Stop all sounds for the given cell.

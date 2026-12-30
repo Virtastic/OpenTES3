@@ -43,24 +43,41 @@ function absDays(t: { day: number; month: number; year: number }): number {
   return days;
 }
 const EPOCH_DAYS = absDays({ year: 427, month: 8, day: 16 });
+/** Absolute game hours (worldstate.ts absGameHours) less this = the engine's time stamp, DaysPassed * 24 + GameHour (finding 2678). */
+export const DAY_ONE_H = (EPOCH_DAYS - 1) * 24;
 export function daysPassed(t: { day: number; month: number; year: number }): number {
   return Math.max(1, absDays(t) - EPOCH_DAYS + 1);
 }
 
 /** OT3-1063 finding 100: the part of a character's rest offset its CLOCK applies (m7.ts offsetBody's
  *  `clock`): all of it under [rules] restClock = 'character' (default) with the shared sky, else
- *  the sky's part (whole days under the shared sky, all of it under restSky = 'personal'). */
+ *  the sky's part (whole days under the shared sky, all of it under restSky = 'personal').
+ *  Below 0 once more days passed while they were away (finding 748) than they have rested. */
 export function clockOffsetHours(hours: number, restSky?: 'shared' | 'personal', restClock?: 'character' | 'sky'): number {
-  if (!Number.isFinite(hours) || hours <= 0) return 0;
+  if (!Number.isFinite(hours)) return 0;
   if (restSky === 'personal') return hours;
   return (restClock ?? 'character') === 'character' ? hours : Math.floor(hours / 24) * 24;
 }
 
-/** OT3-1063 finding 100: the calendar `hours` after `t` (never back), on the MW calendar. */
+/** OT3-1063 finding 748: the hours a character's clock is ahead of the world's (rested), less the
+ *  whole days that passed while they were logged out. */
+export function ownHours(doc: { timeOffsetHours?: number; awayHours?: number } | undefined): number {
+  return (doc?.timeOffsetHours ?? 0) - (doc?.awayHours ?? 0);
+}
+
+/** OT3-1063 finding 100: the calendar `hours` after `t` (before it when negative), on the MW calendar. */
 export function calendarAfter(t: { gameHour: number; day: number; month: number; year: number }, hours: number): { day: number; month: number; year: number } {
   let { day, month, year } = t;
-  let days = Math.floor((t.gameHour + Math.max(0, Number.isFinite(hours) ? hours : 0)) / 24);
-  if (days > MAX_ROLL_DAYS) days = MAX_ROLL_DAYS;
+  let days = Math.floor((t.gameHour + (Number.isFinite(hours) ? hours : 0)) / 24);
+  days = Math.max(-MAX_ROLL_DAYS, Math.min(days, MAX_ROLL_DAYS));
+  for (; days < 0; days++) {
+    day -= 1;
+    if (day < 1) {
+      month -= 1;
+      if (month < 1) { month = 12; year -= 1; }
+      day = MONTH_DAYS[month - 1] ?? 30;
+    }
+  }
   while (days-- > 0) {
     day += 1;
     if (day > (MONTH_DAYS[month - 1] ?? 30)) {

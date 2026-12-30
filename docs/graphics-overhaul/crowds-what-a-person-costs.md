@@ -113,3 +113,36 @@ With it: low, 1080p, clothes and armour, a quarter turn after every sample, and 
 - **What it tells the maintainer:** at 50 or more nobody has to be hidden on such a computer; below that, `recommended` is the number to weigh against hiding real players.
 
 Tool: `people-in-frame.py` in `~/opentes3-work/gfx-diffs-combined/tools-pass339/`.
+
+## 6. A wedding: 60 to 128 people in one place, 30 of them shown (OT3-3714, read in the code on 25 December; nothing measured)
+
+`[limits] maxVisiblePlayers` is 30 on the live box (50 where the config names none). The party and whoever you trade, duel, fight or whisper with come first. "Grows with" says what one page gets more of.
+
+**For everybody who is NOT shown**
+
+| what | how much | limit |
+|---|---|---|
+| body, poses, name, steps, sounds, script | none | - |
+| **their summons, pack animals and companions** | not drawn, but walked and animated, with physics and a script each, and up to 20 poses a second of 28 bytes | **none for the page**: 16 followers a person, and the summons on top. Mended by OT3-3714: only the poses on the line are left. Until then they were also heard, steps and cries of creatures nobody saw; now they are not |
+| health, magicka and fatigue bars | one message every 3 s from somebody who stands; within 1,000 units up to 4 a second while they change, farther off 1 | by the person: 98 people are about 33 messages a second at rest and about 390 at worst |
+| look, gear, effects | one message each at the meeting and at every change; the page only stores them | by the person |
+| spells and shots | up to 4 a second; without a body the page plays nothing. A summoning spell still fetches the creature's files (4 to 14 MB, once for each kind) | by the kinds of summons |
+| list of players, titles | the page writes the whole list anew when anybody comes or goes; the titles come whole when any of them changes | 128 rows |
+| marks on the map | friends and party only | the party |
+
+**For each of the 30 who are**
+
+| what | how much | limit |
+|---|---|---|
+| draws | 17 to 22 each, the shadows apart (section 1) | 30 people |
+| full movement and steering | the nearest 12; the others are put where they belong | 12 |
+| names | 20, within 3,500 units | 20 |
+| **their servants** | drawn, walked and animated like any creature | **none** |
+
+**Whoever is there, shown or not:** things on the ground; each is drawn. Dropped by players: 500 in an outdoor cell (100 an account), so 4,500 in the nine cells around. What scripts and the simulator put there comes on top, up to 2,000 rows in a cell. In a room 2,000 rows in all; with OT3-3676 (its own branch, not in this tree) 1,200 of them laid down by hand. Town NPCs as always.
+
+**What follows**
+
+- After OT3-3714 the largest thing without a limit is the servants of the 30 who are shown. A limit there hides something that is there, so it needs a number first.
+- Of what is bounded, the things on the ground come next: 500 in one square are more draws than 20 people.
+- 1.10 ms for each shown person on a processor slowed to half (24 December) is the only fresh figure, and nobody in that run had a servant.

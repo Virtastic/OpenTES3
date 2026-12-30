@@ -29,6 +29,13 @@ M.KEPT = {
     { script = 'cavein_script', var = 'state', value = 4, target = nil, group = 'death1' },
 }
 
+-- Finding 1377: the same loss with a spell. A line of dialogue takes Cassius Olcinius's curse off him in the talker's engine, and the
+-- next page builds him from the game files, unseen again. At `at` he has been freed (120 comes after 70 or 100 alone).
+-- The other people a line heals show nothing of it. server/test/stageanims.test.ts reads the retail dialogue.
+M.FREED = {
+    ['cassius olcinius'] = { quest = 'eb_invisible', at = { [70] = true, [100] = true, [120] = true }, spell = 'chameleon_100_unique' },
+}
+
 local byTarget, byScript
 local function index()
     if byTarget then return end
@@ -93,7 +100,8 @@ function M.onObjectActive(obj, known)
     index()
     local rid = lower(obj.recordId)
     local recScript = nil
-    if not byTarget[rid] then
+    local freed = M.FREED[rid]
+    if not freed and not byTarget[rid] then
         if next(byScript) == nil then return false end
         local ok, rec = pcall(function() return obj.type.record(obj) end)
         recScript = ok and rec and lower(rec.mwscript) or nil
@@ -101,12 +109,19 @@ function M.onObjectActive(obj, known)
     end
     local player = world.players and world.players[1]
     local quests = player and types.Player.quests(player) or {}
-    local group = M.wanted(rid, recScript, function(q)
+    local function stageOf(q)
         local qq = quests[q]
         local st = qq and qq.stage or 0
         local k = known and tonumber(known(q)) or 0
         return math.max(st, k or 0)
-    end)
+    end
+    if freed then
+        if not freed.at[stageOf(freed.quest)] then waiting[obj.id] = obj; return false end
+        waiting[obj.id] = nil
+        types.Actor.spells(obj):remove(freed.spell)
+        return true
+    end
+    local group = M.wanted(rid, recScript, stageOf)
     if not group then waiting[obj.id] = obj; return false end
     waiting[obj.id] = nil
     holdOn(obj, group)

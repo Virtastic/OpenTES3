@@ -21,14 +21,18 @@
 #include <components/esm/records.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadligh.hpp>
+#include <components/esm3/loadscpt.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/crosstiming.hpp>
 #include <components/misc/notanumber.hpp>
+#include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/vfs/manager.hpp>
+#include <components/resource/keyframemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/sceneutil/keyframe.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/settings/values.hpp>
 #include <components/terrain/terraingrid.hpp>
@@ -171,8 +175,10 @@ namespace
     class CrossingTimer
     {
     public:
-        explicit CrossingTimer(std::string to)
+        /// \a part: one of the frames before the change (OT3-3253). Its time counts, the crossing is counted at the change.
+        explicit CrossingTimer(std::string to, bool part = false)
             : mOwn(Misc::CrossTiming::begin())
+            , mPart(part)
             , mTo(std::move(to))
         {
             if (!mOwn)
@@ -209,7 +215,10 @@ namespace
             EM_ASM(
                 {
                     var c = globalThis.__omwCross || (globalThis.__omwCross = {});
-                    c.n = (c.n || 0) + 1;
+                    if ($11)
+                        c.parts = (c.parts || 0) + 1;
+                    else
+                        c.n = (c.n || 0) + 1;
                     c.ms = (c.ms || 0) + $0;
                     c.sfs = (c.sfs || 0) + $1;
                     c.nif = (c.nif || 0) + $2;
@@ -226,7 +235,7 @@ namespace
                 ms, sfs, phase[Misc::CrossTiming::Nif], phase[Misc::CrossTiming::Tex],
                 phase[Misc::CrossTiming::Phys], phase[Misc::CrossTiming::Land], phase[Misc::CrossTiming::Page],
                 phase[Misc::CrossTiming::Obj], phase[Misc::CrossTiming::Act], phase[Misc::CrossTiming::Out],
-                phase[Misc::CrossTiming::Screen]);
+                phase[Misc::CrossTiming::Screen], mPart ? 1 : 0);
 #else
             (void)ms;
             (void)sfs;
@@ -238,6 +247,7 @@ namespace
 
     private:
         bool mOwn;
+        bool mPart;
         Misc::CrossTiming::Clock::time_point mStart;
         double mSfs0 = 0.0;
         std::string mTo;
@@ -282,6 +292,8 @@ namespace
 
         if (ptr.getClass().isActor())
             rendering.addWaterRippleEmitter(ptr);
+        else
+            rendering.addWaterfall(ptr, model.value()); // OT3-1257: a paged one as well
 
         // Restore effect particles
         world.applyLoopingParticles(ptr);
@@ -295,7 +307,7 @@ namespace
         MWBase::Environment::get().getLuaManager()->objectAddedToScene(ptr);
     }
 
-    void addObject(const MWWorld::Ptr& ptr, const MWWorld::World& world, const MWPhysics::PhysicsSystem& physics,
+    void addObject(const MWWorld::Ptr& ptr, MWWorld::World& world, const MWPhysics::PhysicsSystem& physics,
         float& lowestPoint, bool isInterior, DetourNavigator::Navigator& navigator,
         const DetourNavigator::UpdateGuard* navigatorUpdateGuard = nullptr)
     {
@@ -366,12 +378,7 @@ namespace
             }
         }
         else if (physics.getActor(ptr))
-        {
-            const DetourNavigator::AgentBounds agentBounds = world.getPathfindingAgentBounds(ptr);
-            if (!navigator.addAgent(agentBounds))
-                Log(Debug::Warning) << "Agent bounds are not supported by navigator for " << ptr.toString() << ": "
-                                    << agentBounds;
-        }
+            world.updateNavigatorAgent(ptr);
     }
 
     struct InsertVisitor
@@ -443,6 +450,14 @@ namespace
 
 #ifdef __EMSCRIPTEN__
     constexpr double kAreaPrefetchBudgetMs = 3.0; // Scene::prefetchQueuedCells, per call
+
+    // OT3-3253: ?gridsteps=1. Off until s2227 has measured it on foot.
+    bool gridInSteps()
+    {
+        static const bool on
+            = EM_ASM_INT({ return new RegExp('[?&]gridsteps=1(?:&|#|$)').test(location.search) ? 1 : 0; }) != 0;
+        return on;
+    }
 
     // To the page (index.html __omwPrefetch -> StreamFS.prefetchPaths). mode 0: background (a
     // cell the player may enter); 1: urgent (the load that is starting now, OT3-482); 2:
@@ -598,8 +613,12 @@ namespace
                 [&](const ESM::RefId& id) { addCreature(store.get<ESM::Creature>().search(id)); });
     }
 
-    // Their files, one a line, for the page; an actor's animation beside its model.
-    void nameModels(const std::vector<std::string_view>& models, std::set<std::string>& seen, std::string& out)
+    // Their files, one a line, for the page; an actor's animation beside its model. `paged`: of a cell past the grid.
+    // Object paging draws those from the model itself (objectpaging.cpp, !activeGrid), never from the moving one beside
+    // it: r/xsiltstrider.nif was named, r/siltstrider.nif was read with the game stopped (OT3-2405, s2495: 1.8 to 5.3 s,
+    // and its pictures after it; the banners and flags of Pelagiad and Vivec the same way).
+    void nameModels(const std::vector<std::string_view>& models, std::set<std::string>& seen, std::string& out,
+        bool paged = false)
     {
         const VFS::Manager* vfs = MWBase::Environment::get().getResourceSystem()->getVFS();
         for (std::string_view model : models)
@@ -607,7 +626,8 @@ namespace
             if (model.empty())
                 continue;
             VFS::Path::Normalized mesh = Misc::ResourceHelpers::correctMeshPath(VFS::Path::Normalized(model));
-            mesh = Misc::ResourceHelpers::correctActorModelPath(mesh, vfs);
+            if (!paged)
+                mesh = Misc::ResourceHelpers::correctActorModelPath(mesh, vfs);
             if (!seen.insert(mesh.value()).second)
                 continue;
             out += mesh.value();
@@ -702,10 +722,19 @@ namespace MWWorld
     {
         if (mChangeCellGridRequest.has_value())
         {
-            changeCellGrid(mChangeCellGridRequest->mPosition, mChangeCellGridRequest->mCellIndex,
-                mChangeCellGridRequest->mChangeEvent);
-            mChangeCellGridRequest.reset();
+            const ChangeCellGridRequest request = *mChangeCellGridRequest;
+#ifdef __EMSCRIPTEN__
+            if (!arriveInParts(request)) // else it is asked again in the next frame, whether the player moves or not
+#endif
+            {
+                changeCellGrid(request.mPosition, request.mCellIndex, request.mChangeEvent);
+                mChangeCellGridRequest.reset();
+            }
         }
+
+#ifdef __EMSCRIPTEN__
+        mBodyAhead.frame(mRendering.getReferenceTime());
+#endif
 
         // OT3-2064: a stage reached far from its buildings (a journal entry, a house's days) shows within a second.
         mSelfStateAge += duration;
@@ -794,7 +823,7 @@ namespace MWWorld
             }
             else if (mPhysics->getActor(ptr))
             {
-                mNavigator.removeAgent(mWorld.getPathfindingAgentBounds(ptr));
+                mWorld.removeNavigatorAgent(ptr);
                 mRendering.removeActorPath(ptr);
                 mPhysics->remove(ptr);
             }
@@ -833,6 +862,7 @@ namespace MWWorld
             reloadTerrain();
         mRendering.removeCell(cell);
         MWBase::Environment::get().getWindowManager()->removeCell(cell);
+        mArrival.unloaded(cell);
 
         mWorld.getLocalScripts().clearCell(cell);
         MWMP::peerCellUnloaded(*cell); // finding 1412
@@ -1035,6 +1065,7 @@ namespace MWWorld
 
     void Scene::clear()
     {
+        endArrival();
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
         for (auto iter = mActiveCells.begin(); iter != mActiveCells.end();)
         {
@@ -1249,6 +1280,99 @@ namespace MWWorld
         return mSimAnchorGrid.positions();
     }
 
+    // A grid on its way is given up when the player is taken elsewhere: its request would be carried out there. What it
+    // has loaded goes with the next grid load, like any cell outside the grid.
+    void Scene::endArrival(bool whole)
+    {
+        if (mArrival.end(whole))
+            mChangeCellGridRequest.reset();
+    }
+
+#ifdef __EMSCRIPTEN__
+    // OT3-3253, off (gridInSteps): A BORDER CROSSED ON FOOT, IN PARTS. One frame names the files and makes the ground and the
+    // merged statics ready, the next ones load a cell each, whole: its ground to stand on, its things, people and scripts. Until
+    // the last is in, the old grid stands: no cell is let go of, and the far pieces go on showing the land that is coming
+    // (for those frames together with its things that are not merged). Then changeCellGrid finds nothing left to load. Its
+    // map pieces are asked for there, so none is drawn more often than today.
+    bool Scene::arriveInParts(const ChangeCellGridRequest& request)
+    {
+        using Arrival = GridArrival<CellStore>;
+        const ESM::ExteriorCellLocation& to = request.mCellIndex;
+        const Arrival::Index grid(to.mX, to.mY);
+        if (!gridInSteps() || MWMP::isSimPeer() || mCurrentCell == nullptr || !mCurrentCell->getCell()->isExterior()
+            || mCurrentCell->getCell()->getWorldSpace() != to.mWorldspace || mHalfGridSize != Constants::CellGridRadius
+            || isEsm4Ext(to.mWorldspace)
+            || !Arrival::isBeside({ mCurrentGridCenter.x(), mCurrentGridCenter.y() }, grid))
+            return false;
+
+        const osg::Vec3f player = mWorld.getPlayerPtr().getRefData().getPosition().asVec3();
+        if (getNewGridCenter(player, &mCurrentGridCenter) == mCurrentGridCenter)
+        {
+            endArrival(); // back in the old grid, on foot or put there: nothing changes
+            mChangeCellGridRequest.reset();
+            return true;
+        }
+
+        std::vector<Arrival::Index> missing;
+        iterateOverCellsAround(to.mX, to.mY, mHalfGridSize, [&](int x, int y) {
+            if (!isCellInCollection(ESM::ExteriorCellLocation(x, y, to.mWorldspace), mActiveCells))
+                missing.emplace_back(x, y);
+        });
+        const ESM::ExteriorCellLocation stands
+            = ESM::positionToExteriorCellLocation(player.x(), player.y(), to.mWorldspace);
+        const Arrival::Index at(stands.mX, stands.mY);
+        if (mArrival.isReady(grid) && at != grid && !Arrival::isBeside(at, grid))
+        {
+            endArrival(); // put down elsewhere in the old grid: the change would take the ground from under the player
+            return true;
+        }
+        const std::optional<Arrival::Index> next
+            = Arrival::next(missing, player.x(), player.y(), static_cast<float>(ESM::getCellSize(to.mWorldspace)));
+        if (!next.has_value())
+            return false;
+
+        const std::string name = std::to_string(to.mX) + "," + std::to_string(to.mY) + ":";
+        if (mArrival.begin(grid))
+        {
+            const CrossingTimer crossing(name + "ground", true);
+            mAreaPrefetch.clear();
+            mWalkAhead.reset();
+            try
+            {
+                const Misc::CrossTiming::Scope crossNames(Misc::CrossTiming::Names);
+                prefetchGridArea(request.mPosition, to, mHalfGridSize, 1);
+            }
+            catch (const std::exception&)
+            {
+            }
+            {
+                const Misc::CrossTiming::Scope crossRefs(Misc::CrossTiming::Refs);
+                updateSelfStates();
+            }
+            const osg::Vec4i newGrid = gridCenterToBounds(osg::Vec2i(to.mX, to.mY));
+            {
+                const Misc::CrossTiming::Scope crossLand(Misc::CrossTiming::Land);
+                if (!mPreloader->isTerrainLoaded(
+                        PositionCellGrid{ request.mPosition, newGrid }, mRendering.getReferenceTime()))
+                    preloadTerrain(request.mPosition, to.mWorldspace, true);
+            }
+            // Beside those of the old grid: what the new cells have merged is not put in a second time.
+            const Misc::CrossTiming::Scope crossRefs(Misc::CrossTiming::Refs);
+            mRendering.getPagedRefnums(newGrid, mPagedRefs);
+            return true;
+        }
+
+        const CrossingTimer crossing(name + std::to_string(next->first) + "," + std::to_string(next->second), true);
+        CellStore& cell
+            = mWorld.getWorldModel().getExterior(ESM::ExteriorCellLocation(next->first, next->second, to.mWorldspace));
+        const auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
+        loadCell(cell, nullptr, request.mChangeEvent, request.mPosition, navigatorUpdateGuard.get());
+        if (request.mChangeEvent)
+            mArrival.loaded(&cell);
+        return true;
+    }
+#endif
+
     void Scene::changeCellGrid(const osg::Vec3f& pos, ESM::ExteriorCellLocation playerCellIndex, bool changeEvent)
     {
         const CrossingTimer crossing(
@@ -1258,6 +1382,8 @@ namespace MWWorld
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
         const int playerCellX = playerCellIndex.mX;
         const int playerCellY = playerCellIndex.mY;
+        const bool arriving = mArrival.isReady({ playerCellX, playerCellY }); // its files are named
+        endArrival(arriving);
 
         for (auto iter = mActiveCells.begin(); iter != mActiveCells.end();)
         {
@@ -1333,17 +1459,20 @@ namespace MWWorld
         // textures of the whole area first, and used to do it with nothing named; and the ring of
         // cells within the viewing distance is named too (the same load reads its statics). One
         // message, the grid first, so the nearest cells' chunks lead.
-        mAreaPrefetch.clear(); // the area behind a door not taken, or this one, named in full now
-        mWalkAhead.reset();
+        if (!arriving)
+        {
+            mAreaPrefetch.clear(); // the area behind a door not taken, or this one, named in full now
+            mWalkAhead.reset();
+            try
+            {
+                const Misc::CrossTiming::Scope crossNames(Misc::CrossTiming::Names); // OT3-3249
+                prefetchGridArea(pos, playerCellIndex, halfGridSize, 1);
+            }
+            catch (const std::exception&)
+            {
+            }
+        }
         mBootRoom = false;
-        try
-        {
-            const Misc::CrossTiming::Scope crossNames(Misc::CrossTiming::Names); // OT3-3249
-            prefetchGridArea(pos, playerCellIndex, halfGridSize, 1);
-        }
-        catch (const std::exception&)
-        {
-        }
 #endif
 
         {
@@ -1449,7 +1578,10 @@ namespace MWWorld
         }
 
         if (changeEvent)
+        {
             mCellChanged = true;
+            mLoginArrival.arrived();
+        }
 
         mCellLoaded = true;
     }
@@ -1631,6 +1763,7 @@ namespace MWWorld
         MWBase::Environment::get().getWindowManager()->watchActor(player);
 
         mPhysics->updatePtr(old, player);
+        mWorld.updateNavigatorAgent(player); // finding 2570, as for everybody else in World::moveObject
 
         mWorld.adjustSky();
 
@@ -1659,6 +1792,10 @@ namespace MWWorld
         mPreloader->setWorkQueue(mRendering.getWorkQueue());
         mPreloader->setExpiryDelay(Settings::cells().mPreloadCellExpiryDelay);
         mPreloader->setMinCacheSize(Settings::cells().mPreloadCellCacheMin);
+#ifdef __EMSCRIPTEN__
+        if (CellPreloader::modelsInSteps()) // a cell the player turned away from goes after some seconds, not when twelve are held
+            mPreloader->setMinCacheSize(0);
+#endif
         mPreloader->setMaxCacheSize(Settings::cells().mPreloadCellCacheMax);
         mPreloader->setPreloadInstances(Settings::cells().mPreloadInstances);
     }
@@ -1681,9 +1818,39 @@ namespace MWWorld
     {
         // Outdoors the peer's own flag is near enough: it is 1 whenever the exteriors it holds change, which
         // is when somebody out there walks into another cell.
+        if (const std::optional<bool> early = mArrival.changed(cell))
+            return *early; // OT3-3253
         if (!MWMP::isSimPeer() || cell == nullptr || cell->getCell()->isExterior())
             return mCellChanged;
         return mRoomEntry.entered(cell->getCell()->getId());
+    }
+
+    bool Scene::loginCosts(const Ptr& ref) const
+    {
+        if (!mLoginArrival.here())
+            return false;
+        const ESM::RefId script = ref.getClass().getScript(ref);
+        const ESM::Script* const record
+            = script.empty() ? nullptr : mWorld.getStore().get<ESM::Script>().search(script);
+        return record != nullptr && LoginArrival::costs(record->mScriptText, ref.getClass().isItem(ref));
+    }
+
+    void Scene::scriptAskedMenuMode(const Ptr& ref, bool open)
+    {
+        if (!MWMP::isClient() || ref.isEmpty() || !ref.isInCell() || !ref.getCellRef().getRefNum().isSet())
+            return;
+        mArrivalBehindMenu.askedMenu(
+            ref.getCellRef().getRefNum(), open, hasCellChangedFor(ref.getCell()) && !loginCosts(ref));
+    }
+
+    bool Scene::scriptAskedCellChanged(const Ptr& ref, bool menuOpen)
+    {
+        const CellStore* const cell = !ref.isEmpty() && ref.isInCell() ? ref.getCell() : nullptr;
+        const bool arrived = hasCellChangedFor(cell);
+        if (!MWMP::isClient() || cell == nullptr || !ref.getCellRef().getRefNum().isSet())
+            return arrived;
+        return mArrivalBehindMenu.askedArrival(
+            ref.getCellRef().getRefNum(), menuOpen, arrived && !loginCosts(ref));
     }
 
     const Scene::CellStoreCollection& Scene::getActiveCells() const
@@ -1716,6 +1883,7 @@ namespace MWWorld
         }
 
         Log(Debug::Info) << "Changing to interior";
+        endArrival();
 
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
 
@@ -1766,7 +1934,10 @@ namespace MWWorld
         mWorld.adjustSky();
 
         if (changeEvent)
+        {
             mCellChanged = true;
+            mLoginArrival.arrived();
+        }
 
         mCellLoaded = true;
 
@@ -1806,6 +1977,9 @@ namespace MWWorld
 
     void Scene::markCellAsUnchanged()
     {
+        mArrival.scriptsRan();
+        mArrivalBehindMenu.scriptsRan();
+        mLoginArrival.scriptsRan();
         mCellChanged = false;
         if (!MWMP::isSimPeer())
             return;
@@ -1862,6 +2036,10 @@ namespace MWWorld
         // They're still stopped when the cell is unloaded
         // or if the player moves away far from the object's position.
         // Todd Howard, Who art in Bethesda, hallowed be Thy name.
+        // Finding 2783: but not the loops of a body. A friend who signs out or goes through a door takes their burning torch
+        // with them; it crackled on in the empty air, once more for every time they came back.
+        if (ptr.getClass().isActor())
+            MWBase::Environment::get().getSoundManager()->stopBodyLoops(ptr);
         MWBase::Environment::get().getLuaManager()->objectRemovedFromScene(ptr);
         if (const auto object = mPhysics->getObject(ptr))
         {
@@ -1870,7 +2048,7 @@ namespace MWWorld
         }
         else if (mPhysics->getActor(ptr))
         {
-            mNavigator.removeAgent(mWorld.getPathfindingAgentBounds(ptr));
+            mWorld.removeNavigatorAgent(ptr);
         }
         mPhysics->remove(ptr);
         mRendering.removeObject(ptr);
@@ -1972,6 +2150,15 @@ namespace MWWorld
             if (mPreloadFastTravel)
                 preloadFastTravelDestinations(playerPos, exteriorPositions);
         }
+#ifdef __EMSCRIPTEN__
+        if (CellPreloader::modelsInSteps())
+        {
+            if (!mPreloadEnabled || !mPreloadExteriorGrid)
+                preloadExteriorGrid(playerPos, predictedPos);
+            if (dt < 0.1f) // not on top of a slow frame
+                mPreloader->stepModels(mRendering.getReferenceTime());
+        }
+#endif
 
         mPreloader->setTerrainPreloadPositions(exteriorPositions);
     }
@@ -2073,6 +2260,14 @@ namespace MWWorld
         const ESM::RefId worldspace = mWorld.getCurrentWorldspace();
         const int cellSize = ESM::getCellSize(worldspace);
         const float loadDist = cellSize / 2 + cellSize - mCellLoadingThreshold + reach;
+        // Finding 1662: the distant cells that come into the terrain's reach on the way (below), and OT3-1679: the next
+        // grid's own for who is faster than a runner. ?pfwalk=0: as before.
+        static const bool sWalk
+            = EM_ASM_INT({ return new RegExp('[?&]pfwalk=0(?:&|#|$)').test(location.search) ? 0 : 1; }) != 0;
+        osg::Vec2f ahead(predictedPos.x() - playerPos.x(), predictedPos.y() - playerPos.y());
+        if (const float usual = ahead.length(); sWalk && usual > 0.f && mPredictionTime > 0.f)
+            ahead *= MWMP::WalkAhead::nextGrid(usual / mPredictionTime, usual, reach) / usual;
+        ahead += osg::Vec2f(playerPos.x(), playerPos.y());
         for (int dx = -ring; dx <= ring; ++dx)
         {
             for (int dy = -ring; dy <= ring; ++dy)
@@ -2084,7 +2279,7 @@ namespace MWWorld
                 const osg::Vec2f center = ESM::indexToPosition(index, true);
                 const float dist = std::min(
                     std::max(std::abs(center.x() - playerPos.x()), std::abs(center.y() - playerPos.y())),
-                    std::max(std::abs(center.x() - predictedPos.x()), std::abs(center.y() - predictedPos.y())));
+                    std::max(std::abs(center.x() - ahead.x()), std::abs(center.y() - ahead.y())));
                 if (dist >= loadDist)
                     continue;
                 try
@@ -2097,9 +2292,6 @@ namespace MWWorld
             }
         }
 
-        // Finding 1662: the distant cells that come into the terrain's reach on the way. ?pfwalk=0: as before.
-        static const bool sWalk
-            = EM_ASM_INT({ return new RegExp('[?&]pfwalk=0(?:&|#|$)').test(location.search) ? 0 : 1; }) != 0;
         if (!sWalk || ESM::isEsm4Ext(worldspace))
             return;
         for (const MWMP::GridLoadCell& c : mWalkAhead.look(playerPos.x(), playerPos.y(), dt, mCurrentGridCenter.x(),
@@ -2194,6 +2386,50 @@ namespace MWWorld
         else if (!out.empty())
             EM_ASM({ if (Module.__omwPrefetch) Module.__omwPrefetch(UTF8ToString($0), 5, UTF8ToString($1)); },
                 out.c_str(), key.c_str());
+        if (key.empty() || !MWMP::bodySteps())
+            return;
+        std::vector<std::string> files;
+        for (std::string_view left = out; !left.empty();)
+        {
+            const std::string_view file = left.substr(0, left.find('\n'));
+            left.remove_prefix(file.size() + 1);
+            const bool skeleton = file.ends_with(".nif") && Misc::getFileName(file).starts_with('x');
+            if (!skeleton || !mBodySkeletons.contains(file))
+                files.emplace_back(file);
+        }
+        mBodyAhead.name(key, std::move(files), mRendering.getReferenceTime());
+    }
+
+    bool Scene::bodyMade(const std::string& key)
+    {
+        const auto here = [&] {
+            return EM_ASM_INT(
+                       { return Module.__omwBodyHere ? Module.__omwBodyHere(UTF8ToString($0)) : 1; }, key.c_str())
+                != 0;
+        };
+        if (!MWMP::bodySteps())
+            return here();
+        Resource::ResourceSystem* const resources = mRendering.getResourceSystem();
+        Resource::SceneManager* const models = resources->getSceneManager();
+        const auto load = [&](const std::string& file) -> osg::ref_ptr<const osg::Object> {
+            const VFS::Path::Normalized path(file);
+            try
+            {
+                if (file.ends_with(".kf"))
+                    return resources->getKeyframeManager()->get(path);
+                if (Misc::getFileName(file).starts_with('x'))
+                    mBodySkeletons.insert(file);
+                if (resources->getVFS()->exists(path)) // else the body says so itself, as before
+                    return models->getTemplate(path);
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Warning) << "Failed to make \"" << file << "\" ahead for a body: " << e.what();
+            }
+            return nullptr;
+        };
+        const auto ready = [&](const osg::ref_ptr<const osg::Object>& made) { return !models->isCompiling(made.get()); };
+        return mBodyAhead.made(key, mRendering.getReferenceTime(), here, load, ready);
     }
 
     void Scene::prefetchShown(const std::vector<ESM::RefId>& items)
@@ -2551,7 +2787,7 @@ namespace MWWorld
             collectRolledGear(store, ptr, mGearModels);
             return true;
         });
-        nameModels(models, seen, out);
+        nameModels(models, seen, out, pagedOnly);
         // THE GROUND'S TEXTURES (exterior cells): the land record's VTEX indices, resolved the way
         // ESMTerrain::Storage::getTextureName does. The model scan never finds these: no mesh names them.
         const VFS::Manager* vfs = MWBase::Environment::get().getResourceSystem()->getVFS();

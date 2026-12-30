@@ -21,11 +21,14 @@ namespace Nif
         std::size_t mRepairedNormals = 0;
         std::size_t mWeldedVertices = 0;
         std::size_t mFoliageShapes = 0; // OT3-1131 foliageNormals
+        std::size_t mSmoothedShapes = 0; // OT3-1123 smoothFileNormals
+        std::size_t mWeighedShapes = 0; // OT3-2609 weighFileNormals
 
         std::size_t total() const
         {
             return mDegenerateTriangles + mRepeatedTriangles + mEmptyShapes + mEmptyNodes + mRedundantProperties
-                + mCollapsedNodes + mSliverTriangles + mRepairedNormals + mWeldedVertices + mFoliageShapes;
+                + mCollapsedNodes + mSliverTriangles + mRepairedNormals + mWeldedVertices + mFoliageShapes
+                + mSmoothedShapes + mWeighedShapes;
         }
     };
 
@@ -39,6 +42,12 @@ namespace Nif
         /// OT3-1131: foliageNormals ([Models] mesh foliage normals, the page's ?meshfoliage=). Off by
         /// default: a look change for the maintainer to judge.
         bool mFoliageNormals = false;
+        /// OT3-1123: smoothFileNormals ([Models] mesh smooth normals, the page's ?meshsmooth=). Off by
+        /// default until the maintainer has seen it.
+        bool mSmoothNormals = false;
+        /// OT3-2609: weighFileNormals ([Models] mesh face normals, the page's ?meshflat=). Off by default
+        /// until the maintainer has seen it.
+        bool mFaceNormals = false;
     };
 
     /// OT3-210: load-time mesh cleanup ("our MOP"), the automatable half of what the Morrowind
@@ -61,6 +70,7 @@ namespace Nif
     ///    one) only loses copies on the very same vertex indices. Runs after the mesh fix list
     ///    (Nif::applyMeshFixes), whose drop_triangle entries index the retail triangle order and
     ///    only ever drop copies that are NOT bit-identical (OT3-214), so the two never overlap;
+    ///  - OT3-2480: gives a vertex whose normal is no number the mean of its faces (fillNormals);
     ///  - detaches NiTriShapes left with no triangles (no skin, controller, extra data or
     ///    collision object);
     ///  - detaches unnamed leaf NiNodes with nothing attached (no children, effects, controller,

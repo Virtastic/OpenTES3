@@ -63,6 +63,12 @@ namespace SceneUtil
 
         bool isOutdoors() const { return mOutdoors; }
 
+        // OT3-1211: are shadow maps drawn now? Not at night, in rain, and in a room without shadows.
+        bool isCasting() const { return mEnableShadows && (mOutdoors ? !mSunGate.mSuppressed : mIndoorShadows); }
+
+        // OT3-3283: the level direction square to the path of the light that casts the shadows (unit length).
+        void setBesideLight(const osg::Vec3f& beside);
+
         // OT3-1178: where an interior's shadows come from (toward the light, unit length); outdoors the sun's own.
         void setIndoorLight(const osg::Vec3f& toLight);
 
@@ -71,6 +77,7 @@ namespace SceneUtil
 
         bool mEnableShadows;
         bool mOutdoors = true;
+        bool mIndoorShadows = false; // in the room one is in
         bool mWeatherSuppress = true; // ?wxlight=0 turns it off
         SunShadowGate mSunGate;
 

@@ -41,8 +41,8 @@ test('OT3-1175: both shader trees split the sun behind @weatherLight, the shadow
   for (const [file, header] of [[p('openmw', 'files', 'shaders'), true], [p('fsroot', 'resources', 'shaders'), false]] as const) {
     void header;
     const imp = readFileSync(join(file, 'lib', 'core', 'lighting_fragment_impl.glsl'), 'utf8');
-    srcMatch(imp, /#if @weatherLight\n#include "lib\/light\/skylight\.glsl"\n[^]*?uniform float sunDirectness;\nuniform mat4 osg_ViewMatrix;\n#endif/);
-    srcMatch(imp, /#if @weatherLight\n[^]*?vec3 viewUp = \(osg_ViewMatrix \* vec4\(0\.0, 0\.0, 1\.0, 0\.0\)\)\.xyz;\n\s*diffuseLight = sunSkySplit\(diffuseLight, sun\.diffuse\.xyz, shadowing, sunDirectness, viewNormal, viewUp\);\n#else\n\s*diffuseLight \*= shadowing;\n#endif\n\s*specularLight \*= shadowing;/);
+    srcMatch(imp, /#if @weatherLight\n#include "lib\/light\/skylight\.glsl"\n[^]*?uniform float sunDirectness;\n#endif\nuniform mat4 osg_ViewMatrix;\n#endif/);
+    srcMatch(imp, /#if @weatherLight\n[^]*?vec3 viewUp = worldUp\(\(osg_ViewMatrix \* vec4\(0\.0, 0\.0, 1\.0, 0\.0\)\)\.xyz\);\n\s*diffuseLight = sunSkySplit\(diffuseLight, sun\.diffuse\.xyz, shadowing, sunDirectness, viewNormal, viewUp\);\n(?:\s*ambientLight \*= shadeShape[^\n]*\n)?#else\n\s*diffuseLight \*= shadowing;\n#endif\n\s*specularLight \*= shadowing;/);
   }
   assert.equal(strip(read('openmw', 'files', 'shaders', 'lib', 'light', 'skylight.glsl')), read('fsroot', 'resources', 'shaders', 'lib', 'light', 'skylight.glsl'), 'the two trees carry one file');
   assert.equal(strip(read('openmw', 'files', 'shaders', 'lib', 'core', 'lighting_fragment_impl.glsl')), read('fsroot', 'resources', 'shaders', 'lib', 'core', 'lighting_fragment_impl.glsl'));
@@ -86,4 +86,42 @@ test('a hidden sun has no highlight: its strength follows the beam, once, after 
   srcNoMatch(body('setMoonLight'), /getSpecular\(\) \* directness/);
   const order = ['setSunColour(', 'setMoonLight(', 'setSunDirectness('].map((c) => w.indexOf(`mRendering.${c}`));
   assert.ok(order[0]! > 0 && order[0]! < order[1]! && order[1]! < order[2]!, String(order));
+});
+
+test('OT3-2884: the ambient light has a shape outdoors with ?shadeshape=1 alone; rooms, the map and the figure keep 1, which is no change', skip, () => {
+  for (const tree of [['openmw', 'files', 'shaders'], ['fsroot', 'resources', 'shaders']]) {
+    const imp = read(...tree, 'lib', 'core', 'lighting_fragment_impl.glsl');
+    // The sun's own ambient light, before the lamps add theirs, in both light loops.
+    srcMatch(imp, /calcDirectionalLighting\(sun,[^;]*;\n[^]*?ambientLight \*= shadeShape\(sun\.ambient\.w, sunDirectness, viewNormal, viewUp, normalize\(sun\.position\.xyz\)\);[^]*?vec3 sunAmbient = ambientLight;/);
+    srcMatch(imp, /ambientLight \+= sun\.ambient\.xyz;[^]*?ambientLight \*= shadeShape\(sun\.ambient\.w, sunDirectness, viewNormal, viewUp, sunDir\);[^]*?ambientLight \+= light\.ambient\.xyz/);
+    assert.equal(imp.match(/shadeShape\(/g)?.length, 2);
+  }
+  const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
+  srcMatch(rm, /setAmbient\(osg::Vec4f\(color\.x\(\), color\.y\(\), color\.z\(\), 1\.f \+ mShadeShape\)\);/);
+  srcMatch(rm, /setWebDayCap\(0\.f\);\s+setShadeShape\(0\.f\);/, 'a room, whatever the setting');
+  assert.equal(rm.match(/setShadeShape\(Settings::shaders\(\)\.mWebShadeShape\)/g)?.length, 1, 'under the weather');
+  // The two cameras with a sun of their own hand it down as it is.
+  for (const f of ['localmap.cpp', 'characterpreview.cpp']) {
+    const ambients = [...read('openmw', 'apps', 'openmw', 'mwrender', f).matchAll(/setAmbient\(osg::Vec4f?\(([^;]*)\)\);/g)].map((m) => m[1]!);
+    assert.ok(ambients.length > 0, f);
+    for (const a of ambients) srcMatch(a, /, 1(?:\.0?f?)?$/, `${f}: ${a}`);
+  }
+  srcMatch(read('openmw', 'components', 'sceneutil', 'lightmanager.cpp'), /if \(ambient\.w\(\) != 1\.f && isMirrored\(\*viewMatrix\)\)\s+ambient\.w\(\) = -ambient\.w\(\);/);
+  srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb shade shape = 0\n/);
+});
+
+test('OT3-3579: with ?shadeshape=1 the land in the water\'s mirror is lit from above, and rain wets its ground, not its undersides', skip, () => {
+  for (const tree of [['openmw', 'files', 'shaders'], ['fsroot', 'resources', 'shaders']]) {
+    const imp = read(...tree, 'lib', 'core', 'lighting_fragment_impl.glsl');
+    srcMatch(imp, /vec3 worldUp\(vec3 viewUp\)\n\{\n#if @weatherLight\n\s+return skyOverhead\(sun\.ambient\.w, viewUp\);\n#else\n\s+return viewUp;\n#endif\n\}/);
+    // Both light loops, and nobody takes the main camera's up as it is.
+    assert.equal(imp.match(/vec3 viewUp = worldUp\(\(osg_ViewMatrix \* vec4\(0\.0, 0\.0, 1\.0, 0\.0\)\)\.xyz\);/g)?.length, 2);
+    assert.equal(imp.match(/osg_ViewMatrix \*/g)?.length, 2);
+    srcMatch(read(...tree, 'lib', 'core', 'fragment.h.glsl'), /\nvec3 worldUp\(vec3 viewUp\);\n/);
+    for (const f of ['objects.frag', 'terrain.frag', 'terrain_layers.frag']) {
+      const frag = read(...tree, 'compatibility', f);
+      srcMatch(frag, /vec3 pbrUp = worldUp\(passPbrUp\);[^]*?pbrWetness\(viewNormal, pbrUp\)[^]*?pbrAmbientSpecular\([^;]*viewNormal, pbrUp, pbrF0v, pbrRough\)/, f);
+      assert.equal(frag.match(/passPbrUp/g)?.length, 2, `${f}: declared, and read in that one place`);
+    }
+  }
 });

@@ -13,7 +13,7 @@
   `[economy] redeclareCheck = "enforce"` the thing was refused and the account marked, and seven false counts stand in the evidence for that switch.
 - **Fix (OT3-3178):** one granted pickup explains one gain of its kind for 30 s. On the page's word alone that goes up to 500 gold of base
   value, so a spoon picked up is no cover for a sold treasure; where the server's own table names the thing, there is no such limit.
-- **Known limit:** a dear loose thing the table does not name is counted as before.
+- **Known limit:** a dear loose thing the table does not name is counted as before. Mended by [2511](2511-a-dear-thing-from-the-floor.md): the tables name them now.
 - **Proof:** `server/test/pickupredeclare2066.test.ts`: on the real server under enforce (fails without the fix), the same with no pickup (refused as
   before), and the limits. No game ran.
 - **Ships with:** the server.

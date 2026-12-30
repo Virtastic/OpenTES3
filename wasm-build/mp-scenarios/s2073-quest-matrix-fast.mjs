@@ -118,7 +118,7 @@ export default async function run(ctx) {
   const params = env.S2073_PARAMS ?? lowGfx(env), lacks = gpu ? offBake(params) : [];
   if (lacks.length) halt(`the page setting ${lacks.join(' ')} asks WebGPU for shaders the bake does not hold: every browser would end on WebGL2 (S2073_PARAMS)`);
   const launch = async (label) => {
-    const c = await ctx.launchClient(label, params, BOOT);
+    const c = await ctx.launchClient(label, params, { ...BOOT, stallLookMs: 12_000 });
     // The page's word on its renderer goes to its own log only; in the console it outlives the reload.
     await c.eval('(() => { const f = window.__omwShipLog; window.__omwShipLog = function (t, k) { if (String(t).indexOf("[renderer]") === 0) console.log(t); return f && f(t, k); }; return 1; })()');
     await c.waitFor('window.omw.state.journalSynced === "true"', 60_000, `${c.name}: journal synced`);

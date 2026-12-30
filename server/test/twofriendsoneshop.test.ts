@@ -21,11 +21,14 @@ class Page {
  
   constructor(public f: Friend, public r: () => number) {}
   add(id: string, n: number): void { const v = (this.pack.get(id) ?? 0) + n; if (v) this.pack.set(id, v); else this.pack.delete(id); }
-  tell(): void { this.f.c.sendEvent('PlayerInventory', { items: [...this.pack].map(([id, n]) => ({ id, n })) }); }
+  /** The newest number of SelfItemStates it has heard: every page says it with its pack (refusalheard.ts). */
+  seen: number | undefined;
+  heard(): number | undefined { for (const e of this.f.c.inbox.events) if (e.name === 'SelfItemStates') this.seen = Math.max(this.seen ?? 0, (e.value as { seq: number }).seq); return this.seen; }
+  tell(): void { const statesSeen = this.heard(); this.f.c.sendEvent('PlayerInventory', { items: [...this.pack].map(([id, n]) => ({ id, n })), ...(statesSeen !== undefined ? { statesSeen } : {}) }); }
   wait(): Promise<void> { return settle(Math.floor(this.r() * 60)); }
   async open(): Promise<void> {
     this.f.c.sendEvent('DialogueLock', { ref, cellKey: CELL, want: true });
-    this.f.c.inbox.events.length = 0;
+    this.heard(); this.f.c.inbox.events.length = 0;
     this.f.c.sendEvent('ContainerOpen', { ref, cellKey: CELL, contents: STOCK, gold: 300 });
     const st = (await this.f.c.waitEvent('ContainerState')).value as { gold: number; items: { id: string; n: number }[] };
     this.due1();

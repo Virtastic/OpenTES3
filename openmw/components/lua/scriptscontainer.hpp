@@ -24,9 +24,6 @@ namespace LuaUtil
         ScriptsContainerLifetime mWeakPtr;
 
     public:
-        ScriptsContainerWeakPtr(const ScriptsContainerWeakPtr&) = default;
-        ScriptsContainerWeakPtr(ScriptsContainerWeakPtr&&) = default;
-
         explicit ScriptsContainerWeakPtr(ScriptsContainerLifetime ptr)
             : mWeakPtr(std::move(ptr))
         {
@@ -40,16 +37,6 @@ namespace LuaUtil
             return nullptr;
         }
     };
-
-    inline auto operator<=>(const ScriptsContainerWeakPtr& lhs, const ScriptsContainerWeakPtr& rhs)
-    {
-        return *lhs <=> *rhs;
-    }
-
-    inline auto operator<=>(const ScriptsContainerWeakPtr& lhs, ScriptsContainer* rhs)
-    {
-        return *lhs <=> rhs;
-    }
 
     // ScriptsContainer is a base class for all scripts containers (LocalScripts,
     // GlobalScripts, PlayerScripts, etc). Each script runs in a separate sandbox.
@@ -140,7 +127,12 @@ namespace LuaUtil
 
         // Calls `onUpdate` (if present) for every script in the container.
         // Handlers are called in the same order as scripts were added.
-        void update(float dt) { callEngineHandlers(mUpdateHandlers, dt); }
+        // `now` is the real time in seconds (core.getRealTime): see mDueHandlers.
+        void update(float dt, double now)
+        {
+            callDueHandlers(dt, now);
+            callEngineHandlers(mUpdateHandlers, dt);
+        }
 
         // Calls event handlers `eventName` (if present) for every script.
         // If several scripts register handlers for `eventName`, they are called in reverse order.
@@ -186,8 +178,8 @@ namespace LuaUtil
         // because they can not be stored in saves. I.e. loading a saved game will not fully restore the state.
         void setupUnsavableTimer(TimerType type, double time, int scriptId, sol::main_protected_function callback);
 
-        // Informs that new frame is started. Needed to track Lua instruction count per frame.
-        void statsNextFrame();
+        // decayedInstructionCount applies deferred decay.
+        void statsNextFrame() { ++mStatsFrame; }
 
         struct ScriptStats
         {
@@ -229,6 +221,7 @@ namespace LuaUtil
         {
             int mScriptId;
             sol::main_function mFn;
+            double mDueAt = 0.0; // only for mDueHandlers
         };
 
         struct EngineHandlerList
@@ -281,6 +274,7 @@ namespace LuaUtil
             std::map<int64_t, sol::main_protected_function> mTemporaryCallbacks;
             VFS::Path::Normalized mPath;
             ScriptStats mStats;
+            int64_t mStatsFrame = 0; // frame mStats was last brought up to date
 
             ~Script();
         };
@@ -316,6 +310,7 @@ namespace LuaUtil
         }
 
         void callOnInit(LuaView& view, int scriptId, const sol::function& onInit, std::string_view data);
+        void callDueHandlers(float dt, double now);
         void callTimer(const Timer& t);
         void updateTimerQueue(std::vector<Timer>& timerQueue, double time);
         static void insertTimer(std::vector<Timer>& timerQueue, Timer&& t);
@@ -350,11 +345,17 @@ namespace LuaUtil
         LoadedData& ensureLoaded();
 
         EngineHandlerList mUpdateHandlers{ "onUpdate" };
+        // OT3-3485, for our own scripts: `_onDue` is onUpdate for a script that knows when it has something to do again.
+        // It returns the seconds of real time until then (math.huge: never), and is not called before. nil: every frame.
+        EngineHandlerList mDueHandlers{ "_onDue" };
         std::map<std::string_view, EngineHandlerList*> mEngineHandlers;
         std::variant<UnloadedData, LoadedData> mData;
         int64_t mTemporaryCallbackCounter = 0;
 
         std::map<int, int64_t> mRemovedScriptsMemoryUsage;
+        int64_t mStatsFrame = 0;
+
+        float decayedInstructionCount(const Script& script) const;
         ScriptsContainerLifetime mThis; // used by LuaState to track ownership of memory allocations
 
         ScriptTracker* mTracker;

@@ -42,7 +42,9 @@ fi
 case "$1" in
   inspect) case "$3" in *Health*) echo healthy ;; *Image*) echo sha256:0000 ;; esac; exit 0 ;;
   image) case "$4" in *Size*) echo 1048576 ;; *Id*) echo sha256:0000 ;; esac; exit 0 ;;
+  logs) echo '{"ts":"2026-12-25T20:00:00.000Z","level":"info","event":"world.minute","players":0}'; exit 0 ;;   # deploy/lib/unsaved-host.sh: the game runs and has saved
   info) echo "$FAKE_STATE"; exit 0 ;;
+  exec) case "$*" in */status*) echo '{"sim":{"state":"up"}}' ;; esac; exit 0 ;;
   save) echo x; exit 0 ;;
   load) cat >/dev/null; exit 0 ;;
   run)

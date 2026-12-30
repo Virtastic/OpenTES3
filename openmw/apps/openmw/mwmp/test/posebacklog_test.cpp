@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// Host driver for PoseBacklog (mwmp/inbounddecode.cpp, OT3-1063 finding 1518), run by server/test/posebacklog1518.test.ts.
+// Host driver for PoseBacklog (mwmp/inbounddecode.cpp, OT3-1063 findings 1518, 2673), run by server/test/posebacklog1518.test.ts.
 #include "inbounddecode.hpp"
 
 #include <chrono>
@@ -129,6 +129,19 @@ int main()
                 && ev.mBody.compare(ev.mBody.size() - 1, 1, none, 2, 1) == 0 && ev.mBody.compare(0, 2, none, 0, 2) == 0);
         check("and moves the watermark on", last == 100
                 && MWMP::decodeInbound(false, q[0], last, ev) == MWMP::InboundResult::Stale);
+    }
+    for (bool actors : { false, true })
+    {
+        // Finding 2673: the server's count comes round to 0 in the middle of a line.
+        const auto took = [&](std::uint32_t seq, std::uint32_t& last) {
+            MWMP::InboundEvent ev;
+            return MWMP::decodeInbound(false, batch(actors, seq, { 1 }, 0), last, ev) == MWMP::InboundResult::Event;
+        };
+        std::uint32_t last = 0;
+        check("a line that begins late in the count takes its first", took(0xfffffffdu, last));
+        check("and the next", took(0xfffffffeu, last) && !took(0xfffffffeu, last) && !took(0xfffffff0u, last));
+        check("past the end it goes on", took(0xffffffffu, last) && took(0, last) && took(1, last) && took(2, last));
+        check("and what is old is still old", !took(1, last) && !took(0xffffffffu, last) && last == 2);
     }
     {
         // A short stop: nothing is touched.

@@ -12,6 +12,9 @@
 //                 rescue) is struck as well, for at most 150 s. So a 6301 FAIL with a 6302 PASS is a delay, and both FAIL is a stop.
 //                 (65b8c54f, 2026-12-23: co2 and co3 rose after the scenario had given them up, and 6302 failed without having asked.)
 //   VERDICT 6303  Unel Lloran, off duty until then, talks about the grove: CO_10 40.
+//   VERDICT 2521  (OT3-3440, _waitingorders.mjs) NO ORDER WAS LOST BECAUSE THE COPY IT WAITED FOR GOT ANOTHER NAME: a count in the server's log. FAIL: bm_spriggan_co3 was not told to fight, as in three
+//                 runs of the Christmas build on 23 and 24 December: those logs are the control. NOT JUDGED does not end the run red: no copy was renamed in that moment, or the mend is not in
+//                 this tree.
 // Without it (OFF, as live before the Christmas release), about 7 minutes: nothing is judged. Lines "REPORT OFF" say for each spriggan
 //   how often she stood up again on the screen and on the server, how many orders were refused, and what CO_10 reads after the same
 //   second round.
@@ -40,6 +43,7 @@ import { keepFull, maxHp, noDeath } from './_bm2.mjs';
 import { noLuaErrors, refsOf, seamGlobal, seamStage, skipWithoutBloodmoon, tablesEnv } from './_solstheim.mjs';
 import { converse, jump, stageNow, stageWithin } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
+import { ordersKept } from './_waitingorders.mjs';
 
 export const managedPeer = true;
 export const serverEnv = tablesEnv;
@@ -79,6 +83,7 @@ export default async function run(ctx) {
   const all = (event) => srvEvents(ctx, event, 1e9), keyOf = (id) => refsOf(GROVE, id)[0];
   const orders = (id) => all('world.script_effect').filter((e) => e.kind === 'resurrect' && e.key === keyOf(id));
   const pace = (id) => (id === SPRIGGANS[0].id ? FIRST_PACE : PACE);
+  let lost = null;
   const times = [], note = (id, what) => times.push({ t: Date.now(), id, what });
   await v.play(async () => {
     const a = await v.need('into the grove', async () => {
@@ -160,6 +165,7 @@ export default async function run(ctx) {
       }
     } finally {
       await stop();
+      if (ON) lost = ordersKept(ctx);
       const say = { 'phase.risen': (e) => `server: rises (${isRescue(e) ? 'the rescue' : 'her script'})`,
         'phase.variant_death': () => 'server: dies (own copy)', 'phase.phase_copy_death': () => 'server: dies', 'phase.fork_killed': (e) => `server: her death is ${e.held ? 'held until the fight is over' : 'written'}`,
         'world.script_effect': (e) => (e.kind === 'resurrect' ? `server: a Resurrect order (${isRescue(e) ? 'the rescue' : 'her script'})` : null) };
@@ -175,5 +181,6 @@ export default async function run(ctx) {
     noLuaErrors(a);
   });
   if (!ON) { ctx.log('PASS: played with script classes off, nothing judged: read the REPORT OFF lines'); return; }
+  assert.equal(lost, null, `finding 2521: ${lost}`);
   ctx.log('PASS: the grove fell three times over and Raven Rock can go on');
 }

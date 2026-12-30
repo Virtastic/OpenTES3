@@ -39,10 +39,10 @@ import type { ManifestEntry } from '../src/proto/session';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 type Row = Record<string, unknown>;
-export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string; led?: string; activate?: boolean; laid?: boolean; then?: string; oneOf?: number[]; days?: number; falls?: { npc: string; n: number }[]; follows?: boolean; beside?: string; within?: number; also?: { npc?: string; name: string; value: number }[]; spots?: Place2[]; means?: string[]; reach?: Place2 & { npc: string; touch?: boolean; takes?: boolean; strike?: { dead?: boolean; below?: number; fatigue?: boolean } } };
+export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string; led?: string; activate?: boolean; laid?: boolean; then?: string; oneOf?: number[]; days?: number; falls?: { npc: string; n: number }[]; follows?: boolean; beside?: string; within?: number; also?: { npc?: string; name: string; value: number }[]; spots?: Place2[]; means?: string[]; reach?: Place2 & { npc: string; touch?: boolean; takes?: boolean; strike?: { dead?: boolean; below?: number; fatigue?: boolean }; cast?: string } };
 type Place2 = { cell: string; pos: number[] };
 /** `quest`: the quest of a plan that is another way through it ("hh_bankfraud+100"). */
-export type Plan = { id: string; quest?: string; kind: string; steps: Step[] };
+export type Plan = { id: string; quest?: string; kind: string; steps: Step[]; needs?: 'woman' | 'bribe' };
 const questOf = (p: Plan): string => p.quest ?? p.id;
 type Place = { refKey: string; cell: string };
 type Body = { rec: string; refKey: string | null; cell: string; pos: number[] | null }; // null: beside the player (the plans name no place)
@@ -91,7 +91,7 @@ export class Data {
     let s = this.mayBe.get(npc.id);
     if (!s) {
       s = new Set();
-      for (const d of this.db.dials.values()) if (d.type === 0) for (const i of d.infos.values()) if (this.lib.speakerFits(npc, i, this.db.extra.get(i.id) ?? {})) { s.add(d.id); break; }
+      for (const d of this.db.dials.values()) if (d.type === 0 || d.id === 'bribe success') for (const i of d.infos.values()) if (this.lib.speakerFits(npc, i, this.db.extra.get(i.id) ?? {})) { s.add(d.id); break; } // a bribe is asked for like a topic; only a plan names it
       this.mayBe.set(npc.id, s);
     }
     return s.has(topic);
@@ -109,7 +109,7 @@ export class Data {
 
   baseDisposition(npc: Any, c: Character): number {
     const ranks = new Map([...c.factions].filter(([, v]) => v.rank > 0).map(([f, v]) => [f, v.rank]));
-    return this.lib.estimatedDisposition(npc, { race: 'dark elf', female: false, personality: c.stat('personality') },
+    return this.lib.estimatedDisposition(npc, { race: 'dark elf', female: c.female, personality: c.stat('personality') },
       { ranks, expelled: new Set([...c.factions].filter(([, v]) => v.expelled).map(([f]) => f)), reactions: this.db.reactions, gmst: this.db.gmst });
   }
 
@@ -139,7 +139,8 @@ export class Data {
       case 39: return mine?.expelled ? 1 : 0;
       case 42: return c.worn.reduce((a, id) => a + (WORTH[id] ?? 1), 0); // the player record's shirt, trousers and shoes; 0 is naked ("Cover yourself!")
       case 43: return c.crime;
-      case 44: return npc.female ? 0 : 1;
+      case 38: return c.female ? 1 : 0;
+      case 44: return !!npc.female === c.female ? 1 : 0;
       case 45: return npc.race === 'dark elf' ? 1 : 0;
       case 46: return mine && mine.rank > 0 ? 1 : 0;
       case 47: return (mine?.rank ?? 0) - 1 - (npc.rank ?? 0);
@@ -149,7 +150,7 @@ export class Data {
       case 63: return c.talked.has(npc.id) ? 1 : 0;
       case 67: return this.fights.get(npc.id) ?? 30;
       case 68: case 70: return 30;
-      default: return 0; // male, no disease, no crime, calm, a clear sky
+      default: return 0; // no disease, no crime, calm, a clear sky
     }
   }
   readonly funcs = (npc: Any, c: Character): Row => {
@@ -178,6 +179,7 @@ export class Character {
   worn = ['common_shirt_01', 'common_pants_01', 'common_shoes_01'];
   reputation = 0;
   crime = 0;
+  female = false; // a plan that needs a woman says so (OT3-3418)
   stat(k: string): number { return this.stats[k] ?? (/^(strength|intelligence|willpower|agility|speed|endurance|personality|luck)$/.test(k) ? 40 : 5); }
 }
 
@@ -364,6 +366,11 @@ export class ModelClient {
       case 'TopicsLearned': for (const t of (v['topics'] ?? []) as string[]) me.topics.add(lc(t)); break;
       // What party credit hands over besides: an item of the line, and the local of the object that wrote the stage.
       case 'AdminGive': this.gain(String(v['recordId']), Number(v['count'] ?? 1)); break;
+      case 'TradeApply': // global.lua MP_TradeApply: a charge, or a swap
+        for (const r of (v['remove'] ?? []) as Row[]) this.addItem(String(r['id']), -Number(r['n']));
+        for (const r of (v['add'] ?? []) as Row[]) this.addItem(String(r['id']), Number(r['n']));
+        this.tc.sendEvent('TradeApplied', { id: v['id'], short: {} } as never);
+        break;
       case 'MemberVarUpdate': { const k = keyOf(v['ref']), rec = k && this.w.data.recOf(k); if (rec) this.ownLocal(rec, lc(v['name']), Number(v['value'])); break; }
       case 'WorldKillCount': me.dead[lc(v['refId'])] = Number(v['count']); this.state['killCountOf'] = `${lc(v['refId'])}=${Number(v['count'])}`; break;
       case 'ActorDeath': { const k = keyOf(v['ref']); if (k) { if (Date.now() - (this.stoodUp.get(k) ?? 0) < 250) this.scenes.add(this.w.data.recOf(k) ?? k); if (!this.deadRefs.has(k)) this.fell.set(k, Date.now()); this.deadRefs.add(k); this.version++; } break; }
@@ -420,6 +427,8 @@ export class ModelClient {
 
   /** The runner teaches a topic its plan needs. Somebody who only stands beside another knows what they have been told, no more. */
   untaught = false;
+  /** What a plan may need that the browser runner cannot do (s710: `needs`). */
+  readonly can = ['woman', 'bribe'];
   async cmd(text: string): Promise<void> {
     if (this.closed) throw new Error('Target closed');
     const at = text.indexOf(':'), op = at < 0 ? text : text.slice(0, at), arg = at < 0 ? '' : text.slice(at + 1);
@@ -469,6 +478,7 @@ export class ModelClient {
         return r?.strike && !r.strike.dead && lc(r.npc) === lc(head) ? this.asScript() : op === 'hitn' ? this.hit(lc(head)) : undefined;
       }
       case 'castspellat': { // spell:record; the script lets them die once all it asks for are on them
+        if (this.playing?.step.reach?.cast && lc(this.playing.step.reach.npc) === lc(tail)) return this.asScript();
         const rec = lc(tail), means = (this.playing?.step.means ?? []) as string[];
         this.onThem.add(`${rec}|${lc(head)}`);
         return means.length && means.every((m) => this.onThem.has(`${rec}|${lc(m)}`)) ? this.hit(rec) : undefined;
@@ -483,6 +493,10 @@ export class ModelClient {
   // ---- where it is, and who is there
 
   async go(cell: string, pos: number[]): Promise<void> {
+    // What a line gave the leader comes to a friend in the same talk after a second and a half (owedgives.ts, finding 2220): nobody is at the next door by then.
+    const held = (): string | undefined => this.w.server.roster.get(this.playerId)?.owedGives?.find((g) => g.held)?.id;
+    for (const until = Date.now() + 5_000; held() !== undefined && Date.now() < until;) await nap(50);
+    if (held() !== undefined) this.note(`an item a line gave the leader never came to the friend: ${held()}`);
     const moved = cell !== this.cell || !this.seen.has(cell);
     this.pos = pos;
     if (moved) {
@@ -499,7 +513,7 @@ export class ModelClient {
     }
     this.tc.sendMove({ x: pos[0]!, y: pos[1]!, z: pos[2]! });
     const r = this.playing?.step.reach;
-    if (r && r.cell === cell && !r.touch && !r.strike && Math.hypot(r.pos[0]! - pos[0]!, r.pos[1]! - pos[1]!) < 400) this.asScript(); // it runs on whoever comes near
+    if (r && r.cell === cell && !r.touch && !r.strike && !r.cast && Math.hypot(r.pos[0]! - pos[0]!, r.pos[1]! - pos[1]!) < 400) this.asScript(); // it runs on whoever comes near
   }
   private around(): string[] {
     const m = /^(-?\d+),(-?\d+)$/.exec(this.cell);
@@ -1027,7 +1041,16 @@ export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: R
     log: o.log, sleep: (ms: number) => nap(Math.min(ms, 10)),
     serverLogSince: (mark: number) => ({ text: text.slice(mark).join('\n') + '\n', mark: text.length }),
   };
+  const friends: ModelClient[] = [], player = (c: ModelClient) => w.server.roster.get(c.playerId);
+  const awake = o.mode === 'party' ? setInterval(() => { for (const c of friends) { const p = c.closed ? undefined : player(c); if (p) p.lastInputAt = p.lastActivityAt = Date.now(); } }, 500) : undefined; // nobody at an empty chair is credited
   const crew = await libs.crew.runCrew(ctx, {
+    together: async ([a, b]: ModelClient[]) => { // mode party: two friends, the first leads
+      const p = player(a!), q = player(b!);
+      if (!p || !q) throw new Error('a friend is not in the world');
+      const said = [w.server.social.partyInvite(p, q.accountKey), w.server.social.partyAccept(q, p.accountKey)];
+      if (said.some((x) => x !== 'ok')) throw new Error(`no party: ${said.join(', ')}`);
+      friends.push(a!, b!);
+    },
     plans: o.plans, cells: o.cells, foot: o.foot, mode: o.mode, seats: o.seats, size: o.size, minutes: o.minutes, dir: o.dir, freeGB: -1000, standsAgainMs: 6_000,
     launch: async (label: string) => {
       const c = await ModelClient.join(w, `${o.label ?? ''}${label}`);
@@ -1038,6 +1061,7 @@ export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: R
     },
     playOne: async (cx: Any, c: ModelClient, cells: Any, plan: Plan, step: Step, side: number) => {
       c.playing = { plan, step };
+      c.me.female = plan.needs === 'woman';
       await o.onStep?.(c, plan, step);
       if (step.act === 'script' && !step.reach) c.asScript(); // with a `reach` the script answers when the character has gone there
       if (step.spots) c.asPlaced();
@@ -1045,6 +1069,7 @@ export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: R
     },
   });
   await Promise.all(checks);
+  clearInterval(awake);
   stop();
   return { crew, relogs };
 }

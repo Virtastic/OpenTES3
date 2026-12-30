@@ -44,6 +44,17 @@ export const SCENES = [
     what: 'the player\'s own hands: draw, a full blow, a quick blow, four weapon changes in a second, a jump, put away' },
   { name: 'own', who: 'camera', from: MARK, view: MARK, third: true, seconds: 15.5, turnsTo: 180, acts: ACT, at: LOOK_AT, what: 'the player\'s own figure from behind, the same movements as the friend' },
 ];
+/** OT3-3787: legs that go where the body goes. Straight across the picture both times, the body turned 45 degrees away from the way. */
+const START = { x: FIELD.x - 230, y: FIELD.y, z: FIELD.z, yaw: 45, pitch: 0 };
+const ANGLE = [{ name: 'angle', who: 'actor', from: START, view: CAMERA, seconds: 11, turnsTo: 90, unarmed: true,
+  acts: [[600, 'walk:1,1,1400:run'], [3000, 'walk:-1,-1,1400:run'], ...turn(5400, 45, 90, START), [7400, 'walk:0,1,1400:run']],
+  at: [[1000, 'runs forward and to the right'], [3400, 'runs backwards and to the left'], [7800, 'runs straight on, the same in both']],
+  what: 'another player runs at an angle, backwards at an angle, then straight on: does the foot on the ground stay where it is' }];
+/** What s2570 can film: S2570_LOOK. */
+export const LOOKS = {
+  animblend: { line: LINE, takes: TAKES, scenes: SCENES, on: 'with easing' },
+  legturn: { line: 'web leg turn = true', takes: [{ side: 'off', query: '&legturn=0' }, { side: 'on', query: '&legturn=1' }], scenes: ANGLE, on: 'legs turned' },
+};
 /** A row of stills: `n` pictures, `step` ms apart. The easing takes 50 to 400 ms, a friend is drawn up to 300 ms late. */
 export const STRIP = { n: 12, step: 60 };
 export const clipName = (scene, side) => `${scene}-${side}.webm`;
@@ -68,16 +79,16 @@ export const filmScript = (scene, own) => `new Promise(function(done,fail){
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 /** The page for the maintainer: both films of a scene side by side, started together, slower on a click; stills below. */
-export function motionSheet(shots, renderer) {
-  const cell = (s, side) => (shots[s.name]?.[side]?.clip ? `<figure><figcaption>${side === 'on' ? 'with easing' : 'as it is today'}</figcaption><video src="${esc(shots[s.name][side].clip)}" muted playsinline></video></figure>` : `<p>no film (${side})</p>`);
-  const strip = (s, [at, what]) => `<h3>${esc(what)}</h3>${TAKES.map(({ side }) => `<div class="s"><b>${side === 'on' ? 'eased' : 'today'}</b>${
+export function motionSheet(shots, renderer, look = LOOKS.animblend) {
+  const cell = (s, side) => (shots[s.name]?.[side]?.clip ? `<figure><figcaption>${side === 'on' ? look.on : 'as it is today'}</figcaption><video src="${esc(shots[s.name][side].clip)}" muted playsinline></video></figure>` : `<p>no film (${side})</p>`);
+  const strip = (s, [at, what]) => `<h3>${esc(what)}</h3>${TAKES.map(({ side }) => `<div class="s"><b>${side === 'on' ? 'new' : 'today'}</b>${
     (shots[s.name]?.[side]?.stills ?? []).filter((x) => x.at === at).map((x) => `<img src="${esc(x.file)}" alt="">`).join('')}</div>`).join('')}`;
-  const body = SCENES.filter((s) => shots[s.name]).map((s) => `<section><h2>${esc(s.name)}</h2><p>${esc(s.what)}</p><p><button data-r="1">play</button> <button data-r="0.25">play at a quarter of the speed</button></p>
+  const body = look.scenes.filter((s) => shots[s.name]).map((s) => `<section><h2>${esc(s.name)}</h2><p>${esc(s.what)}</p><p><button data-r="1">play</button> <button data-r="0.25">play at a quarter of the speed</button></p>
 <div class="v">${TAKES.map((t) => cell(s, t.side)).join('')}</div>${s.at.map((m) => strip(s, m)).join('')}</section>`).join('\n');
-  return `<!doctype html><meta charset="utf-8"><title>Movements, today and eased</title>
+  return `<!doctype html><meta charset="utf-8"><title>Movements, today and ${esc(look.on)}</title>
 <style>:root{color-scheme:light dark}body{font:14px system-ui,sans-serif;margin:16px;background:Canvas;color:CanvasText}.v{display:flex;gap:8px}figure{margin:0}video{width:47vw}
 .s{display:flex;gap:2px;align-items:center;overflow-x:auto}.s b{width:4em;flex:none}.s img{width:150px}h3{margin:12px 0 4px}</style>
-<h1>Movements, today and eased (${esc(renderer)})</h1><p>Rows of stills: ${STRIP.step} ms from one to the next.</p>
+<h1>Movements, today and ${esc(look.on)} (${esc(renderer)})</h1><p>Rows of stills: ${STRIP.step} ms from one to the next.</p>
 ${body}
 <script>document.querySelectorAll('button').forEach(function(b){b.onclick=function(){b.closest('section').querySelectorAll('video').forEach(function(v){v.playbackRate=+b.dataset.r;v.currentTime=0;v.play()})}})</script>
 `;

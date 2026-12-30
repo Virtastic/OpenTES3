@@ -101,7 +101,7 @@ namespace MWInput
             mLastWarpY = -1;
         }
 
-        if (mMouseLookEnabled && !input->controlsDisabled())
+        if (mMouseLookEnabled && arg.mTurnsView && !input->controlsDisabled())
         {
             MWBase::World* world = MWBase::Environment::get().getWorld();
 

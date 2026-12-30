@@ -95,8 +95,6 @@ test('guild and house plans: every kill target can be killed by the next player 
       else if (a.fight >= FORK_BELOW_FIGHT && !story) bad.push(`${p.id}:${s.stage} ${npc}: a shared fight, and no story kill`);
     }
   }
-  // Known, OT3-1928: the shrine's cuirass wants this one dead, and it stands again after 72 game hours, not two.
-  const SLOW = new Set(['tt_ruddyman:dreugh_koal']);
   // The plans name one target a step; a quest script may count a second one (MT_WritVendu's pair, Navil's brother).
   for (const [id, t0] of db.scripts) {
     const t = code(t0), q = [...t.matchAll(JOURNAL)].map((m) => m[1]!.toLowerCase()).find((n) => MINE.test(n));
@@ -106,7 +104,7 @@ test('guild and house plans: every kill target can be killed by the next player 
       seen++;
       if (!a) bad.push(`${q} (${id}) ${npc}: no such actor`);
       else if (!placed.has(npc) && !story) bad.push(`${q} (${id}) ${npc}: placed nowhere and not owed to anyone`);
-      else if (a.fight >= FORK_BELOW_FIGHT && !story && !SLOW.has(`${q}:${npc}`)) bad.push(`${q} (${id}) ${npc}: a shared fight, and no story kill`);
+      else if (a.fight >= FORK_BELOW_FIGHT && !story) bad.push(`${q} (${id}) ${npc}: a shared fight, and no story kill`);
     }
   }
   // ...and a stage a dead actor's own script writes (Hrelvesuu, the clans' cattle): the same two ways, or a levelled

@@ -123,3 +123,33 @@ test('1443: put into the chest, then dead: the page repeats the death before it 
   assert.equal(await inChest(w, f, HOUSE), 1);
   assert.deepEqual([eventsOf(f.c, 'PlayerDowned').length, eventsOf(f.c, 'PlayerRespawn').length], [1, 0]);
 });
+
+// The Exit in the moment before the page has said its cell. Released there, the put would be refused (no cell to judge it by) and
+// yet count as said, and so would the stage behind it: the browser throws away what the server's number has passed.
+test('1443: Exit before the page said where it stands: all of it is undone together, and what the browser keeps is heard at the next login', async (t) => {
+  const { w, f, token } = await start(t);
+  (await cellDoc(w, HOUSE)).containers[`c:${CHEST}:1`] = { items: [{ id: 'iron dagger', n: 1 }], stateSeq: 1, origin: [{ id: 'iron dagger', n: 1 }] };
+  f.c.ws.terminate();
+  await until(() => w.server.roster.inWorld().every((p) => p.name !== 'Cael'), 'the line is dead');
+  const c = await TestClient.connect(w.server.port);
+  c.sendJson({ t: 'SessionHello', proto: 3, engineHash: 'abcdef123456', lserVersion: 0, manifest: MANIFEST, simulatesActors: true, outbox: 1 });
+  await c.waitJson('SessionHelloOk');
+  c.sendJson({ t: 'SessionResume', token });
+  await c.waitJson('SessionWelcome');
+  c.sendJson({ t: 'SessionReady' });
+  f.c = c;
+  const stage = { questId: 'heard', index: 10, oseq: 3 };
+  put(HOUSE).forEach(([name, body], i) => c.sendEvent(name, { ...body, oseq: i + 1 }));
+  c.sendEvent('JournalEntry', stage);
+  c.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 500 }] }); // the pack without the shield
+  c.sendEvent('PlayerLeaving', {});
+  await c.closed;
+  const hi = await page(w, f); // the next login, from the character screen
+  assert.equal((hi['flags'] as Json)['oseq'], 0, 'nothing counts as said, so the browser still has the stage');
+  assert.equal(held(w, f, 'ebony_shield'), 1, 'the shield is in the pack');
+  assert.equal(await inChest(w, f, HOUSE), 0, 'and in no chest');
+  assert.equal(rec(w, f).journal?.['heard'], undefined);
+  f.c.sendEvent('JournalEntry', stage); // the browser's stored tail: a stage is kept there, a chest is not
+  await until(() => rec(w, f).journal?.['heard'] === 10 && rec(w, f).oseq === 3, 'the stage is heard');
+  assert.equal(held(w, f, 'ebony_shield'), 1);
+});

@@ -31,6 +31,7 @@ export const ROUNDS = 10, MEET = 3;
 export const REPAIR = { from: 100, step: 150 }, CHARGE = { from: 30, step: 10 }, FULL = { cuirass: 2000, robe: 150 }, STAR_CHARGE = 145;
 export const BEAT_MS = 2000, LEAD_MS = 450;
 const STORY = 'FreedSlavesCounter';
+const STAR_ONLY = process.env.S2206_STAR === '1'; // the Star's part alone
 export const CLAIMS = {
   170001: 'a repair holds when the simulator reports before the page has declared it',
   170002: 'so does a recharge from a soul gem',
@@ -42,17 +43,21 @@ export const CLAIMS = {
  *  (NetManager::sendEvent): u16 type, u32 seq, u8 length, name. */
 export function spy(w) {
   if (w.__s2206) return 1;
-  const s = w.__s2206 = { reports: [], declared: [] };
+  const s = w.__s2206 = { reports: [], declared: [], star: [] }; // star: who said what of Azura's Star, and when
+  const note = (who, text) => { for (let i = text.indexOf('soulgem_azura'); i >= 0; i = text.indexOf('soulgem_azura', i + 1)) s.star.push([Math.round(w.performance.now()), who, text.slice(i, i + 70).replace(/[^\x20-\x7e]+/g, ' ')]); };
   w.setInterval(() => {
     const st = w.omw && w.omw.state;
-    if (st && typeof st.selfItemStates === 'string') { st.selfItemStates = null; s.reports.push(w.performance.now()); }
+    if (st && typeof st.selfItemStates === 'string') { if (st.selfItemStates === 'true') s.star.push([Math.round(w.performance.now()), 'told', 'something of the pack was written']); st.selfItemStates = null; s.reports.push(w.performance.now()); }
   }, 15);
   const send = w.WebSocket.prototype.send;
   w.WebSocket.prototype.send = function (d) {
     const r = send.call(this, d);
     if (typeof d === 'string') return r;
     const u = d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
-    if (u.length > 7 && String.fromCharCode(...u.slice(7, 7 + u[6])) === 'PlayerInventory') s.declared.push(w.performance.now());
+    if (u.length > 7 && String.fromCharCode(...u.slice(7, 7 + u[6])) === 'PlayerInventory') {
+      s.declared.push(w.performance.now());
+      note('declared', String.fromCharCode(...u.subarray(0, 60_000))); // named twice: in the pack and with its state
+    }
     return r;
   };
   return 1;
@@ -149,11 +154,11 @@ export default async function run(ctx) {
       ctx.log(`SEAM: ${CUIRASS} at ${await wear()}, ${ROBE} at ${await charge()}, ${ROUNDS} ${GEM} with ${SMALL}, ${STAR} with ${GREAT}`);
     });
 
-    await v.beat([170001], 'the repairs', async () => {
+    if (!STAR_ONLY) await v.beat([170001], 'the repairs', async () => {
       const rounds = await series('repair', REPAIR.from, REPAIR.step, (to) => `mendone:${CUIRASS}:${REPAIR.from}:${to}:${HAMMER}`, wear);
       judgeSeries(rounds, (await record(CUIRASS))[0]?.condition ?? null);
     }, { ms: 240_000 });
-    await v.beat([170003], 'a repair without a cause', async () => {
+    if (!STAR_ONLY) await v.beat([170003], 'a repair without a cause', async () => {
       const was = await wear();
       assert.ok(was !== null && was < FULL.cuirass - 100, `the cuirass is at ${was}: nothing was tested`);
       await a.cmd(`setcond:${CUIRASS}:${FULL.cuirass}`);
@@ -162,7 +167,7 @@ export default async function run(ctx) {
       ctx.log(`  no cause: ${was} -> ${FULL.cuirass} -> ${now}`);
       assert.ok(Math.abs(now - was) <= 3, `the page still has ${now}, the record ${(await record(CUIRASS))[0]?.condition}, it was ${was}`);
     }, { ms: 60_000 });
-    await v.beat([170002], 'the recharges', async () => {
+    if (!STAR_ONLY) await v.beat([170002], 'the recharges', async () => {
       const gems = async () => (await stacks(GEM)).reduce((n, s) => n + s.n, 0), had = await gems();
       const rounds = await series('recharge', CHARGE.from, CHARGE.step, (to) => `rechargeone:${ROBE}:${to}:${GEM}`, charge);
       assert.equal(await gems(), had - rounds.length, 'one gem is gone for each recharge');
@@ -170,7 +175,12 @@ export default async function run(ctx) {
     }, { ms: 240_000 });
 
     await v.beat([1697], 'the Star', async () => {
-      const r = await round(`rechargeone:${ROBE}:${STAR_CHARGE}:${STAR}`, STAR_CHARGE, charge);
+      const souls = [];
+      const r = await round(`rechargeone:${ROBE}:${STAR_CHARGE}:${STAR}`, STAR_CHARGE, async () => { souls.push(soulsOf(await stacks(STAR))); return charge(); });
+      const said = await seen();
+      ctx.log(`  the Star's souls at once and after 6 s: ${souls.join(', ')}; page clock ${Math.round(said.now)}`);
+      for (const line of said.star.slice(-14)) ctx.log(`    ${line.join(' | ')}`);
+      assert.equal(souls[0], 0, 'the recharge itself did not empty the Star');
       ctx.log(`  the Star: ${JSON.stringify(r)}`);
       assert.equal(soulsOf(await stacks(STAR)), 0, 'the soul is back in the Star after 6 s');
       await stroll(12_000); // past the slow beat of a body with nothing to recharge

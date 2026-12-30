@@ -103,8 +103,9 @@ RUN node modlib-build.mjs /m/modlib.mjs
 FROM caddy:2-alpine AS runtime
 # Web root: the built engine artifacts (raw + .br — both needed; Range uses raw, full GET uses .br)
 # plus the tracked HTML/JS. The demo dataset, if any, is mounted at /srv/data.
-# Static web files straight from the build context.
-COPY play/index.html play/launcher.html play/storagealias.js play/l10n.js play/streamfs.js play/waitoverlay.js play/spsaves.js play/spmods.js play/mods.html play/import-save.html play/gpu-back.html play/gpu-pipelines.txt /srv/
+# Static web files straight from the build context. gen-wgsl.txt (OT3-2589, ?wgen=1 only) may be missing: a wildcard beside
+# named files may find nothing.
+COPY play/index.html play/launcher.html play/storagealias.js play/l10n.js play/streamfs.js play/waitoverlay.js play/spsaves.js play/spmods.js play/mods.html play/import-save.html play/gpu-back.html play/gpu-pipelines.txt play/gen-wgsl.txt* /srv/
 # The shared page theme (play/ui/omw-theme.css + OpenMW's OFL fonts): every page links /ui/omw-theme.css.
 # play/ui-dev (the theme preview and the overlay-states screenshot page) is deliberately not copied.
 COPY play/ui /srv/ui

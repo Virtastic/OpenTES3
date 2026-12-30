@@ -5,6 +5,7 @@
 // holds them against the format strings in companion.lua, combat.lua, combat.cpp.
 import assert from 'node:assert/strict';
 import { goToCompanion } from './_companion.mjs';
+import { closeWindows } from './_dayone.mjs';
 import { barsOf, countUntil, poseOf, toughen } from './_journey.mjs';
 import { BOOT, PEACEFUL, STEP, partyUp, peerLines, pickShared, probeAll, rowOf, seydaPair, srvEvents, waitSrv } from './_phase.mjs';
 import { focus } from './_realfight.mjs';
@@ -37,8 +38,8 @@ export function betweenOurs(lines, ours) {
   }
   return { arrived, landed };
 }
-/** Swings of player `id` that had somebody in the arc and passed them by (combat.cpp "spared"). */
-export const passedBy = (lines, id) => lines.filter((l) => new RegExp(`avatar swing found nothing:.*:spared.* by=#${id}\\b`, 'i').test(l)).length;
+/** Swings of player `id` that had a player's body in reach and passed it by (combat.cpp): "spared", or "phase" where the two stand in other copies of the place. */
+export const passedBy = (lines, id) => lines.filter((l) => new RegExp(`avatar swing found nothing:.*Generated:0x[0-9a-f]+@-?\\d+:(?:spared|phase)\\b.* by=#${id}\\b`, 'i').test(l)).length;
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Hits of a spell that reached `rec` on the peer: [the health it found, ...]. */
 export const spellHits = (lines, spell, rec) => lines
@@ -65,6 +66,8 @@ export async function partyWithHireling(ctx, labels) {
   const n0 = srvEvents(ctx, 'actor.follow_claim').length;
   await a.cmd(`follow:${rec}`);
   await a.cmd('dlg:release');
+  // The talk's window goes too: with it open A is busy, and the server drops a friend's harm as such before the party rule is asked (28 December).
+  await closeWindows(ctx, a);
   await waitSrv(ctx, 'actor.follow_claim', (ev) => ev.slice(n0).find((e) => e.from === a.name && e.follow != null), STEP, `the server admitted A's claim on "${rec}"`);
   await goToCompanion(ctx, a, rec, start);
   await outsideCave(ctx, a, 0);

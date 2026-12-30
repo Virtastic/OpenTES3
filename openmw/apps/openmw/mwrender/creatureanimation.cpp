@@ -1,4 +1,5 @@
 #include "creatureanimation.hpp"
+#include "creatureflesh.hpp"
 #include "npcanimation.hpp" // setSkinAmount
 
 #include <osg/MatrixTransform>
@@ -12,6 +13,8 @@
 #include <components/settings/values.hpp>
 
 #include "../mwmechanics/weapontype.hpp"
+
+#include "../mwmp/puppets.hpp"
 
 #include "../mwworld/class.hpp"
 
@@ -27,8 +30,8 @@ namespace MWRender
         if (!model.empty())
         {
             setObjectRoot(model, false, false, true);
-            // OT3-1065 C1: flesh creatures (red blood; not skeletons or Dwemer metal) get a softer skin term.
-            if (ref->mBase->mBloodType == 0)
+            // OT3-1065 C1, OT3-3693: creatures of flesh get a softer skin term; not skeletons, ghosts or Dwemer metal.
+            if (hasFlesh(*ref->mBase))
                 setSkinAmount(mObjectRoot.get(), 0.6f);
 
             if ((ref->mBase->mFlags & ESM::Creature::Bipedal))
@@ -50,7 +53,7 @@ namespace MWRender
         if (!model.empty())
         {
             setObjectRoot(model, true, false, true);
-            if (ref->mBase->mBloodType == 0)
+            if (hasFlesh(*ref->mBase))
                 setSkinAmount(mObjectRoot.get(), 0.6f); // OT3-1065 C1
 
             if ((ref->mBase->mFlags & ESM::Creature::Bipedal))
@@ -273,7 +276,9 @@ namespace MWRender
     {
         osg::Vec3f ret = Animation::runAnimation(duration);
 
-        WeaponAnimation::configureControllers(mPtr.getRefData().getPosition().rot[0] + getBodyPitchRadians());
+        // (OT3-3331: a copy that flies is held at the pitch it moves along, not at the one its owner aims by.)
+        const float lean = MWMP::leanPitch(mPtr.getCellRef().getRefNum(), mPtr.getRefData().getPosition().rot[0]);
+        WeaponAnimation::configureControllers(lean + getBodyPitchRadians());
 
         return ret;
     }

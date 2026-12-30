@@ -118,7 +118,11 @@ test("s994's step-down line is the controller's (viewdistctl.lua DOWN_LINE)", op
   srcMatch(lua, /^M\.DOWN_LINE = M\.TARGET \* \(1 \+ M\.DOWN_OVER\)/m);
   assert.ok(Math.abs((1000 / Number(target[1])) * (1 + Number(over[1])) - DOWN_LINE_MS) < 1e-9, `${DOWN_LINE_MS} ms`);
   // and the step down is armed by it, not by the target
-  srcMatch(lua, /if f > M\.DOWN_LINE then s\.slowSince = s\.slowSince or s\.clock/);
+  srcMatch(lua, /local downLine = target \* \(1 \+ \(ceiling <= M\.LOW_CEILING and M\.LOW_DOWN_OVER or M\.DOWN_OVER\)\)/);
+  srcMatch(lua, /if f > downLine then s\.slowSince = s\.slowSince or s\.clock/);
+  // OT3-2295: s994 plays on high; only the low tier's ceiling has a target of its own.
+  const low = /^M\.LOW_CEILING = (\d+)/m.exec(lua);
+  assert.equal(low?.[1], /^ *low: +\{ vd: '(\d+)'/m.exec(readFileSync(join(ROOT, 'play', 'index.html'), 'utf8'))?.[1], "the page's low tier");
   const scen = readFileSync(SCEN, 'utf8');
   srcMatch(scen, /noteLowering\(lowered, s, last\.why\)/, 'run() notes lowerings once per d count');
   srcMatch(scen, /v\.kind !== 'controller' && process\.env\.S994_CAPACITY_OK === '1'/, 'S994_CAPACITY_OK accepts capacity and edge');

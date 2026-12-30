@@ -170,8 +170,9 @@ export const SHARED_MARK = 'mudcrab';
 export const probeAll = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
 export const rowOf = async (c, rec) => (await probeAll(c))[rec] ?? null;
 export const deadExpr = (rec) => `((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}]||{}).dead === true)`;
-/** Not on this screen any more: absent from the active actors (disabled / hidden by a fact). */
-export const goneExpr = (rec) => `!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}]`;
+/** Not on this screen any more: absent from the active actors (disabled / hidden by a fact). An empty list is no proof of it: a page that has not
+ *  drawn the cell yet, or stands between two, shows nobody. So others are in it, or the person is listed as disabled here (alone in a room). */
+export const goneExpr = (rec) => `(function(){var s=window.omw.state,p=JSON.parse(s.actorProbe||"{}"),r=${JSON.stringify(rec)};return !p[r]&&(Object.keys(p).length>0||!!JSON.parse(s.actorProbeOff||"{}")[r]);})()`;
 /** Killed on this screen: a corpse, or already hidden by the viewer's `dead` fact (a fork's end
  *  writes it, and the fact delta can take the body away before a probe tick sees the corpse). */
 export const deadOrGoneExpr = (rec) => `((${deadExpr(rec)}) || (${goneExpr(rec)}))`;
@@ -339,13 +340,17 @@ export async function memberAcct(c, displayName) {
 }
 
 // ---------------------------------------------------------------- staff (admin API, s93's route)
-/** First-run owner on this server's own admin API (loopback needs no setup key); the token. */
+/** First-run owner on this server's own admin API (loopback needs no setup key); the token. A server takes one owner only: asked a second time in a run, the same token. */
+const owners = new Map();
 export async function ownerToken(ctx) {
+  const mine = `${ctx.runId} ${ctx.serverPort}`;
+  if (owners.has(mine)) return owners.get(mine);
   const base = `http://127.0.0.1:${ctx.serverPort}/admin/api`;
   const r = await fetch(`${base}/setup/owner`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ name: `owner-${ctx.runId}@example.com`, password: 'a-long-enough-passphrase' }) });
   if (r.status !== 200) throw new Error(`owner creation on the admin API answered ${r.status}: ${await r.text()}`);
-  return (await r.json()).token;
+  owners.set(mine, (await r.json()).token);
+  return owners.get(mine);
 }
 /** One console line through POST /admin/api/command (the one door operator commands use). */
 export async function staffCommand(ctx, token, line) {

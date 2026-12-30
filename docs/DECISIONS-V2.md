@@ -14,6 +14,8 @@ says so under "Implies"; no such code is written here. Other delegated decisions
   replacing the 8 hand-listed `questItems`. Each character gets its own copy from every source
   (ground, container, corpse, variant corpse, pickpocket). A quest item cannot be traded, dropped or put
   into another player's container; a party member does not receive it, they fetch their own.
+  Changed 2026-12-28 (OT3-3851, a player's report): once every quest it belongs to is finished it can be dropped and sold,
+  if it is worth 500 at most and no artifact. The same for small quest rewards. The Bittercup can be sold, not dropped.
 - Quest-reward artifacts (Azura's Star and the like) bind to the character at once: no trade, no drop,
   but storable in the owner's own chests and stronghold.
 - Placed uniques: bind anything scanner-unique or above a value threshold; keep the existing 2 h
@@ -106,11 +108,11 @@ races. Nearest avatar is the status quo for solo, so nothing changes for it.
 **Decision.** The holder seeds container contents on demand, never a human's roll. Hand unlocks are per
 character; shared lock state stays the content default. Per-character views of organic and
 Respawn-flagged containers expire 30 game days (world clock) after first take. The corpse row clears at
-death expiry (fresh roll on respawn). Player drops expire after 72 game hours unless in a stash or
-stronghold, with a warning. Respawn and restock run on the shared world clock; rest never moves it
+death expiry (fresh roll on respawn). Dropped items do not expire (changed 2026-12-24, OT3-2195: 72 game
+hours are 2.4 real hours, and it would delete what players laid down); the caps of OT3-167 stay. Respawn and restock run on the shared world clock; rest never moves it
 (consistent with OT3-417).
 
-**Implies.** Needs code (expiry timers, warning). Tracked by OT3-329, OT3-364, OT3-380, OT3-381.
+**Implies.** Needs code (expiry timers of containers and corpses). Tracked by OT3-329, OT3-364, OT3-380, OT3-381.
 
 ## OT3-421 Server authority and enforcement
 
@@ -459,6 +461,9 @@ Facility Cavern's `enable_teleport` activator.
   BloodmoonMain's Mortrag Glacier switch in vanilla with all three ESMs loaded, and we keep that
   vanilla behaviour.
 - `enable_teleport` (classed world) is moot for the same reason and is left as classed.
+- Asked again as OT3-3763 (27 December): Recall and the Interventions work beside the Heart in spite of what Dagoth Ur says.
+  Read in the three files again: so they do in the original with Tribunal installed, and nobody is hurt or shut in by it. No rule
+  of our own (Hircine's maze has one, finding 808, because nothing leads back in there).
 
 **Implies.** Built: the peer no-op in `mwscript/miscextensions.cpp`, which logs
 `[mp] world flag: <op> from script '<id>' not applied on the sim peer`; the
@@ -1480,3 +1485,56 @@ and the crowd runs with it on; a failure that comes only with it on means the re
 **Why.** With it off, `CO_10`, `BM_WolfGiver` and `BM_Smugglers` stop (the first and the last were played on 1152f3dc on
 2026-12-23), and 212 player scripts give orders to people that go nowhere (docs/quest-audit/script-orders.md).
 **Way back.** One config line and a restart; nothing stored is read differently.
+
+## January 2026-12-24 Twenty-three open questions, answered in one go (maintainer)
+
+**Decision.** The maintainer took the advice on every one. A yes means: build it and test it in the game. Switching it on for
+players is asked separately, ticket by ticket.
+**Build and test.** OT3-2380 part B (`partyTarget = "story"`: friends still find the people their own quest needs), OT3-2032
+(friends together, away from the leader, share a world), OT3-2360 (65 handed-out quest items cannot be dropped, sold or traded),
+OT3-3321 (two Bloodmoon steps wait until a friend has done the other quest), OT3-2058 (death as a werewolf ends the night),
+OT3-2383 (the calendar stands still while a player is logged out), OT3-2972 (an enemy led to a town goes home), OT3-3184
+(`[respawn] busyHours = 6`), OT3-3029 (the helper's gold once per quest step), OT3-3342 (30 seconds of peace after a respawn, over
+with the player's own first blow), OT3-3381 (where both friends are on the quest, the bad end is the killer's alone), OT3-3468
+(`CO_Estate` back to 20 where the choice is lost), OT3-2295 (36 fps as the low tier's aim), OT3-2804 (Sneak on C for who starts
+in the browser for the first time; widened the same evening to everybody, stored keys moved once).
+**Build and measure, not shipped before the legal review of docs/LEGAL.md.** OT3-2208 (the hosted archives in play order).
+**No, or not now.** OT3-3126 and OT3-2206 (the shield during a loading screen goes on if more than 1 load in 100 costs health, or
+anyone dies), OT3-3242 (after 2380 B has been played), OT3-3176, OT3-3198 and part C of OT3-2380 (as they are), OT3-2195 (no expiry
+of dropped items), OT3-3170 (12,288 stays; ask again after about 43 outdoor starts without a hang), OT3-2989 (accepted).
+
+## January 2026-12-24 Seven more questions, answered in one go (maintainer)
+
+**Decision.** The maintainer took the advice on every one. A yes means again: build it and test it in the game, off by default;
+switching it on for players is asked separately.
+**Build and test.** OT3-2058 (death in the wolf form of the Ring of Hircine ends that form too, by the ring's own end time),
+OT3-3430 (a friend who was away is not credited `IC27_Oracle_A` 40 to 50 before Lalatia has sent them; the switch of OT3-3321),
+OT3-3346 (what is laid down in a stronghold or the factor's estate is seen by its owner and their guests only; the host may take
+what a guest leaves; what lies there now goes to whoever laid it down; a passer-by may still lay things down, in their own world;
+the limit of 2000 counts for each world; a guest always sees everything they laid down there, in their own world as well and in any
+such home they can enter; whoever has no such home and finds no host with one does not get in, as today), OT3-3286 (a purchase leaves a trader's restocking goods on the shelf, as in the original;
+one-of stock and thefts as today). This last one changes OT3-640 where its switch is on.
+**As it is.** OT3-2848 (a bribe's gold stays gone), OT3-3306 (the centurions of Hearthfire Hall stand again on the way back;
+accepted).
+**Closed once its test has passed.** OT3-1928 (a duplicate of OT3-1937).
+
+## January 2026-12-24 Two things the maintainer met while playing (maintainer)
+
+**Decision.** OT3-2804: in the browser Sneak is on C for everybody, and keys stored with it on the left Ctrl are moved once; whoever
+puts it back keeps it. OT3-3477: "Looking for a party? Press O to open Social." is gone; only somebody who is really waiting is named.
+**Way back.** OT3-2804 needs an engine build; OT3-3477 is the page only.
+
+## Finding 2430 A death ends the fight (2026-12-27, maintainer)
+
+**Context.** On 26 December one assassin killed the same player four times, its first blow 10 to 11 seconds after each respawn. The answer
+so far was a time of peace (OT3-3342: `respawnGraceSeconds`, 5, and 30 to be decided).
+**Decision.** No timer. An enemy that was fighting a player when that player died is done with that player. It begins no fight with them by
+itself until they attack it, or have gone away from it (another room, or outdoors out of range) and come back, or it has died. On for
+everybody with the release of 1 January: `[rules] deathEndsAggro = true`.
+**Unchanged.** `respawnGraceSeconds = 5` against all others. The same enemy fights everybody else. Duels, arrests, and fights that a script, a
+line of talk or a crime begins. Whoever is struck strikes back.
+**With it.** Striking an enemy that is done with the player is no crime, for they were in a fight; paying the fine ends that. A guard who
+killed somebody with a bounty of 5000 or more does not attack them again on sight until they have been apart.
+**How.** The simulator keeps it for the enemy and the character; a restarted simulator has forgotten it
+(docs/sp-with-friends/2430-killed-again-at-the-respawn-point.md).
+**Way back.** One config line and a restart.

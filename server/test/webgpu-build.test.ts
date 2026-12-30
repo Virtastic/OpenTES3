@@ -23,11 +23,12 @@ test('link-openmw.sh: WEBGPU_LINK is empty unless OMW_WEBGPU=1, and expands to n
   const s = read('wasm-build', 'link-openmw.sh');
   srcMatch(s, /WEBGPU_LINK=\(\)\nif \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then/);
   // Every wasm-build/webgpu/*.cpp (omw_webgpu.cpp + the WG9-WG12 wg_*.cpp), all inside the if.
-  srcMatch(s, /for src in "\$ROOT"\/wasm-build\/webgpu\/\*\.cpp; do/);
+  srcMatch(s, /for src in "\$ROOT"\/wasm-build\/webgpu\/\*\.cpp "\$ROOT"\/wasm-build\/webgpu\/gen\/\*\.cpp; do/);
   srcMatch(s, /WEBGPU_LINK=\(--use-port=emdawnwebgpu "\$\{WEBGPU_OBJS\[@\]\}"/);
   const block = /\nif \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then\n([\s\S]*?)\nfi\n/.exec(s)![1]!;
   srcMatch(block, /wasm-build\/webgpu\/\*\.cpp/, 'the webgpu sources compile only inside the OMW_WEBGPU=1 branch');
   assert.equal(s.split('wasm-build/webgpu/*.cpp').length - 1, block.split('wasm-build/webgpu/*.cpp').length - 1);
+  for (const x of ['wasm-build/webgpu/gen/', 'webgpu/osg/gen_']) assert.equal(s.split(x).length, block.split(x).length, `${x}: the same (OT3-2587)`);
   // WG6: the OSG bridge and the WGSL preload are also inside the opt-in branch only.
   srcMatch(block, /wasm-build\/webgpu\/osg\/osg_wgpu_bridge\.cpp/);
   assert.equal(s.split('osg_wgpu_bridge.cpp').length, block.split('osg_wgpu_bridge.cpp').length);

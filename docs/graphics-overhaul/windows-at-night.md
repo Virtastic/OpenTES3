@@ -67,3 +67,14 @@ three numbers per texture must be looked at again. Seen: Pelagiad, Balmora, Seyd
 1. Closed shutters in Seyda Neen: dark as they are, or thin lines of light between the boards? Advice: dark.
 2. Every lived-in house lit at 21:00 (now), or about three in ten dark, as the ticket had it? Advice: as now, so that a dark house means an empty one.
 3. The same pattern every night (now), or another one each day, as the ticket had it? Advice: as now: players whose day differs still see the same windows.
+
+## The asset pack's houses (28 December 2026)
+
+Played on the high setting, only Balmora's windows shone. Caldera, Pelagiad and Seyda Neen stayed dark, on both renderers. The live site and the harness
+load the asset pack, whose common houses and reed shacks have glass, walls and roof in one picture (`tx_nordcommon_atlas`, `atlad_shack`). The list knew
+the retail names only, so there was no pane to light. The tool and its test read the retail models, and so did not see it.
+
+- A pane in the list may have an `area` (u0, v0, u1, v1) now. `WindowLights::light` splits the triangles painted with it from the shape and hangs the lamp
+  above those alone. No shader changed.
+- Window glass also stays out of our own load-time atlases, which have no file name to be known by (`SceneManager::setAtlasKeeps`).
+- `windowglow.test.ts` reads the pack when it is there: every model with a window that shines must have a pane the list knows.

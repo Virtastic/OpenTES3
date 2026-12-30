@@ -116,6 +116,21 @@ namespace
         EXPECT_TRUE(setRefPhases(ref(1000), { "fresh" }) == freed);
     }
 
+    // Finding 2533: a short crowd between two questions is not missed, and is not said for ever.
+    TEST_F(MWMPPhasesTest, theMostKeysInUseSinceLastAsked)
+    {
+        EXPECT_EQ(takeMostPhaseKeys(), 0u);
+        setRefPhases(ref(1), { "a", "b" });
+        setRefPhases(ref(2), { "b", "c" });
+        setRefPhases(ref(2), {});
+        setRefPhases(ref(1), { "a" });
+        EXPECT_EQ(takeMostPhaseKeys(), 3u);
+        EXPECT_EQ(takeMostPhaseKeys(), 1u);
+        for (std::uint32_t i = 0; i < PhaseMask::sBits + 4; ++i)
+            setRefPhases(ref(i + 10), { "k" + std::to_string(i) });
+        EXPECT_EQ(takeMostPhaseKeys(), static_cast<std::size_t>(PhaseMask::sBits) + 5); // keys, not bits
+    }
+
     // OT3-268: a phase-only variant (a runtime copy: generated RefNum, content file -1) tagged K
     // beside its content original tagged "every active phase but K". An avatar in K meets the
     // variant only; an avatar in any other phase meets the original only. getHitContact and AI

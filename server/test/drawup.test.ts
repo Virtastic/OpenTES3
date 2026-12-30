@@ -356,6 +356,7 @@ test('OT3-1105: a raw read with the engine light and shadow counters; what chang
   const none = { ...s, lights: null, shadows: null };
   assert.deepEqual(m.stateDelta(none, none), []);
   srcMatch(m.stateSummary([none]), /light stats not exposed by this engine; shadow stats not exposed/);
+  srcMatch(m.stateSummary([{ ...s, shadows: { ...shadows, width0: 2048, split: 768 } }, loud]), /shadow stats recorded, first frame: near map 2048 units wide, ends at 768$/);
 });
 
 test('settings.cfg sections and the field of view', opts, async () => {
@@ -425,6 +426,7 @@ test('s1280 exists, is a measurement on the drawup module, and has its JOURNEY r
   srcMatch(src, /from '\.\.\/drawup\.mjs'/);
   srcMatch(src, /openPass\(/, 'one pass per renderer (_webgpuab.mjs)');
   srcMatch(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /^\| s1280 \| s1280-visual-drawup\.mjs \|/m);
+  srcMatch(src, /SERVER_RULES\.replace\('scale = 0', `scale = \$\{CLOCK\}`\)/, 'the clock stands, unless DRAWUP_CLOCK lets it run (OT3-3283)');
   // OT3-1106: the query reaches the client's URL, is refused as a failure, and is on the record.
   srcMatch(src, /const QUERY = drawupQuery\(process\.env\.DRAWUP_QUERY\);/);
   srcMatch(src, /assert\.ok\(!QUERY\.error, QUERY\.error\)/);

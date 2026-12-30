@@ -207,6 +207,11 @@ test('pure: cellStateBody lays the viewer\'s delta over a row; no facts = byte-i
   assert.equal(b['containers']['c:999:0'], undefined);
   assert.deepEqual(b['invDeltas'], { 'c:999:0': { x: 1 } }, 'no row: the delta itself, for the client to lay over its own copy');
   assert.equal((cellStateBody(CELL, doc(), [], false, 'B') as Record<string, unknown>)['invDeltas'], undefined, 'nobody else gets it');
+  // Finding 2293: the list says which of it was given, not what was taken; a second layer (they stand here from another cell) adds to it.
+  assert.deepEqual(b['gifts'], { [NPC]: ['quest_key'] }, 'what a quest gave somebody with a list is named');
+  assert.equal((cellStateBody(CELL, doc(), [], false, 'B') as Record<string, unknown>)['gifts'], undefined, 'and to nobody else');
+  const locked: CellFacts = { [NPC]: { t: 'lock', level: 5, items: { robe: 1 } } };
+  assert.deepEqual((cellStateBody(CELL, doc(), [], false, 'A', undefined, locked) as Record<string, unknown>)['gifts'], { [NPC]: ['robe'] });
   assert.equal(b['doors'][DOOR], false, 'a door their quest locked reads closed');
   const raw: Record<string, unknown> = JSON.parse(plain);
   applyViewerFacts(CELL, raw, undefined);

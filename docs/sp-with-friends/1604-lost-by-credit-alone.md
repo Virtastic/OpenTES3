@@ -4,7 +4,7 @@
   A player alone has always been through that door first, because a step on the way asks for it. A friend can be carried past that step.
 - **Found with:** BM_CariusGone, on the late-friend walks (`latejoin2757.test.ts`). This page is the search for others in all three games.
 - **Result:** two quests, one of them a side quest, and two votes of the main quest that end no story. No guild quest was found.
-- **Severity:** medium. The rest of the main quest and of Bloodmoon can still be finished. **Status:** open, no code. The proposal below is the maintainer's to decide, after the release.
+- **Severity:** medium. The rest of the main quest and of Bloodmoon can still be finished. **Status:** the proposal below was decided by the maintainer on 24 December and is built behind `[rules] partyHoldSteps`, which is off by default; unbuilt, not played.
 - **The live build** has the same credit rules, so it has this too (read, not tried there).
 
 ## The list
@@ -62,7 +62,16 @@ Here a player alone can shut the same door by going ahead, so it is not a fault 
 Side quests of the same kind: BM_Missionary and BM_MeadHall after BM_Trial 100, BM_WolfGiver after BM_MeadHall 70, BM_MoonSugar 40 after BM_Missionary 130,
 BM_Morale after BM_Smugglers 93, MS_Warlords after MS_Warlords_a 30, Town_Balmora 35 after TG_ManorKey 70.
 
-## Proposal: the friend takes that one stage themselves
+## Built: the friend takes that one stage themselves
+
+With `[rules] partyHoldSteps = true` a friend is not credited BM_Draugr 100 before their own BM_CariusGone is at 100, nor BM_CursedCaptain 40 before their BM_SadSeer is at 40, and no later stage carries them over it. The two are a list in
+`server/src/core/quests.ts` (`HELD_BY`), as the search below found no third. Since then a third quest is in it by the maintainer's word: Adusamsi's goodbye, for a friend the Oracle has not sent (finding [1622](1622-the-oracles-thanks-lost-by-a-friend-nobody-sent.md), OT3-3430). A leader who missed a step while their line was down gets the same protection: the credit comes from a friend there too.
+
+- **The siege, read since:** BM_SkaalAttack 20, which switches Tharsten off, reaches only somebody who has begun that quest, and it begins by a word that asks for BM_Draugr 100. So a friend who is held back is not credited it, and Tharsten stays in their own world. He
+  is gone in the leader's world after the siege: the friend talks to him while the leader is elsewhere, or with the friend leading. With `partyTarget = "story"` he stands there for the friend.
+- **Proof:** `heldsteps1604.test.ts` (four friends on the real server, both credit rules, with the switch and without). Not played. **Needs:** peer image only.
+
+## The proposal as it was made
 
 Some stages are never credited already, because they must be the friend's own: a choice, a dream, a journey (`ownStage` in `server/src/core/quests.ts`). The scan of the retail files would
 add one more kind: **a stage that shuts another quest which this quest has asked for on the way.** It is held back only from a friend who has not finished that other quest.
@@ -96,4 +105,4 @@ By this list there are two such stages today: BM_Draugr 100 and BM_CursedCaptain
   behind a choice were gone through afterwards, with nothing more found.
 - The conditions of scripts were read by hand. Disposition, faction rank, items and topics not yet known were not counted.
 
-**Ships with:** nothing, this is a list. OT3-3321.
+**Ships with:** the peer image. OT3-3321.

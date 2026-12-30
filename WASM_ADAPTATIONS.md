@@ -161,7 +161,9 @@ blendmap. The web binds up to four layers and their blendmaps in one pass
 (`components/terrain/material.cpp` `createGroupedPasses`, `compatibility/terrain_layers.frag`),
 sums them before lighting and writes the group's weight as alpha, so the same blend functions give
 the same picture in ceil(layers / 4) passes. Layers with normal, specular or parallax maps (mods)
-and composite maps keep the per-layer path; `?terrainpasses=multi` (`OMW_TERRAIN_MULTIPASS=1`)
+and composite maps keep the per-layer path. Normal maps of two channels, as the page generates them (OT3-1157), join a
+group with `[Terrain] web ground one pass` (page `?groundpass=1`, off): the group's weights are then packed
+in one RGBA texture and the maps take the blendmaps' units. `?terrainpasses=multi` (`OMW_TERRAIN_MULTIPASS=1`)
 forces it for an A/B.
 
 ### First-person arms in front of the world (OT3-1185)
@@ -173,6 +175,17 @@ and a blade sank into any wall within its reach. `objects.vert` now moves `gl_Po
 [0, 0.01]) or, under reverse-Z, (0.99, 0.99) ([0.99, 1]) on the first-person root, the front 1% of
 the depth range that the world reaches only inside 1.01 x the near clip. Both renderers (the WGSL
 is generated from the same source). `[Camera] web viewmodel depth` (page `?vmdepth=0`) turns it off.
+Its third value is the next section's.
+
+### The player's own shadow in first person (OT3-1211)
+In first person upstream draws the arms alone, and arms cast no shadow, so by day everybody but the player had one. With
+`[Shadows] web own shadow` (off; page `?ownshadow=1`) `mwrender/ownshadow.*` hangs the player's whole third-person body
+below the player's node, in a group that lets only the shadow maps' camera through. It wears what the player wears and
+plays what the arms play, but the movements the first-person skeleton lacks (crouching still, floating still, swimming:
+`ownshadowsteps.hpp`), and touches nothing of the player: no sound, no light, no word to the scripts, no reset
+(`NpcAnimation::VM_ShadowOnly`). It rests while no shadow map is drawn (night, rain, a room without shadows). The arms
+hang where its head and chest are, so they look their shade up 80 units nearer to the light (`viewmodelShade` in
+`objects.vert`): a roof still shades them, but a thing thinner than that and closer than that to the hand does not.
 
 ### The enchantment glow as an emission (OT3-1170)
 `SceneUtil::addEnchantedGlow` put the glow on as `envMap`/`envMapColor`, the names the NIF loader
@@ -196,6 +209,55 @@ OT3-1180: the simulation keeps the map's rate below it (`RippleStep::stepsFor`, 
 frame, each a blobber and a simulation; a step past the first blobs with a stampless, unshifted copy
 state), on WebGL2 and WebGPU alike, so rings spread at 79 units/s at 29 fps instead of 38.
 `[Water] web ripple fixed step` (page `?ripplestep=0`) restores one step a frame.
+OT3-1196: `[Water] web ripple bodies` (page `?ripplebody=1`, off): a ring's size comes from the body's collision box and
+its strength from the body's speed (`ripplebody.hpp`, new); the blobber's `positions` are vec4, the strength in w, in
+the GLSL of both pipelines and in the WGSL. Off, every ring is 12 units and strength 1, the bytes as before.
+
+### Waterfalls lit as water (OT3-1264)
+
+`[Shaders] web white water` (page `?whitewater=1`, off): with PBR-lite, the ShaderVisitor gives the two waterfall textures and
+the palace pools (`sceneutil/whitewater.hpp`, new) `whiteWater`, 0 at the scene root, and a smooth `matF0`/`matParams`.
+`lib/material/whitewater.glsl` (new) then adds light from round the edge and from behind to the sun's (`doLightingPbr`) and
+tilts the normal by the texture's streaks (`objects.frag`). No define.
+
+### Foam where a waterfall lands (OT3-1257)
+
+`[Water] web fall foam` (page `?fallfoam=1`, off): `Water` keeps the waterfalls of the loaded cells (`addWaterfall`, called for
+all that comes into the scene, paged or not) and gives water.frag the six nearest feet that lie within 40 units of the
+water (`fallfoot.hpp`, new) as `fallFoam[6]`/`fallFoamCount`; `lib/water/fallfoam.glsl` (new) draws froth from the water's own normal
+map there. Only in the shader of the realistic water (`@webWaterRealism`), so no new define.
+
+### Rings where a waterfall lands (OT3-1248)
+
+`[Water] web fall ripples` (page `?fallripple=1`, off): `Water::update` stamps the ripple map at the feet of the nearest four of the
+same list (two on the 512 map), within 1,100 units of the player, throbbing two to three times a second (`fallfoot.hpp` `ring`).
+Nothing in the shaders. The map stays awake beside such a fall.
+
+### Waterfalls gather speed (OT3-1274)
+
+`[Models] mesh fall speed` (page `?fallspeed=1`, off): when `NifFileManager` loads one of the original's five waterfall meshes (by
+the file's hash, `components/nif/fallflow.hpp`, new) it lays V out along the sheet by the time a fall takes. The scroll
+(`NiUVController`) and the shaders stay as they are, so the far, paged falls have it too. Not under mesh cleanup.
+
+### Hair without holes (OT3-1190)
+
+`[Models] mesh fix hair` (page `?cleanhair=1`, off): the mesh fix list's entries with `switch: hair`, 16 blended hair models,
+get an alpha test and keep the blending (`blend: keep`), so their clear texels write no depth. No shader.
+
+### Small flames far off keep a least size (OT3-1195)
+
+`[Shaders] web particle min pixels` (page `?farflame=1` = 3; 0, the default, as before): a particle system that shines, is blended by its own alpha and
+whose largest particle would be narrower than that on the screen is drawn with each particle wider about its own middle
+(at most 4 times) and its alpha divided by the square, the same light in all (a burnt-out flame gets brighter: `leastsize.hpp`). `NifOsg::ParticleSystem::getWiden` decides
+per draw from the camera's matrices and viewport; WebGL2 changes the particles for the one OSG draw and puts them back,
+WebGPU multiplies while it makes the quads. No shader. The NIF loader picks the systems; weather (`sky.cpp`) is left out.
+
+### Splashes (OT3-1207)
+`mwrender/bodysplashes.*` (new) throws the original's raindrops up and leaves its wading ring as foam on the water where a
+body falls in and where an arrow or a bolt goes in. The rules are in `mwrender/bodysplash.hpp` (new, host-tested): read from
+where each body is from frame to frame, so friends splash alike and nothing is sent. At most 240 drops and 160 patches.
+`[Water] web body splash` (page `?bodysplash=1`), off. OT3-1215: `[Water] web wake foam` (page `?wakefoam=1`), off, leaves
+the same patches behind who wades or swims. State as the rain's: no new shader on either renderer.
 
 ### Added normal and specular maps follow a scrolling diffuse (OT3-1242)
 A normal or specular map the ShaderVisitor adds (`auto use object normal/specular maps`) gets a new
@@ -208,6 +270,33 @@ diffuse's unit has a TexMat and the map's has none (`mapFollowsDiffuse`), and `o
 (`particleFade`, `softFalloffDepth` 450), so a 400-500-unit ash, blight or blizzard puff fades out
 before the near plane instead of filling the screen for a frame. `[Shaders] weather particle eye
 fade` (page `?eyefade=0`) turns it off. No shader change.
+`[Shaders] web full dust` (page `?fulldust=1`, off; OT3-2838): that fade goes by the distance alone, over half a puff's size. The
+other rule of `soft.glsl` multiplies by the angle to the normal, and a particle's normal is one fixed direction. `SoftEffectConfig::mByAngle
+= false` hands the shader a negative `softFalloffDepth`; no uniform and no define more, but the shader's text is new, so a new WGSL bake.
+`[Shaders] web steam fade` (page `?steamfade=1`, off; OT3-1266): the same fade for blended particles of 30 units and more (steam, mist,
+smoke; not `meshes/e/`), within 1.5 times their size and at most 300 units. The NIF loader sets it (`steamEyeFade`).
+`[Game] web ash stream` (page `?ashstream=1`, off; OT3-1272): the particles of ash and blight storms stay in the world as the player walks
+(`stormanchor.hpp` `StormStream`), and new ones start farther along the player's way so that none are missing before a runner.
+`[Shaders] web storm grit` (page `?grit=1`, off; OT3-1291): that many streaks of the storm's own flake in a box around the player, wrapped as
+rain is, with the state and so the shader of the rain (`sky.cpp` `createStormGrit`, `stormgrit.hpp`). No new WGSL module.
+`[Shaders] web rain splashes` (page `?splash=1` with `?shelter=1`, off; OT3-1256): drops break on the ground (`sky.cpp` `createRainSplashes`,
+`compatibility/rainsplash.vert`/`.frag`). The vertex shader reads the height from the occlusion map, the first of ours to read a texture; the
+land is in that map only while there are splashes (`PrecipitationOccluder::showLand`: upstream's holds none, a drop under it is unseen). On
+WebGPU its texture is in bind group 2. One new program, two WGSL modules a define set (`permutations.mjs`), so it needs a bake.
+`[Shaders] web rain lamps` (page `?rainlamps=1`, off; OT3-1232): the rain gets a light list and the define `rainPointLighting`
+(`lib/core/lighting_vertex_impl.glsl`: a lamp lights a drop whichever way it faces, three times as much from behind). Two more WGSL programs,
+with and without the roofs, so it needs a bake.
+`[Shaders] web far rain` (page `?farrain=1` with `?shelter=1`, off; OT3-1228): two rings of streaks round the eye beyond the drops (`sky.cpp`
+`createFarRain`, `compatibility/rainfar.vert`/`.frag`, no picture). The occlusion map then covers 1,900 units instead of 600. One new
+program, two WGSL modules a define set, so it needs a bake.
+
+### Particles lit from above (OT3-1320)
+Every particle system has one normal, (1, 1, 1) of its model, so it is lit by how its object was turned. `[Shaders] web even light` (page
+`?evenlight=1`, off) turns that normal to the sky for each camera (`particle.cpp` `turnNormal`, called by `drawImplementation` and by the WebGPU
+bridge) for what light falls on (`webclamps.hpp` `isEvenlyLit`): not flames, spells or the smoke of lamps. No shader change, no bake.
+
+`[Shaders] web even trails` (page `?eventrail=1`, off; OT3-3580, after OpenMW !5250): the particles one emitter makes in a frame are
+born along its way since it last made some (`nifosg/eventrail.hpp`, host-tested), not all where it is now.
 
 ### Distant land fog clipped to the view distance
 The page writes one `[Fog] distant land fog start/end` reference for every quality tier
@@ -216,6 +305,13 @@ visibility does not depend on the tier. `apps/openmw/mwrender/fogmanager.cpp` (O
 `webfog.hpp`) then clips the result to the live view distance: when the fog would end beyond it,
 both ends shrink so it ends at it. No tier, and no Options-slider distance, draws land unfogged to
 the far plane.
+
+`[Fog] web original storm` (OT3-3696, default false, `?stormsight=1`): in fog, ash, blight and blizzard, the four weathers whose fog stands
+nearer than the original's, the land fog is the original's own: start = view * (1 - land fog depth), end = view, with a view of 7168
+at most (`webfog.hpp` originalFog; fog keeps the day's depth at night). No aerial haze there, and the far plane of `web storm far` ends
+just past it. `weather.cpp` blends the share and the depth in a change of weather. Other weathers do not change.
+`[Fog] web original city fog` (OT3-3706, default false, `?cityfog=1`) does the same in every weather, in the cells that are rooms with a sky of their own:
+Mournhold's five squares (`renderingmanager.cpp` setOriginalFog).
 
 ### Height-aware aerial haze under the land fog (OT3-1186)
 `[Fog] web aerial haze` (default false; the page writes true on mid and high, `?volfog=0|1`) multiplies an
@@ -299,7 +395,8 @@ found a shore (no shore fade, the full depth tint in the shallows, no bump suppr
 precipitation occlusion's `orthoDepthMap` (`apps/openmw/mwrender/precipitationocclusion.cpp`), which
 let rain through roofs when `[Shaders] weather particle occlusion` is on. Both are NEAREST on the web;
 WebGPU binds the real depth for them too (OT3-1012's `glReadsIncompleteDepth` follows the filter). Post-processing's depth (`omw_SamplerDepth`) is `Tex_Depth`, the whole scene's, as on
-WebGPU; the transparent post-pass is not run on the web.
+WebGPU; the transparent post-pass is not run on the web. Its rule for bodies is kept without it (OT3-2752, `animation.cpp`):
+a body less than half solid writes no depth.
 WebGL2 has no `GL_SAMPLES_PASSED` and the GLES3 OSG issues no occlusion query, so the sun flash and
 the sun glare (faded by the sun's visible/total query pixels) would not be drawn. `[Video] web sun
 glare = true` (the default since 2026-11-30; the page's `?sunglare=0` turns it off for one boot)
@@ -317,6 +414,11 @@ the published algorithm, after the user chain: internal (not in `chain`, Lua's `
 HUD), kept last by `enableTechnique`, toggled live by the Options > Video > Detail checkbox
 (`setEdgeAntialiasing`). It runs before the GUI, so menus and text stay sharp; WebGPU runs the
 same pass from the WG5 WGSL bake. The page's `?postaa=0` turns it off for one boot.
+OT3-3219: `[Post Processing] web calm leaves` (page `?calmleaves=1`, off) sets its `uSubpix` to 0.75 instead of 0.5.
+OT3-3672, off by default (`[Post Processing] web world edges`, `?worldedge=1`): as the chain's last pass it draws on the
+canvas, so under a render scale below 1 it looks for edges in a picture already enlarged and blurred. With the option it
+draws into the ping-pong buffer that is free by then (scene size, no memory more), and `fullscreen_tri` (WebGPU:
+`encodeBlit`) stretches that over the canvas: one more pass of one read a canvas point. At equal sizes nothing changes.
 OT3-1192 (O3, with OT3-1133): `shaders/ssao.omwfx`, a depth-only half-resolution ambient occlusion
 technique (8 taps, two depth-aware 5-tap blurs, two r16f targets), OFF by default. The page's
 `?ssao=1` puts it first in the default chain (`ssao,adjustments`) on mid and high, `?ssao=force`
@@ -534,6 +636,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwgui/savegamedialog.cpp` — OT3-248: the OMW_WEBGPU engine keeps the save screenshot after the GL upload
 - `openmw/apps/openmw/mwgui/settingswindow.cpp`
 - `openmw/apps/openmw/mwgui/settingswindow.hpp`
+- `openmw/apps/openmw/mwgui/tooltips.cpp` — OT3-3644: keeps whom the label over the picture names, for `mp.labelled`
 - `openmw/apps/openmw/mwgui/videowidget.cpp`
 - `openmw/apps/openmw/mwgui/videowidget.hpp`
 - `openmw/apps/openmw/mwgui/windowmanagerimp.cpp`
@@ -551,25 +654,34 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/globalmap.cpp`
 - `openmw/apps/openmw/mwrender/localmap.cpp` — OT3-982: under `OMW_WEBGPU` only, a local map camera keeps its frames while the WebGPU device is starting (`MWRender::WebGpu::holdOneShotRtt`)
 - `openmw/apps/openmw/mwrender/npcanimation.cpp` — OT3-1185: the first-person root's `viewmodelDepth` (the arms' depth slice)
-- `openmw/apps/openmw/mwrender/npcanimation.hpp` — OT3-1185: `viewmodelDepthOf`
+- `openmw/apps/openmw/mwrender/npcanimation.hpp` — OT3-1185: `viewmodelDepthOf`; OT3-1211: `VM_ShadowOnly`
+- `openmw/apps/openmw/mwrender/ownshadow.cpp`, `ownshadow.hpp`, `ownshadowsteps.hpp` — OT3-1211 (new)
 - `openmw/apps/openmw/mwrender/objects.cpp` — OT3-1108: the actors' draw counter (`window.__omwActorDraws`)
 - `openmw/apps/openmw/mwrender/objects.hpp` — OT3-1108: `publishWebActorDraws`, `countWebActorDraws`
-- `openmw/apps/openmw/mwrender/pingpongcanvas.cpp`
-- `openmw/apps/openmw/mwrender/postprocessor.cpp` — OT3-1068: the edge anti-aliasing pass (`shaders/edgeaa.omwfx`, new) appended after the chain; OT3-1104: `adjustments`' `uDither` from `[Shaders] web scene dither`; OT3-1110: `Tex_Scene` RGBA16F under `[Post Processing] web float scene`, `adjustments`' `uWhite` and `uFilmic`, `shaders/eyeadapt.omwfx` (new) before the chain under `web eye adaptation` with its `uBrighten`/`uDarken`
+- `openmw/apps/openmw/mwrender/pingpongcanvas.cpp`, `pingpongcanvas.hpp` — OT3-3672: with `[Post Processing] web world edges` the last technique draws into the free buffer of the world's size, and that goes onto the canvas
+- `openmw/apps/openmw/mwrender/postprocessor.cpp` — OT3-1068: the edge anti-aliasing pass (`shaders/edgeaa.omwfx`, new) appended after the chain; OT3-1104: `adjustments`' `uDither` from `[Shaders] web scene dither`; OT3-1110: `Tex_Scene` RGBA16F under `[Post Processing] web float scene`, `adjustments`' `uWhite` and `uFilmic`, `shaders/eyeadapt.omwfx` (new) before the chain under `web eye adaptation` with its `uBrighten`/`uDarken` and (OT3-3770) `uHigh` from `web snow eye`
 - `openmw/apps/openmw/mwrender/precipitationocclusion.cpp` — OT3-1014: `orthoDepthMap` samples NEAREST on the web (a LINEAR depth texture is incomplete on WebGL2)
 - `openmw/apps/openmw/mwrender/postprocessor.hpp`
 - `openmw/apps/openmw/mwrender/renderingmanager.cpp` — OT3-1175: the `weatherLight` define from `[Shaders] weather light` and the `sunDirectness` uniform (the weather's Glare_View; 1 indoors; `openmw/files/shaders/lib/light/skylight.glsl` splits the sun into a shadowed beam and unshadowed sky light); OT3-1104: the `sceneDither` define from `[Shaders] web scene dither` (OT3-1110: off under the float scene)
 - `openmw/apps/openmw/mwrender/renderingmanager.hpp` — OT3-1105: `setNight` defined in the .cpp (it tells the shadow counters)
+- `openmw/apps/openmw/mwworld/weather.cpp`, `openmw/apps/openmw/mwrender/renderingmanager.cpp`, `renderingmanager.hpp` — OT3-3619: under `[Shaders] web low sky` (off, `?lowsky=1`) the sun's unshadowed sky share sinks with the hour as the original's light does (`openmw/apps/openmw/mwworld/nightlight.hpp` `skyOfHour`, `sinkSky`): the colour is turned down and `sunDirectness` raised, so the beam stays; no shader text; OT3-3778: under `web low night` (off, `?lowsky=1&lownight=1`) `setSunDirection` puts the unseen night sun's light at the original's height (`nightlight.hpp` `unseenHeight`)
 - `openmw/apps/openmw/mwrender/webscene.hpp` — OT3-1110: new, the scene target's format, the dither under it and the shoulder's white point
 - `openmw/apps/openmw/mwrender/ripples.cpp`
 - `openmw/apps/openmw/mwrender/ripples.cpp` — OT3-1174: the map's layout from `[Water] ripple map size`, the sleep and the waking clear
 - `openmw/apps/openmw/mwrender/ripples.hpp` — OT3-1174: `getRTTSize`, `getWorldScaleFactor`, the sleep state
+- `openmw/apps/openmw/mwrender/smoothmap.hpp` — OT3-1520: new, the world map between its nine heights a cell and its coast without steps (host-tested); `globalmap.cpp` `drawSmooth`, `[Map] web smooth world map`, page `?smoothmap=1`, off
+- `openmw/apps/openmw/mwrender/bodysplash.hpp`, `bodysplashes.cpp`, `bodysplashes.hpp`, `ripplesimulation.cpp`, `ripplesimulation.hpp` — OT3-1207: splashes of bodies, arrows and bolts
 - `openmw/apps/openmw/mwrender/ripplestep.hpp` — OT3-1174: new, the map's layouts and sleep rule (host-tested)
+- `openmw/apps/openmw/mwrender/objectpaging.cpp`, `openmw/components/sceneutil/riggeometry.cpp` — OT3-1408 (after OpenMW !5930): a paged copy of a skinned shape stands in the pose of its bones (`RigGeometry::createPosedCopy`, once a chunk), `[Terrain] object paging pose`, page `?farpose=1`, off
+- `openmw/apps/openmw/mwrender/gridease.hpp` — OT3-1408: new, how much of its movement a banner or a silt strider shows after its cell came in and before it goes out (host-tested); `animation.cpp` `EaseToFilePose`, `[Terrain] object paging ease motion`, page `?swapease=1`, off
+- `openmw/apps/openmw/mwrender/ripplebody.hpp` — OT3-1196: new, a ring's size and strength from the body and its speed (host-tested)
+- `openmw/apps/openmw/mwrender/ripplesimulation.cpp` — OT3-1196: asks it for every body and arrow
+- `openmw/apps/openmw/mwrender/fallfoot.hpp` — OT3-1257: new, where the waterfalls of the original meet the water, OT3-1248: and how they stir it (host-tested); `water.cpp`, `renderingmanager.cpp` and `mwworld/scene.cpp` keep the list
 - `openmw/apps/openmw/mwrender/screenshotmanager.cpp`
 - `openmw/apps/openmw/mwrender/sky.cpp`
 - `openmw/apps/openmw/mwrender/skyutil.cpp` — OT3-925: behind `[Video] web sun glare` (on by default since 2026-11-30; WebGL2's own query calls, not OSG's EXT-mapped pointers), the sun's occlusion queries run as boolean `ANY_SAMPLES_PASSED` queries on a 4x4 grid of the sun quad (`sunquerygrid.hpp`, new), so WebGL2 can draw the sun flash and glare
 - `openmw/apps/openmw/mwrender/transparentpass.cpp` — OT3-962: the opaque-depth blit runs on the web; OT3-984: under `OMW_WEBGPU` only, the WebGPU bridge writes the opaque depth instead (`MWRender::WebGpu::copyOpaqueDepth`), when a later draw samples it
-- `openmw/apps/openmw/mwrender/water.cpp` — OT3-1014: the refraction's shader clip plane is the clip node's (clipFudge and flip included); OT3-1016: the reflection's too (its old world-space plane kept the other side of the mirrored view)
+- `openmw/apps/openmw/mwrender/water.cpp` — OT3-1014: the refraction's shader clip plane is the clip node's (clipFudge and flip included); OT3-1016: the reflection's too (its old world-space plane kept the other side of the mirrored view); OT3-3577: the mirror and the refraction are not drawn in a frame that shows no water (`WaterPicture`, `[Water] web skip unseen pictures`, page `?watercull=0`); OT3-1529: the refraction can end at a distance (`[Water] web refraction distance`, off, page `?refrdist=1`)
 - `openmw/apps/openmw/mwsound/openaloutput.cpp`
 - `openmw/apps/openmw/mwsound/soundmanagerimp.cpp`
 - `openmw/apps/openmw/mwsound/soundmanagerimp.hpp`
@@ -606,7 +718,9 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/myguiplatform/myguirendermanager.hpp`
 - `openmw/components/myguiplatform/myguitexture.cpp` — OT3-248: the OMW_WEBGPU engine keeps GUI images after the GL upload
 - `openmw/components/nifosg/controller.cpp`
+- `openmw/components/nifosg/leastsize.hpp` — OT3-1195: new, how much wider a far flame is drawn (host-tested)
 - `openmw/components/nifosg/nifloader.cpp`
+- `openmw/components/nifosg/particle.cpp`, `particle.hpp` — OT3-1195: a far flame's particles wider and dimmer for the draw
 - `openmw/components/resource/imagemanager.cpp`
 - `openmw/components/sceneutil/color.cpp`
 - `openmw/components/sceneutil/depth.cpp`
@@ -614,7 +728,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/sceneutil/lightmanager.cpp`
 - `openmw/components/sceneutil/lightmanager.hpp` — OT3-1071/1049: the held light ids and the view a list was picked for
 - `openmw/components/sceneutil/morphgeometry.cpp`
-- `openmw/components/sceneutil/mwshadowtechnique.cpp` — OT3-1105: `__omwShadowStats` (TEST builds)
+- `openmw/components/sceneutil/mwshadowtechnique.cpp` — OT3-1105: `__omwShadowStats` (TEST builds); OT3-3673: a resize lets the kept map sizes go
 - `openmw/components/sceneutil/mwshadowtechnique.hpp` — OT3-1105: `setWebShadowNight`, the recorded map extents
 - `openmw/components/sceneutil/rtt.cpp` — OT3-1014: RTT depth attachments sample NEAREST on the web (the water's refraction depth)
 - `openmw/components/sceneutil/screencapture.cpp`
@@ -636,13 +750,15 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/terrain/chunkmanager.cpp` — OT3-811: composite maps know their chunk; a chunk built with black vertex colours or degenerate normals is logged
 - `openmw/components/terrain/compositemaprenderer.cpp` — OT3-917: the composite map's mip chain is rebuilt from the finished level 0 on WebGL2; OT3-248: the OMW_WEBGPU engine records the layer passes into the WebGPU texture; OT3-811: each pass gets the State's modelview/projection uniforms (`applyModelViewAndProjectionUniformsIfRequired`, as a RenderLeaf does) and is drawn through `Drawable::draw` on the web (its own VAO); together the root cause of the black composite maps, per-map checks and counts, the `web composite check` readback, unfinished immediate compiles re-queued
 - `openmw/components/terrain/compositemaprenderer.hpp` — OT3-811: a composite map's chunk and render state
-- `openmw/components/terrain/terraindrawable.cpp` — OT3-248: the OMW_WEBGPU engine hands self-culling terrain drawables to the WebGPU recorder; OT3-811: a main-camera cull checks the chunk's composite map was rendered into the texture it samples
+- `openmw/components/terrain/terraindrawable.cpp` — OT3-248: the OMW_WEBGPU engine hands self-culling terrain drawables to the WebGPU recorder; OT3-811: a main-camera cull checks the chunk's composite map was rendered into the texture it samples; OT3-3578: the box round the water of a chunk is widened to the north too (upstream merge request 5856 has the same mend)
+- `openmw/components/terrain/watercull.hpp` — OT3-3577: new, whether a level rectangle of water shows in the picture, exactly, and in which frame that was asked (host-tested); `heightcull.hpp` holds the answer, `quadtreeworld.cpp` gives it, with the cells that have no land; `sceneutil/rtt.hpp` `isNeeded` asks for it
 - `openmw/components/settings/categories/terrain.hpp` — OT3-811: `[Terrain] web composite check`
 - `openmw/components/settings/categories/shaders.hpp` — OT3-1104: `[Shaders] web scene dither`
 - `openmw/components/settings/categories/camera.hpp` — OT3-1185: `[Camera] web viewmodel depth`
-- `openmw/components/settings/categories/postprocessing.hpp` — OT3-1110: `[Post Processing] web float scene`, `web white point`, `web filmic`, `web eye adaptation`, `web adaptation brighten`, `web adaptation darken`
+- `openmw/components/settings/categories/postprocessing.hpp` — OT3-1110: `[Post Processing] web float scene`, `web white point`, `web filmic`, `web eye adaptation`, `web adaptation brighten`, `web adaptation darken`; OT3-3770: `web snow eye`
+- `openmw/components/settings/categories/shaders.hpp`, `openmw/apps/openmw/mwrender/renderingmanager.cpp` (configureAmbient) — OT3-3771: `[Shaders] web room colour`, the lift of a dark room by `webclamps.hpp` ambientLift
 - `openmw/components/settings/categories/shaders.hpp` — OT3-1170: `[Shaders] enchant glow emissive`
-- `openmw/components/settings/categories/water.hpp` — OT3-1174: `[Water] ripple map size`, `web ripple sleep`; OT3-1180: `web ripple fixed step`
+- `openmw/components/settings/categories/water.hpp` — OT3-1174: `[Water] ripple map size`, `web ripple sleep`; OT3-1180: `web ripple fixed step`; OT3-1196: `web ripple bodies`; OT3-3643: `web water hue`; OT3-1257: `web fall foam`; OT3-1248: `web fall ripples`
 - `openmw/components/sceneutil/util.cpp` — OT3-1170: the enchantment glow's own slot (`glowMap`/`glowMapColor`, `enchantGlowNames`)
 - `openmw/components/sceneutil/util.hpp` — OT3-1170: `GlowUpdater::mColorUniform`, `enchantGlowNames`
 - `openmw/extern/osg-ffmpeg-videoplayer/audiodecoder.cpp`

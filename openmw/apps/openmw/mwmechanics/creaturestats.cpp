@@ -267,6 +267,7 @@ namespace MWMechanics
         {
             mDynamic[0].setCurrent(mDynamic[0].getBase());
             mDead = false;
+            mBodyNotOurs = false; // OT3-2641
             mDeathAnimationFinished = false;
             mDeathAnimation = -1; // finding 1975: its next death is another one
             // OT3-1063 finding 425: nothing of the last fight. A corpse's hit state is never refreshed, so
@@ -309,9 +310,19 @@ namespace MWMechanics
         return mTalkedTo;
     }
 
-    void CreatureStats::talkedToPlayer()
+    void CreatureStats::talkedToPlayer(bool talked)
     {
-        mTalkedTo = true;
+        mTalkedTo = talked;
+    }
+
+    bool CreatureStats::isBodyNotOurs() const
+    {
+        return mDead && mBodyNotOurs;
+    }
+
+    void CreatureStats::setBodyNotOurs(bool value)
+    {
+        mBodyNotOurs = mDead && value;
     }
 
     bool CreatureStats::isAlarmed() const

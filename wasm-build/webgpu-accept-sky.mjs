@@ -78,6 +78,23 @@ export function acceptPairVerdict(a, b) {
   return { comparable: reasons.length === 0, ok: reasons.length === 0, reasons };
 }
 
+/** OT3-1193: how alike a pair has to be that was held still on both renderers (views without rain or waves reach 0.976 to 0.998). */
+export const STILL_SSIM = 0.97;
+
+/**
+ * OT3-1193: rain, waves and rings are not the same twice, so such a pair reached 0.80 to 0.87 with nothing wrong, and a
+ * fault of one renderer passed too. A shot taken with `still` (_webgpuab.mjs holdStill, omw_debug_still) shows the same
+ * drops and rings in every run, so this pair can be judged. `a` and `b` are the shot records, `ssim` theirs (none: not
+ * compared). Returns the reasons it fails: [] for a pair nobody asked to hold. A hold that did not take fails too.
+ */
+export function stillPairVerdict(a, b, ssim) {
+  if (!a?.still && !b?.still) return [];
+  const loose = [['webgl2', a], ['webgpu', b]].filter(([, s]) => !s?.still?.held).map(([r, s]) => `the ${r} shot was not held still (${s?.still?.reason ?? 'nobody asked'})`);
+  if (loose.length) return loose;
+  if (!Number.isFinite(ssim)) return ['held still on both, but not compared'];
+  return ssim >= STILL_SSIM ? [] : [`held still on both, and yet ssim ${ssim} is under ${STILL_SSIM}: the renderers draw it differently`];
+}
+
 // OT3-1029 (round 7): the maintainer's bar (2026-11-30) is WebGPU at most WebGL2's frame time, and
 // round 7's target 0.9x of it on the same views. Every comparable pair of a pass (same engine, same
 // pinned view distance, same sky: acceptPairVerdict) has a frame p50 on each renderer: the ratio
@@ -229,13 +246,15 @@ export const SKY_VIEWS = {
  * colour at 5 bits, not 4): dawn and the storms are dark and grey on both renderers by design
  * (webgpu-b7c6786: dawn 190-193 colours at 4 bits with 47-58% in one bucket, the storms 190-197,
  * every one of them 13-30% at 5 bits), and a frame the engine never drew stays above 90% there.
+ * still (OT3-1193): the settled shots are taken with rain and lightning held, and their pairs judged (stillPairVerdict).
+ * Not the ash: its storm is a NIF effect, which draws its chances elsewhere.
  */
 export const SKY_STATES = [
   { name: 'dawn', hour: 6, weather: 'clear', views: ['east-up', 'street'], dim: true },
   { name: 'noon', hour: 12, weather: 'clear', views: ['east-up', 'street'] },
   { name: 'night', hour: 23, weather: 'clear', views: ['east-up', 'street'], night: true },
-  { name: 'rain', hour: 12, weather: 'rain', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true, weatherKey: { softParticles: '0' } },
-  { name: 'thunder', hour: 12, weather: 'thunder', views: ['street'], particles: true, flashes: 'east-up', dim: true },
+  { name: 'rain', hour: 12, weather: 'rain', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true, still: true, weatherKey: { softParticles: '0' } },
+  { name: 'thunder', hour: 12, weather: 'thunder', views: ['street'], particles: true, flashes: 'east-up', dim: true, still: true },
   { name: 'ash', hour: 12, weather: 'ash', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true, weatherKey: { softParticles: '1' } },
 ];
 
@@ -430,12 +449,13 @@ const toShip = bearing(WATER_SPOTS.wade, WATER_SHIP);
  * look straight down at one water surface (webgpu-b7c6786 WebGL2: 51% of the frame in one 4-bit
  * bucket, 18% at 5 bits) and the flooded cabin is a dark interior over dark water (166-171
  * colours, 50-86% at 4 bits, 21-42% at 5 bits), on both renderers; a void stays above 90%.
+ * still (OT3-1193): waves and rings held, the pair judged (stillPairVerdict). Not the cabin: its lantern flickers by chance.
  */
 export const WATER_VIEWS = [
-  { name: 'bay', spot: 'spawn', yaw: -161.6, pitch: 4.1, what: 'Seyda Neen, south down onto the bay (s990): the waterline and what the water reflects' },
-  { name: 'shore', spot: 'spawn', yaw: 116.6, pitch: 2.1, what: 'Seyda Neen, east along the shoreline (s990): the docks and the shore across the water' },
-  { name: 'dock', spot: 'wade', yaw: toShip, pitch: 10, what: 'knee-deep beside the docks, towards the prison ship: its reflection, the pilings through the water' },
-  { name: 'ripples', spot: 'wade', yaw: toShip, pitch: 40, ripples: true, dim: true, what: 'down at the water round the feet right after a few steps in it: the ripples' },
+  { name: 'bay', spot: 'spawn', still: true, yaw: -161.6, pitch: 4.1, what: 'Seyda Neen, south down onto the bay (s990): the waterline and what the water reflects' },
+  { name: 'shore', spot: 'spawn', still: true, yaw: 116.6, pitch: 2.1, what: 'Seyda Neen, east along the shoreline (s990): the docks and the shore across the water' },
+  { name: 'dock', spot: 'wade', still: true, yaw: toShip, pitch: 10, what: 'knee-deep beside the docks, towards the prison ship: its reflection, the pilings through the water' },
+  { name: 'ripples', spot: 'wade', still: true, yaw: toShip, pitch: 40, ripples: true, dim: true, what: 'down at the water round the feet, a wake going round them: the ripples' },
   { name: 'cabin', interior: true, yaw: toCabin, pitch: 10, dim: true, what: 'inside the flooded Shunned Shipwreck cabin, towards its furniture under the lantern: interior water, its reflection of the cabin' },
   { name: 'cabin-down', interior: true, yaw: toCabin, pitch: 25, dim: true, what: 'down into the flooded cabin: the table, stool, chest and barrel under the water (refraction)' },
 ];

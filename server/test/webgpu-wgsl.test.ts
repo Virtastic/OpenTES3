@@ -105,7 +105,7 @@ test('omwfxPasses: every pass each shipped technique lists is found, by name', o
   const b = await load();
   const dir = join(ROOT, 'openmw', 'files', 'data', 'shaders');
   const files = readdirSync(dir).filter((f) => f.endsWith('.omwfx')).sort();
-  assert.deepEqual(files, ['adjustments.omwfx', 'bloomlinear.omwfx', 'contact.omwfx', 'debug.omwfx', 'edgeaa.omwfx', 'eyeadapt.omwfx', 'godrays.omwfx', 'internal_distortion.omwfx', 'smaa.omwfx', 'ssao.omwfx']);
+  assert.deepEqual(files, ['adjustments.omwfx', 'bloomlinear.omwfx', 'cloudshade.omwfx', 'contact.omwfx', 'debug.omwfx', 'edgeaa.omwfx', 'eyeadapt.omwfx', 'godrays.omwfx', 'internal_distortion.omwfx', 'smaa.omwfx', 'ssao.omwfx']);
   for (const f of files) {
     const text = readFileSync(join(dir, f), 'utf8');
     const listed = /passes\s*=\s*([^;]+);/.exec(text)![1]!.split(',').map((s) => s.trim());
@@ -151,11 +151,14 @@ test('default build untouched: no build script runs the bake, no WGSL in fsroot,
   assert.ok(gated && /wgsl-bake\.mjs/.test(gated[0]), 'build-prod.sh rebakes the WGSL inside the OMW_WEBGPU=1 block');
   srcNoMatch(bp.replace(gated![0], '\n'), /wgsl-bake|fetch-shader-tools|shaderlog|permutations\.mjs|wgsl-prep|shader_expand|corpus\.host/, 'deploy/build-prod.sh outside the OMW_WEBGPU=1 block');
   // The host tooling (and the >1 GB .tools/ with the Rust toolchain) never reaches the docker
-  // build context; the WGSL the OMW_WEBGPU=1 link packs (wgsl/out, wgsl/templates) does.
+  // build context; the WGSL the OMW_WEBGPU=1 link ships (wgsl/pack, wgsl/templates) does, and wgsl/out, which it compares.
   const di = read('.dockerignore').split('\n').map((l) => l.trim());
   for (const p of ['wasm-build/webgpu/.tools', 'wasm-build/webgpu/tools', 'wasm-build/webgpu/permutations.mjs',
-    'wasm-build/webgpu/wgsl-prep.mjs', 'wasm-build/webgpu/wgsl/corpus.host.json', 'wasm-build/webgpu/wgsl/captured-keys.txt']) assert.ok(di.includes(p), `.dockerignore lacks ${p}`);
-  assert.ok(!di.some((l) => /^wasm-build\/webgpu\/wgsl\/?(out|templates)?\/?$/.test(l)), 'wgsl/out and wgsl/templates must stay in the context');
+    'wasm-build/webgpu/wgsl-prep.mjs', 'wasm-build/webgpu/wgsl-pack.mjs', 'wasm-build/webgpu/wgsl/corpus.host.json', 'wasm-build/webgpu/wgsl/captured-keys.txt']) assert.ok(di.includes(p), `.dockerignore lacks ${p}`);
+  // OT3-2589: the host tools of the new path's folder stay out too, its C++ does not.
+  for (const p of ['*.mjs', 'tools', 'thread-test']) assert.ok(di.includes(`wasm-build/webgpu/gen/${p}`), `.dockerignore lacks gen/${p}`);
+  assert.ok(!di.some((l) => /^wasm-build\/webgpu\/(gen|osg)(\/?|\/\*|.*pp)$/.test(l)), 'the C++ of gen/ and osg/ must stay in the context');
+  assert.ok(!di.some((l) => /^wasm-build\/webgpu\/wgsl\/?(out|pack|templates)?\/?$/.test(l)), 'wgsl/out, wgsl/pack and wgsl/templates must stay in the context');
   srcMatch(read('.gitignore'), /\nwasm-build\/webgpu\/wgsl\/corpus\.host\.json\n/);
   const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true })
     .flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [e.name]));
@@ -276,11 +279,11 @@ void main()
 test('wgsl-prep layoutBlock: WGSL uniform layout, the one scene_logic.cpp computes (ripples blobber block)', opts, async () => {
   const p = await loadPrep();
   // scene_logic_test.cpp checks the hand-written blobber sidecar against its layoutBlock for
-  // { vec3[100], int, float, vec2 }: the JS layout must give the same offsets and size.
+  // { vec4[100], int, float, vec2 }: the JS layout must give the same offsets and size.
   const reflect = read('wasm-build', 'webgpu', 'wgsl', 'templates', 'core', 'ripples_blobber.comp.wgsl.reflect');
   const want = [...reflect.matchAll(/^uniform \d+ \d+ (\d+) /gm)].map((m) => Number(m[1]));
   const size = Number(/^block \d+ \d+ (\d+)/m.exec(reflect)![1]);
-  const l = p.layoutBlock([{ type: 'vec3', arrayCount: 100 }, { type: 'int', arrayCount: 0 }, { type: 'float', arrayCount: 0 }, { type: 'vec2', arrayCount: 0 }]);
+  const l = p.layoutBlock([{ type: 'vec4', arrayCount: 100 }, { type: 'int', arrayCount: 0 }, { type: 'float', arrayCount: 0 }, { type: 'vec2', arrayCount: 0 }]);
   assert.deepEqual(l.offsets, want);
   assert.equal(l.size, size);
   // vec3 then float packs into the vec3's last 4 bytes; mat3 is three 16-byte columns.
@@ -322,6 +325,34 @@ test('wgsl-prep: the fragment stage gets one uniform block, split samplers, spec
   // `sample` is reserved in GLSL ES 3.10 (the Vulkan GLSL glslang compiles)
   srcMatch(glsl, /vec4 omw_es310_sample = /);
   srcNoMatch(glsl, /\bsample\b/);
+});
+
+test('wgsl-prep: the copy of a sampler function keeps its whole body, also with `if (...) {` in it', opts, async () => {
+  const p = await import(PREP) as any;
+  const pre = `#version 310 es
+precision highp float;
+uniform sampler2D map1;
+in vec2 uv;
+out vec4 color;
+float grain(sampler2D map, vec2 at, float amount)
+{
+    float fine;
+    if (amount > 1.5)
+    {
+        fine = texture(map, at).x;
+    }
+    else
+    {
+        fine = texture(map, at * 2.0).x;
+    }
+    return fine;
+}
+void main() { color = vec4(grain(map1, uv, 2.0)); }
+`;
+  const { glsl } = p.prepareForWgsl(pre, 'frag', new Map([['uv', 0]]));
+  const copy = glsl.slice(glsl.indexOf('float grain__map1('));
+  srcMatch(copy, /^float grain__map1\(\s*vec2 at, float amount\)\s*\{\s*float fine;\s*if \(amount > 1\.5\)\s*\{/);
+  assert.equal(glsl.match(/float fine;/g)?.length, 1, 'the original is gone, its copy is whole');
 });
 
 test('wgsl-prep: the vertex stage gets fixed input locations, widened arrays, and only the varyings a fragment reads', opts, async () => {
@@ -594,7 +625,7 @@ test('permutations: the omwfx passes re-assembled from fx/pass.cpp cover every s
   const b = await load();
   const flat = 'uniform mat4 omw_projectionMatrix;\nuniform float omw_near;\n';
   const techs = m.omwfxSources(flat);
-  assert.deepEqual(techs.map((t: Any) => t.name), ['adjustments.omwfx', 'bloomlinear.omwfx', 'contact.omwfx', 'debug.omwfx', 'edgeaa.omwfx', 'eyeadapt.omwfx', 'godrays.omwfx', 'internal_distortion.omwfx', 'smaa.omwfx', 'ssao.omwfx']);
+  assert.deepEqual(techs.map((t: Any) => t.name), ['adjustments.omwfx', 'bloomlinear.omwfx', 'cloudshade.omwfx', 'contact.omwfx', 'debug.omwfx', 'edgeaa.omwfx', 'eyeadapt.omwfx', 'godrays.omwfx', 'internal_distortion.omwfx', 'smaa.omwfx', 'ssao.omwfx']);
   const sources: Any[] = [];
   for (const t of techs) {
     for (const ps of t.passes) {
@@ -737,6 +768,19 @@ test('OT3-248: fragment modules turn WGSL derivative uniformity off (Tint reject
   assert.equal(b.withDerivativeUniformityOff(b.withDerivativeUniformityOff(w, 'frag'), 'frag'), 'diagnostic(off, derivative_uniformity);\n' + w);
   assert.equal(b.withDerivativeUniformityOff(w, 'vert'), w);
   srcMatch(read('wasm-build', 'webgpu', 'wgsl-bake.mjs'), /writeFileSync\(base \+ '\.wgsl', withDerivativeUniformityOff\(withReturnAfterDiscard\(readFileSync\(base \+ '\.wgsl', 'utf8'\)\), entry\.stage\)\);\n\s+const v = await runTool\(tools\.naga, \[base \+ '\.wgsl'\]/);
+});
+
+test('OT3-2593: a vertex module marks its position @invariant, once, in what main returns; the bake stops at anything else', opts, async () => {
+  const b = await load();
+  const priv = 'struct gl_PerVertex {\n    @builtin(position) gl_Position: vec4<f32>,\n    gl_PointSize: f32,\n}\n';
+  const mod = (out: string) => `${priv}struct VertexOutput {\n    @location(1) member: vec4<f32>,\n${out}}\n@vertex \nfn main(@location(0) osg_Vertex: vec4<f32>) -> VertexOutput {\n    return VertexOutput();\n}\n`;
+  const pos = '    @builtin(position) gl_Position: vec4<f32>,\n';
+  assert.equal(b.withInvariantPosition(mod(pos)), mod(pos.replace('@builtin', '@invariant @builtin')));
+  assert.deepEqual([...b.stageInterface(b.withInvariantPosition(mod(pos)), 'vert')], [...b.stageInterface(mod(pos), 'vert')]);
+  for (const bad of [mod(''), mod(pos + pos.replace('gl_', 'other_')), 'fn main() {}\n']) assert.throws(() => b.withInvariantPosition(bad), /positions, not 1/);
+  const translate = /export async function translate[\s\S]*?\n\}/.exec(read('wasm-build', 'webgpu', 'wgsl-bake.mjs'))![0];
+  assert.ok(translate.indexOf('withInvariantPosition(') > translate.indexOf("'naga spv->wgsl'"), 'on what naga wrote');
+  assert.ok(translate.indexOf('withInvariantPosition(') < translate.indexOf('clipDistancesVariant('), 'so the clip variant has it too');
 });
 
 test('OT3-2640: a function that ends in discard gets a return (naga\'s own, indented output): naga takes it without one, Chrome refuses the module', opts, async () => {
@@ -1091,7 +1135,7 @@ test('OT3-250: only water RTT passes on a clip-distances device take the variant
   srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /mRootNode->getOrCreateStateSet\(\)->addUniform\(new osg::Uniform\("clipPlane", osg::Vec4f\(0\.f, 0\.f, 0\.f, 0\.f\)\)\);/);
   // clip-distances is optional: a device without it still starts and runs the discard
   srcMatch(read('wasm-build', 'webgpu', 'omw_webgpu.cpp'), /\{ WGPUFeatureName_ClipDistances, "clip-distances", false, false \},/);
-  // WebGL2 never sees WGSL: wgsl/out (base + .clip modules) and wgsl/templates are preloaded
+  // WebGL2 never sees WGSL: wgsl/pack (base + .clip modules) and wgsl/templates are preloaded
   // only by the OMW_WEBGPU=1 link, and the GLSL the browser compiles still discards by passClipDist
   const link = read('wasm-build', 'link-openmw.sh');
   const gated = /if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then[\s\S]*?\nfi\n/.exec(link)![0];
@@ -1128,7 +1172,7 @@ test('OT3-250: the hand-written ripple compute modules validate (naga) and match
   }
 });
 
-test('OT3-249: weather particles (rain, NIF snow/ash/blight) have their permutations: particle + simpleLighting, particleOcclusion off', opts, async () => {
+test('OT3-249: weather particles (rain, NIF snow/ash/blight) have their permutations: particle + simpleLighting; rain and snow also with particleOcclusion (OT3-1148)', opts, async () => {
   const m = await loadPerms();
   const keys = new Set<string>(m.permutations().map(([t, d]: [string, Record<string, string>]) => m.permutationKey(t, d)));
   const has = (want: Record<string, string>) => [...keys].filter((k) => k.startsWith('compatibility/objects.frag|')
@@ -1138,10 +1182,10 @@ test('OT3-249: weather particles (rain, NIF snow/ash/blight) have their permutat
   assert.ok(has({ particle: '1', simpleLighting: '1', softParticles: '0', particleOcclusion: '0', additiveBlending: '0' }).length >= 1, 'rain');
   assert.ok(has({ particle: '1', simpleLighting: '1', softParticles: '1', particleOcclusion: '0', additiveBlending: '0' }).length >= 1, 'NIF weather effect');
   assert.ok(has({ particle: '1', simpleLighting: '1', softParticles: '1', additiveBlending: '1' }).length >= 1, 'additive NIF weather effect');
-  // [Shaders] weather particle occlusion = false: ShaderVisitor never emits particleOcclusion=1.
-  assert.deepEqual(has({ particleOcclusion: '1' }), []);
+  // OT3-1148, ?shelter=1: the same two materials with the map of the roofs, and nothing else with it.
+  for (const softParticles of ['0', '1']) assert.ok(has({ particle: '1', simpleLighting: '1', softParticles, particleOcclusion: '1', additiveBlending: '0' }).length >= 1, `under roofs, softParticles ${softParticles}`);
+  assert.deepEqual(has({ particleOcclusion: '1' }).filter((k) => !k.includes('|simpleLighting=1|')), []);
   srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweather particle occlusion = false\n/);
-  srcNoMatch(read('play', 'index.html'), /weather particle occlusion/);
   const sky = read('openmw', 'apps', 'openmw', 'mwrender', 'sky.cpp');
   srcMatch(sky, /mRainParticleSystem->setUserValue\("simpleLighting", true\);/);
   srcMatch(sky, /ps->setUserValue\("simpleLighting", true\);/);
@@ -1246,7 +1290,7 @@ test('FX1 the baked corpus (wasm-build/webgpu/wgsl/out, when present): no fragme
   const bad: string[] = [];
   for (const s of man.shaders.filter((x: Any) => x.stage === 'frag')) {
     const f = join(out, `${s.hash}.frag.wgsl`);
-    if (!existsSync(f)) continue;
+    if (!existsSync(f)) { bad.push(`${s.hash} ${s.template || ''}: in the manifest, and its file is not there`); continue; }
     for (const h of fxcLoopSamples(readFileSync(f, 'utf8'))) bad.push(`${s.hash} ${s.template || ''} ${h.fn}: ${h.via}`);
   }
   assert.deepEqual(bad, [], 'rebake (node wasm-build/webgpu/wgsl-bake.mjs) after fixing the source: these modules fail on FXC');

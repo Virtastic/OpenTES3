@@ -10,7 +10,7 @@
 - **Fix:** whoever is at 30 to 89 and has Krish dead, by whose hand and however long ago, has him alive in the caverns again after two game hours (four real
   minutes). From 75 on he walks with them at once, as before he fell; the lines that make him follow are not said a second time.
   - Dead for good: for whoever has been up there (90 on), for whoever has not been sent there yet (once they are, the two hours begin), and for a
-    werewolf on the other way in (`BM_FrostGiant2`), who has to kill him.
+    werewolf on the other way in (`BM_FrostGiant2`), who has to kill him, once that death was counted (finding [2742](2742-krish-died-before-dulk-spoke.md)).
   - His sword and shield are found once. A later body of his has on it only what the player had laid there.
   - Each character has their own: a friend's or a stranger's death of him does not change it.
 - **Proof:** `server/test/krishback2212.test.ts` on the real server: killed by nobody, by the player, a friend and a stranger; in the caverns and in the castle; a

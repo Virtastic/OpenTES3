@@ -74,6 +74,27 @@ int main()
     auto last = l.take(7);
     CHECK(last.size() == 2 && last[0] == "set:fight=30" && last[1] == "spell:x");
     CHECK(l.size() == 1 && l.take(8).size() == 1);
+
+    // Finding 709: a walk with the player is kept; whatever the script tells them next takes it back
+    using MWMP::walksWithPlayer;
+    CHECK(walksWithPlayer("follow", "Player") && walksWithPlayer("escort", "player"));
+    CHECK(!walksWithPlayer("wander", "player") && !walksWithPlayer("travel", ""));
+    CHECK(!walksWithPlayer("follow", "gidar verothan") && !walksWithPlayer("follow", "player2") && !walksWithPlayer("follow", ""));
+    MWMP::DeferredOrders<int, std::string, std::hash<int>, std::equal_to<int>> w(5, 3);
+    auto walk = [](const std::string& a) { return a.substr(0, 3) == "ai:"; };
+    CHECK(w.add(7, "spell:x") && w.add(7, "ai:follow") && w.add(8, "ai:follow"));
+    w.drop(7, walk);
+    w.drop(8, walk);
+    w.drop(9, walk);
+    CHECK(w.size() == 1 && w.take(8).empty());
+    CHECK(w.take(7).size() == 1 && w.size() == 0);
+
+    // Finding 2520: a scripted fight waits ten seconds for the mark, a walk (709) a minute, everything else as long as it takes
+    using MWMP::staleWhen;
+    CHECK(!staleWhen("combat", 0.0) && !staleWhen("combat", 9.9));
+    CHECK(staleWhen("combat", 10.1) && staleWhen("combat", 3600.0));
+    CHECK(!staleWhen("ai", 59.0) && staleWhen("ai", 61.0));
+    CHECK(!staleWhen("spell", 3600.0) && !staleWhen("aisetting", 3600.0));
     std::printf("%d checks, %d failed\\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }
@@ -101,7 +122,7 @@ test('finding 147: setPuppet(on) flushes the kept orders; AddSpell and Set/Mod<S
   srcMatch(defers, /defersOrderWhen\(isClient\(\)/);
   srcMatch(defers, /ref\.hasContentFile\(\) && target\.getClass\(\)\.isActor\(\), isPuppet\(ref\), isPlayerPuppet\(ref\) \|\| isAvatar\(ref\)/);
   const flush = p.slice(p.indexOf('void flushDeferredOrders(ESM::RefNum ref)'));
-  srcMatch(flush.slice(0, 400), /deferredOrders\(\)\.take\(ref\)\)\s*recordScriptNote\(std::move\(note\)\);/);
+  srcMatch(flush.slice(0, 700), /deferredOrders\(\)\.take\(ref\)\)\s*recordScriptNote\(std::move\(note\)\);/);
 
   const s = readFileSync(STATS, 'utf8');
   const body = (name: string) => s.slice(s.indexOf(name), s.indexOf('\n    }\n', s.indexOf(name)));
@@ -122,4 +143,31 @@ test('OT3-3447: SetFight on an actor not marked yet is kept for the mark, its la
   srcMatch(note, /if \(now\)\s*MWMP::recordScriptNote\(std::move\(note\)\);\s*else\s*MWMP::deferOrder\(std::move\(note\), true\);/);
   const p = readFileSync(PUPPETS, 'utf8');
   srcMatch(p, /if \(latestOnly\)\s*deferredOrders\(\)\.addLatest\(ref, std::move\(note\), \[\]\(const ScriptNote& a, const ScriptNote& b\) \{\s*return a\.mKind == b\.mKind && a\.mRecordId == b\.mRecordId;/);
+});
+
+test('finding 709: a script\'s "follow the player" on an actor not marked yet is kept for the mark (the slave bought outside the pit)', srcOpts, () => {
+  const a = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwscript', 'aiextensions.cpp'), 'utf8');
+  const note = a.slice(a.indexOf('static bool noteAiEffect('), a.indexOf('static void noteAiSettingOrder('));
+  srcMatch(note, /;\n\s*MWMP::deferWalk\(ptr, note\);/, 'an order, too, takes a kept walk back');
+  const p = readFileSync(PUPPETS, 'utf8');
+  const defer = p.slice(p.indexOf('void deferWalk(const MWWorld::Ptr& target, const ScriptNote& note)'), p.indexOf('void flushDeferredOrders('));
+  const walk = defer.slice(0, defer.indexOf('void deferFight('));
+  srcMatch(walk, /if \(!note\.mOrder && walksWithPlayer\(note\.mRecordId, note\.mTarget\) && defersOrder\(target\)\)[^\n]*\n\s*deferOrder\(note\);/, 'by the rule of the other kept orders');
+  const drop = walk.indexOf('deferredOrders().drop(');
+  assert.ok(drop > 0 && drop < walk.indexOf('defersOrder(target)'), 'a line of talk that sends them elsewhere takes the walk back as well: before that rule');
+});
+
+test('finding 2520: a script\'s StartCombat on an actor not marked yet is kept for the mark; StopCombat takes it back, and an old one is not sent', srcOpts, () => {
+  const a = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwscript', 'aiextensions.cpp'), 'utf8');
+  const op = (name: string) => a.slice(a.indexOf(`class ${name} `), a.indexOf('\n        };', a.indexOf(`class ${name} `)));
+  for (const name of ['OpStartCombat', 'OpStopCombat']) srcMatch(op(name), /MWMP::deferFight\(actor, note\);[^\n]*\n\s*MWMP::recordScriptNote\(std::move\(note\)\);/, name);
+  const p = readFileSync(PUPPETS, 'utf8');
+  const defer = p.slice(p.indexOf('void deferFight('), p.indexOf('void flushDeferredOrders('));
+  srcMatch(defer, /else if \(defersOrder\(target\)\)\s*deferOrder\(note, true\);/, 'by the rule of the other kept orders');
+  const drop = defer.search(/if \(!note\.mOn \|\| note\.mOrder\)\s*deferredOrders\(\)\.drop\(/);
+  assert.ok(drop > 0 && drop < defer.indexOf('defersOrder(target)'), 'a line of talk that calms them takes it back as well: before that rule');
+  srcMatch(p, /note\.mKeptAt = std::chrono::steady_clock::now\(\);/);
+  const flush = p.slice(p.indexOf('void flushDeferredOrders(ESM::RefNum ref)'));
+  const stale = flush.indexOf('staleWhen(kept.mKind'), take = flush.indexOf('.take(ref)');
+  assert.ok(stale > 0 && stale < take, 'the old ones go first');
 });

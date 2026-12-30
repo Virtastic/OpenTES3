@@ -137,6 +137,16 @@ test('the engine\'s placeholder "player" is swapped quietly; a refused typed nam
   a.sendEvent('PlayerAppearance', { ...LOOK, name: 'Admin Vel', class: 'acrobat', birthsign: '' });
   await fence(a);
   assert.equal(refusals().length, 1, 'a typed name that is refused is still explained');
+  // Finding 2837: during creation the page shows whispers only, and after it the name is fixed. Said as a server line, the
+  // word came when nothing could be changed any more.
+  const said = refusals()[0]!.value as { channel?: string; from?: string; text?: string };
+  assert.equal(said.channel, 'whisper', 'seen while the name can still be changed');
+  assert.equal(said.from, undefined, 'nobody whispered it');
+  assert.match(String(said.text), /You appear as Newcomer for now\. You can still change it before your papers are stamped\./);
+  // And it is so: another name is taken until creation ends.
+  a.sendEvent('PlayerAppearance', { ...LOOK, name: 'Velara', class: 'acrobat', birthsign: '' });
+  await fence(a);
+  assert.equal(looks().at(-1)?.['name'], 'Velara');
 });
 
 // OT3-988: a name the server swapped (the placeholder, a refused name) or put back was never told

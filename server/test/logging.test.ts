@@ -8,13 +8,13 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { log, enableFileLog, recentLogs } from '../src/log';
+import { log, enableFileLog, logSettled, recentLogs } from '../src/log';
 
 // EVERY SINK HERE IS DURABLE. The file outlives the crash it was written to explain, the ring
 // is served to anyone holding the dashboard's log view, and stdout is whatever the host's
 // collector keeps forever. A credential that reaches log() has not been briefly visible — it
 // has been published to three places, and rotating it is the only way back.
-test('secret-looking fields are never written down', () => {
+test('secret-looking fields are never written down', async () => {
   const dir = tmpDir('omw-log-');
   enableFileLog(dir);
 
@@ -29,6 +29,7 @@ test('secret-looking fields are never written down', () => {
     accessKeyId: 'AKIA...',
     cookie: 'sid=abc',
   });
+  await logSettled(30_000); // OT3-3495: written off the event loop
 
   const line = readFileSync(join(dir, 'logs', 'server.log'), 'utf8');
   for (const leaked of ['hunter2', 'tok_live_abc123', 'mail-pw', 'T/B/XYZ', 'ak_live_9',
@@ -48,10 +49,11 @@ test('secret-looking fields are never written down', () => {
 
 // An EMPTY credential is not a credential, and masking it would tell an operator their token is
 // set when it is not — the opposite of what a log is for.
-test('an empty secret field is left alone, so absence still looks like absence', () => {
+test('an empty secret field is left alone, so absence still looks like absence', async () => {
   const dir = tmpDir('omw-log-');
   enableFileLog(dir);
   log('info', 'test.empty', { serverToken: '', smtpPass: undefined });
+  await logSettled(30_000);
   const line = readFileSync(join(dir, 'logs', 'server.log'), 'utf8');
   assert.ok(!line.includes('[redacted]'),
     'an unset credential must read as unset, not as one being hidden');
@@ -60,19 +62,21 @@ test('an empty secret field is left alone, so absence still looks like absence',
 // rotateIfBig() ran statSync() before EVERY append: one extra syscall per line, on a path a
 // busy server walks thousands of times a minute, to learn something this process is the only
 // writer of. The counter replaces it — and still has to rotate at the right size.
-test('the file rotates on size without measuring itself every line', () => {
+test('the file rotates on size without measuring itself every line', async () => {
   const dir = tmpDir('omw-log-');
   enableFileLog(dir);
   const path = join(dir, 'logs', 'server.log');
   // MAX_BYTES is 8 MB; a kilobyte of padding per line reaches it without a huge test.
   const pad = 'x'.repeat(1024);
   for (let i = 0; i < 9000; i++) log('info', 'test.bulk', { i, pad });
+  await logSettled(30_000);
 
   assert.ok(existsSync(`${path}.1`), 'the file must have rotated at all');
   assert.ok(statSync(path).size < 9 * 1024 * 1024,
     `the live file must stay near its cap, got ${statSync(path).size} bytes`);
   // And it kept working after the rotation, which is the failure that would matter.
   log('info', 'test.after_rotate', { ok: true });
+  await logSettled(30_000);
   assert.ok(readFileSync(path, 'utf8').includes('test.after_rotate'),
     'logging must continue after a rotation');
 });

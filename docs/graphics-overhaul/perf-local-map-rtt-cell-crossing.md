@@ -1,5 +1,12 @@
 # The local map's render-to-texture at a cell crossing (pass 43, code read)
 
+> **LM1 and LM4 are on ot3-january (OT3-1526, 24 December), taken over by hand from `rank10-localmap.diff`; not baked, not measured.**
+> Two things differ from the spec below. "Drawn" means drawn and whole: under WebGPU the camera also waits for the pipelines of its
+> picture (OT3-2084) and for a composite map of the land that waits for one, and frames in which nothing was drawn are not counted, so there
+> is no bound of 30 frames (`mwrender/untildrawn.hpp`; 1,200 pictures that lack something). And the engine reads `?mapdraw=4` and
+> `?mapmsaa=1` itself; there are no `[Map]` settings for them. By the code each piece was drawn in three frames, not four: in the
+> fourth the camera is switched off before the cull. The saving is two draws of three.
+
 > **Rebuild (pass 328): not reached until the end.** Maps stay on the old path to the last step, and each map camera still draws more than once (`localmap.cpp`, `mFramesLeft(3)`). LM1 and LM4 are worth doing now.
 
 Priority: P2 (LM1, LM2), P3 (LM3, LM4). Engine C++ only: engine rebake, and a peer rebuild only because the peer

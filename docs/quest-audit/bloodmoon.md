@@ -87,6 +87,8 @@ party, one for Falco and one for Carnius, quest against quest. `bloodmoondrops.t
 (your friend's kill of Graring or Falco failed your quest) and **1289** (Falco stood up again for the second of two assassins). A
 model of the client: no fight, no walk, no picture.
 
+Every step of both sides, and what stands or falls for whom: [side-steps-raven-rock.md](side-steps-raven-rock.md) (25 December 2026, by reading).
+
 ## Open questions
 
 - **Two sides in one party** (CO_Choice 40 and 50): a follower sees the leader's colony (the rule of finding 066). Falco and Carnius

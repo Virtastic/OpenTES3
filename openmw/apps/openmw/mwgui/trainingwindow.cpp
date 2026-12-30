@@ -217,15 +217,28 @@ namespace MWGui
 
     void TrainingWindow::onTrainingFinished()
     {
+        passHours();
+
+        // go back to game mode
+        MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Training);
+        MWBase::Environment::get().getWindowManager()->exitCurrentGuiMode();
+    }
+
+    void TrainingWindow::passHours()
+    {
         mProgressBar.setVisible(false);
 
         // advance time
         MWBase::Environment::get().getMechanicsManager()->rest(2, false);
         MWBase::Environment::get().getWorld()->advanceTime(2);
+    }
 
-        // go back to game mode
-        MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Training);
-        MWBase::Environment::get().getWindowManager()->exitCurrentGuiMode();
+    void TrainingWindow::finishIfClosed(bool open)
+    {
+        if (open || !mTimeAdvancer.isRunning())
+            return;
+        mTimeAdvancer.stop();
+        passHours();
     }
 
     float TrainingWindow::getSkillForTraining(const MWMechanics::NpcStats& stats, ESM::RefId id) const

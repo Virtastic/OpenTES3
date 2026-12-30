@@ -602,6 +602,16 @@ test('a banned account is refused through the SSO path', async (t) => {
     assert.equal(out.error, 'banned', out.location);
   });
 
+  await t.test('2830: a timed ban names its end at the callback, a permanent one has none to name', async () => {
+    assert.doesNotMatch((await ssoLogin(h, { sub: 'ban-me' })).location, /mpuntil/);
+    await h.server.admin.exec(ownerPlayer, 'unban', [banned]);
+    srcMatch(await h.server.admin.exec(ownerPlayer, 'ban', [banned, '1h', 'cheating']), /banned/i);
+    const out = await ssoLogin(h, { sub: 'ban-me' });
+    assert.equal(out.error, 'banned', out.location);
+    const end = Number(/[#&]mpuntil=(\d{10})(?:&|$)/.exec(out.location)?.[1]) * 1000;
+    assert.ok(Math.abs(end - Date.now() - 3_600_000) < 60_000, out.location);
+  });
+
   owner.close();
 });
 

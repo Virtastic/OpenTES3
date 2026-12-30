@@ -1,5 +1,7 @@
 #include "scriptscontainer.hpp"
 
+#include <cmath>
+
 #include "scripttracker.hpp"
 
 #include <components/esm/luascripts.hpp>
@@ -36,7 +38,7 @@ namespace LuaUtil
         , mTracker(tracker)
     {
         sInstanceCount++;
-        registerEngineHandlers({ &mUpdateHandlers });
+        registerEngineHandlers({ &mUpdateHandlers, &mDueHandlers });
         if (load)
         {
             LoadedData& data = mData.emplace<LoadedData>();
@@ -752,8 +754,41 @@ namespace LuaUtil
         }
     }
 
+    void ScriptsContainer::callDueHandlers(float dt, double now)
+    {
+        ensureLoaded();
+        std::vector<Handler>& list = mDueHandlers.mList;
+        for (size_t i = 0; i < list.size(); ++i)
+        {
+            if (now < list[i].mDueAt)
+                continue;
+            const int scriptId = list[i].mScriptId;
+            double dueAt = 0.0;
+            try
+            {
+                const sol::object wait = LuaUtil::call({ this, scriptId }, list[i].mFn, dt);
+                if (wait.is<double>())
+                    dueAt = now + wait.as<double>();
+            }
+            catch (std::exception& e)
+            {
+                Log(Debug::Error) << mNamePrefix << "[" << scriptPath(scriptId) << "] " << mDueHandlers.mName
+                                  << " failed. " << e.what();
+            }
+            if (i < list.size() && list[i].mScriptId == scriptId) // the call may have added or removed a script
+                list[i].mDueAt = dueAt;
+        }
+    }
+
     void ScriptsContainer::processTimers(double simulationTime, double gameTime)
     {
+        // OT3-3485: the queues are heaps, so the first timer is the next one. Most objects have none.
+        const auto due = [](const std::vector<Timer>& queue, double time) {
+            return !queue.empty() && queue.front().mTime <= time;
+        };
+        if (const LoadedData* data = std::get_if<LoadedData>(&mData); data != nullptr
+            && !due(data->mSimulationTimersQueue, simulationTime) && !due(data->mGameTimersQueue, gameTime))
+            return;
         mLua.protectedCall([&](LuaView& view) {
             LoadedData& data = ensureLoaded();
             updateTimerQueue(data.mSimulationTimersQueue, simulationTime);
@@ -763,18 +798,17 @@ namespace LuaUtil
 
     static constexpr float instructionCountAvgCoef = 1.0f / 30; // averaging over approximately 30 frames
 
-    void ScriptsContainer::statsNextFrame()
+    float ScriptsContainer::decayedInstructionCount(const Script& script) const
     {
-        if (LoadedData* data = std::get_if<LoadedData>(&mData))
-        {
-            for (auto& [scriptId, script] : data->mScripts)
-            {
-                // The averaging formula is: averageValue = averageValue * (1-c) + newValue * c
-                script.mStats.mAvgInstructionCount *= 1 - instructionCountAvgCoef;
-                if (script.mStats.mAvgInstructionCount < 5)
-                    script.mStats.mAvgInstructionCount = 0; // speeding up converge to zero if newValue is zero
-            }
-        }
+        // averageValue = averageValue * (1-c) + newValue * c, once per frame. Frames the script
+        // sat out only decay it, so they fold into a single power instead of being walked.
+        constexpr float decayPerFrame = 1 - instructionCountAvgCoef;
+        const int64_t frames = mStatsFrame - script.mStatsFrame;
+        if (frames <= 0 || script.mStats.mAvgInstructionCount == 0)
+            return script.mStats.mAvgInstructionCount;
+        const float decay = frames == 1 ? decayPerFrame : std::pow(decayPerFrame, static_cast<float>(frames));
+        const float decayed = script.mStats.mAvgInstructionCount * decay;
+        return decayed < 5 ? 0 : decayed; // speeding up converge to zero if newValue is zero
     }
 
     void ScriptsContainer::addInstructionCount(int scriptId, int64_t instructionCount)
@@ -783,7 +817,12 @@ namespace LuaUtil
         {
             auto it = data->mScripts.find(scriptId);
             if (it != data->mScripts.end())
-                it->second.mStats.mAvgInstructionCount += instructionCount * instructionCountAvgCoef;
+            {
+                Script& script = it->second;
+                script.mStats.mAvgInstructionCount = decayedInstructionCount(script);
+                script.mStatsFrame = mStatsFrame;
+                script.mStats.mAvgInstructionCount += instructionCount * instructionCountAvgCoef;
+            }
         }
     }
 
@@ -823,7 +862,7 @@ namespace LuaUtil
         {
             for (auto& [id, script] : data->mScripts)
             {
-                stats[id].mAvgInstructionCount += script.mStats.mAvgInstructionCount;
+                stats[id].mAvgInstructionCount += decayedInstructionCount(script);
                 stats[id].mMemoryUsage += script.mStats.mMemoryUsage;
             }
         }

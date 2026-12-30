@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <limits>
 #include <string_view>
+#include <utility>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
@@ -16,12 +17,15 @@
 #include "../mwworld/simanchorgrid.hpp"
 #include "../mwworld/worldmodel.hpp"
 #include "../mwmp/bodypass.hpp"
+#include "../mwmp/donewith.hpp"
+#include "../mwmp/farbeasts.hpp"
 #include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/strikehold.hpp"
 
 #include <components/settings/values.hpp>
 
+#include "../mwmechanics/aifollow.hpp"
 #include "../mwmechanics/aipackage.hpp"
 #include "../mwmechanics/aisequence.hpp"
 #include "../mwmechanics/creaturestats.hpp"
@@ -162,6 +166,66 @@ namespace MWMechanics
             [](const MWWorld::Ptr& body) { return mastersOf(body); });
     }
 
+    void noteFallen(const MWWorld::Ptr& actor, const MWWorld::Ptr& body)
+    {
+        // Not what fights for another player: that is a duel.
+        if (MWMP::deathEndsAggro() && !actor.isEmpty() && !body.isEmpty()
+            && MWMP::isAvatar(body.getCellRef().getRefNum()) && playerSide(actor) == 0)
+            MWMP::noteDoneWith(actor.getCellRef().getRefNum(), body.getCellRef().getRefNum());
+    }
+
+    bool doneWithSide(const MWWorld::Ptr& actor, const MWWorld::Ptr& other)
+    {
+        const ESM::RefNum enemy = actor.getCellRef().getRefNum();
+        if (!MWMP::anyDoneWith(enemy))
+            return false;
+        const MWWorld::Ptr player
+            = MWMP::isAvatar(other.getCellRef().getRefNum()) ? other : getPlayerLeader(other);
+        return !player.isEmpty() && MWMP::isDoneWith(enemy, player.getCellRef().getRefNum());
+    }
+
+    void noteSummonBlow(const MWWorld::Ptr& victim, const MWWorld::Ptr& attacker)
+    {
+        if (!MWMP::anyDoneWith(victim.getCellRef().getRefNum()))
+            return;
+        const ESM::RefNum summoner = MWMP::summonerOf(attacker.getCellRef().getRefNum());
+        if (!summoner.isSet() || !MWMP::isAvatar(summoner))
+            return;
+        // What the dead had summoned fights on until it goes with its spell.
+        const MWWorld::Ptr master = MWBase::Environment::get().getWorldModel()->getPtr(summoner);
+        if (!master.isEmpty() && !master.getClass().getCreatureStats(master).isDead())
+            MWMP::endDoneWith(victim.getCellRef().getRefNum(), summoner);
+    }
+
+    void tickFallen(float duration)
+    {
+        static float sSince = 0.f;
+        sSince += duration;
+        if (sSince < 1.f)
+            return;
+        const float seconds = std::exchange(sSince, 0.f);
+        const auto there = [](const MWWorld::Ptr& ptr) {
+            return !ptr.isEmpty() && ptr.isInCell() && ptr.getCellRef().getCount() > 0;
+        };
+        MWMP::tickDoneWith(seconds, [&](ESM::RefNum enemy, ESM::RefNum avatar) {
+            const auto worldModel = MWBase::Environment::get().getWorldModel();
+            const MWWorld::Ptr body = worldModel->getPtr(avatar);
+            if (!there(body))
+                return MWMP::Meeting::Unknown;
+            const MWWorld::Ptr actor = worldModel->getPtr(enemy);
+            if (!there(actor))
+                return MWMP::Meeting::Apart;
+            if (actor.getClass().getCreatureStats(actor).isDead())
+                return MWMP::Meeting::Dead;
+            if (!MWMP::roomsMeet(actor, body))
+                return MWMP::Meeting::Apart;
+            const float range = static_cast<float>(Settings::game().mActorsProcessingRange);
+            const osg::Vec3f way = actor.getRefData().getPosition().asVec3() - body.getRefData().getPosition().asVec3();
+            return body.getCell()->isExterior() && way.length2() > range * range ? MWMP::Meeting::Apart
+                                                                                : MWMP::Meeting::Near;
+        });
+    }
+
     int bodyMaster(const MWWorld::Ptr& actor)
     {
         if (!MWMP::isClient())
@@ -180,6 +244,25 @@ namespace MWMechanics
         return MWMP::playerSideOf(
             actor, [](const MWWorld::Ptr& body) { return MWMP::playerOfPuppet(body.getCellRef().getRefNum()); },
             [](const MWWorld::Ptr& body) { return mastersOf(body); });
+    }
+
+    bool servesByCommand(const MWWorld::Ptr& actor)
+    {
+        if (actor.isEmpty() || !actor.getClass().isActor()
+            || MWMP::summonerOf(actor.getCellRef().getRefNum()).isSet())
+            return false;
+        bool commanded = false;
+        for (const auto& package : actor.getClass().getCreatureStats(actor).getAiSequence())
+        {
+            if (!package->sideWithTarget())
+                continue;
+            if (package->getTypeId() == AiPackageTypeId::Follow
+                && static_cast<const AiFollow*>(package.get())->isCommanded())
+                commanded = true;
+            else if (isPlayerOrAvatar(package->getTarget()))
+                return false;
+        }
+        return commanded;
     }
 
     bool walksWithPlayer(const MWWorld::Ptr& actor)
@@ -359,8 +442,17 @@ namespace MWMechanics
         MWBase::World* world = MWBase::Environment::get().getWorld();
         if (world->isAnchoredInterior(actor.getCell()))
             return true;
-        const float range = static_cast<float>(Settings::game().mActorsProcessingRange);
+        const float range = actorProcessingRange(actor);
         return nearestSimDistanceSqr(actor.getRefData().getPosition().asVec3()) <= range * range;
+    }
+
+    float actorProcessingRange(const MWWorld::Ptr& actor)
+    {
+        const float range = static_cast<float>(Settings::game().mActorsProcessingRange);
+        if (!Settings::game().mWebFarCreatures)
+            return range;
+        return MWMP::processingRange(range, true, MWMP::isClient() && MWMP::isPuppet(actor.getCellRef().getRefNum()),
+            actor.getClass().isNpc());
     }
 
     bool skipSimScripts(const MWWorld::Ptr& ptr)

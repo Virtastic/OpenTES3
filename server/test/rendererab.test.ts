@@ -291,3 +291,19 @@ test('OT3-1670 s989 weather knob: MEASURE_AB_WEATHER files the named weather and
   assert.equal(table.clear, 0);
   assert.equal(table.overcast, 3);
 });
+
+test('OT3-2635: a view says why its draws were not kept, s2005 and s2009 print it', opts, async () => {
+  const { keptNote } = await load();
+  // s2009 edge-night on high, 65b8c54f, 2026-12-23: the counters as the engine publishes them.
+  const p = { frame: 4561, leaves: 1543, keptDraws: 1452.2, unkept: 'moved=46.7 value=36.0 kind=7.0 new=1.1', keepMiss: 3.43, keepGeometry: 3.43, keepChain: 0, keepTexture: 0,
+    keepUniform: 0, keepScene: 0, keepRecords: 4, keptHeld: 0, graphMade: 51, graphNodes: 835 };
+  const lines = ['[gpu] perf frame 456 (1 frames) geometryUploads=99.00 x', '[gpu] perf frame 4561 (105 frames, 5.0 s): per frame draws=1645.0 geometryUploads=23.43 opaqueDepth=1.00'];
+  assert.equal(keptNote(p, lines), '1452.2 of 1543 kept, 90.8 not, 100% of them with a reason: moved=46.7 value=36.0 kind=7.0 new=1.1; '
+    + 'refused a frame 3.4: geometry 3.4, chain 0, texture 0, uniform 0, scene 0; new records 4, kept after a look 0; state nodes made anew 51 of 835; re-skinned meshes 23.4, moved 2 for each');
+  assert.match(keptNote({ ...p, unkept: 'moved=20.0' }, []), / 22% of them with a reason: moved=20\.0;.* of 835$/, 'what has no reason shows; no line of that window, no count of meshes');
+  assert.match(keptNote({ ...p, unkept: undefined, graphNodes: undefined }), /90\.8 not \(this build gives no reasons\);.*kept after a look 0$/);
+  assert.match(keptNote({ ...p, keptDraws: 1543, unkept: '' }), / 0 not, 100% of them with a reason: none;/);
+  for (const none of [null, undefined, { draws: 5 }, { leaves: 0, keptDraws: 0 }]) assert.equal(keptNote(none), null, 'WebGL2, or no window yet');
+  for (const s of ['s2005-light-looks-ab.mjs', 's2009-outdoor-looks-ab.mjs'])
+    srcMatch(readFileSync(join(WB, 'mp-scenarios', s), 'utf8'), /const kept = keptNote\([^\n]*c\.logMatches\(\/\\\[gpu\\\] perf frame \/\)\);\n\s*if \(kept\) ctx\.log\(`  KEPT /);
+});

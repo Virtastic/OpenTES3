@@ -4,11 +4,13 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "pendingsays.hpp"
+#include "pendingsounds.hpp"
 
 #define __EMSCRIPTEN__ 1
 
@@ -17,6 +19,10 @@ namespace osg
     struct Vec3f
     {
     };
+}
+namespace ESM
+{
+    using RefId = std::string;
 }
 namespace VFS::Path
 {
@@ -127,8 +133,32 @@ namespace MWSound
         bool updateFade(float duration) { return !mFadingOut || (mFade -= duration) > 0.f; }
     };
     using StreamPtr = std::shared_ptr<Stream>;
-    using SoundBufferRefPair = std::pair<StreamPtr, int>;
+    using Sound = Stream;
+    struct SoundBuffer
+    {
+        std::string mId;
+        bool mLoaded = false;
+    };
+    using SoundBufferRefPair = std::pair<StreamPtr, SoundBuffer*>;
     using DecoderPtr = std::shared_ptr<std::string>;
+    enum class Type
+    {
+        Sfx = 1 << 5,
+        Foot = 1 << 7
+    };
+    enum class PlayMode
+    {
+        Normal = 0,
+        Loop = 1 << 0,
+        RemoveAtDistance = 1 << 2,
+        MayComeLate = 1 << 10,
+        LoopMayComeLate = Loop | MayComeLate,
+        LoopRemoveAtDistance = Loop | RemoveAtDistance
+    };
+    inline int operator&(PlayMode a, PlayMode b)
+    {
+        return static_cast<int>(a) & static_cast<int>(b);
+    }
     enum class MusicType
     {
         Normal,
@@ -139,7 +169,8 @@ namespace MWSound
         bool isInitialized() const { return true; }
         bool isStreamPlaying(const Stream* s) const { return s->mPlaying; }
         void finishStream(Stream* s) { s->mPlaying = false; }
-        void finishSound(Stream*) {}
+        void finishSound(Stream* s) { s->mPlaying = false; }
+        bool isSoundPlaying(const Stream* s) const { return s->mPlaying; }
         void updateStream(Stream*) {}
         float getStreamLoudness(const Stream*) const { return 0.5f; }
     };
@@ -164,6 +195,20 @@ namespace MWSound
         SaySoundMap mSaySoundsQueue, mActiveSaySounds;
         std::map<const MWWorld::LiveCellRefBase*, int> mSilentSays;
         PendingSays<MWWorld::ConstPtr, VFS::Path::Normalized> mPendingSays;
+        struct SoundAsk
+        {
+            float mVolume;
+            float mPitch;
+            Type mType;
+            PlayMode mMode;
+            float mOffset;
+            std::optional<osg::Vec3f> mAt = std::nullopt;
+        };
+        PendingSounds<MWWorld::ConstPtr, std::string, SoundAsk> mPendingSounds;
+        void updatePendingSounds(float duration);
+#ifdef SFX
+#include "sfx-members.inc"
+#endif
         StreamPtr mMusic;
         MusicType mMusicType = MusicType::Normal;
         VFS::Path::Normalized mNextMusic, mMusicOnItsWay;
@@ -255,6 +300,9 @@ constexpr float sFrame = 0.05f;
 
 #ifndef MUSIC
 void MWSound::SoundManager::stopMusic() {}
+#endif
+#ifndef SFX
+void MWSound::SoundManager::updatePendingSounds(float) {}
 #endif
 
 int main()
@@ -434,6 +482,9 @@ int main()
     }
 #ifdef MUSIC
 #include "music.inc"
+#endif
+#ifdef SFX
+#include "sfx.inc"
 #endif
     if (sFailed)
         return 1;

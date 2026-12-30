@@ -5,7 +5,7 @@
 //         talks on to 80. B, beside A, stays below 70: at 70 he sends every vampire away and B's line would be over. Then B gives
 //         their own potion and has the whole conversation, to 80.
 //   1286. A is sent after Merta (VA_VampCountess 20), B is not (no such quest). A kills her, B strikes nothing. A has 40. B sees her
-//         dead, leaves the party and the tomb, is sent after her too, comes back, and she stands there: B kills her and has 40.
+//         dead, leaves the party and the tomb, is sent after her too, comes back, and she stands there within five minutes: B kills her and has 40.
 // Sinyaramen asks nobody for their clan: one clan (Berne, Merta's enemies) does for both beats.
 // SEAMS (logged): the clan by StartScript Vampire_Berne_PC, every stage before the checks (quest:), the two potions (give:), his topic (topic:),
 // toughen, hitn: blows, the trips (PositionCell).
@@ -24,7 +24,7 @@ import { verdicts } from './_verdicts.mjs';
 export const managedPeer = true;
 export const serverEnv = scriptClassesEnv;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 10 * 60_000;
+export const timeoutMs = 16 * 60_000;
 export const HIGH_ELF = 'sinyaramen', POTION = 'p_sinyaramen_unique', INN = 'Sadrith Mora, Gateway Inn';
 /** His greeting for a vampire with the potion, the answer that hands it over (70), and the topic that goes on (80). */
 export const SAYS = { greets: '305311403560112764', choice: 1, gives: '6827178201292127974', topic: 'killed by your kind', goesOn: '2749711022211083083' };
@@ -86,7 +86,11 @@ export default async function run(ctx) {
       await stageByHook(ctx, b, 'va_vampcountess', 20, 'now B is sent after her');
       await ctx.sleep(8_000); // the server's 2 s pass takes the death back once B is out of the place
       await jump(ctx, b, HIGH_ELF, TOMB, AT.b, 'the second way to the tomb is not played');
-      await b.waitFor(standingExpr(MERTA), 60_000, `B lost ${MERTA} to A's kill (or she had drawn B into the fight: see phase.fork "members" in the server log)`);
+      // She attacks on sight, so she died in the shared world, beside B in A's party: for B she comes back after two game hours,
+      // four minutes (finding 2450, worldstate.ts waitsForHim). r-s2128 (28 December) gave her 77 seconds.
+      const t0 = Date.now();
+      await b.waitFor(standingExpr(MERTA), 330_000, `B lost ${MERTA} to A's kill (or she had drawn B into the fight: see phase.fork "members" in the server log)`);
+      ctx.log(`  ${MERTA} stands again for B ${Math.round((Date.now() - t0) / 1000)} s after B was back`);
       assert.ok(await a.eval(deadOrGoneExpr(MERTA)), `${MERTA} stands again on A's screen: A's own kill was undone`);
       const k = await killUntil(ctx, b, MERTA, { dmg: 400, every: 1_500, budgetMs: 120_000 });
       assert.ok(k.n >= 0, `B never killed ${MERTA} (${k.how}${k.why ? `: ${k.why}` : ''})`);

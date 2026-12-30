@@ -24,10 +24,15 @@ with classes off, was tested on the server; `secondescort1463.test.ts` fails wit
 **Seen in a game** (24 December, 08:55 UTC, s2236 on 65b8c54f, WebGPU, classes on): at the first halt after 10 s, on by himself, within 63 units of the second place after 45 s, and 30
 written there. The release head: ____.
 
-**Left, not mended (OT3-3451, after Christmas):** once 30 is written he is back at the fort's gate, 4,744 units from the player, though his words still open. Seen once, in that run's last look; the cause is
-read in the code: at the second place his script says AiWander, which ends the escort, and `Escort.end` (`escort.ts`) keeps the place of an NPC only when the walk ended in another cell. The second
-place lies in his own, -22,17. The same is to be expected of any escort that ends in the outdoor cell where it began. By the retail file no step is lost: from stage 50 on his greeting gives the note
-wherever he stands. Stages 50 to 70 after such a walk have not been played.
+**He was back at his start (OT3-3451):** once 30 was written he stood at the fort's gate again, 4,744 units from the player, though his words still opened. Seen once, in that run's last look. At the second
+place his script says AiWander, which ends the escort, and `Escort.end` (`escort.ts`) kept the place of an NPC only when the walk had ended in another cell. The second place lies in his own, -22,17. By the
+retail file no step is lost: from stage 50 on his greeting gives the note wherever he stands. Stages 50 to 70 after such a walk have not been played.
+
+**Mend of that (January):** whoever is told to stop in the cell they come from, away from their post, stays there for the character they walked with, by the mark a quest's placing in the own cell has
+(finding 763). That holds for "wait here" as well. Within 64 units of the post nothing is kept, and a friend who only walked along has them back at the post once they leave. A walk that is broken off
+(logout, nobody near) is as it was: the wait has the last place.
+**To watch:** somebody dismissed at home is a copy of their own now and keeps one of the 16 places of the cell (`MAX_VARIANTS_PER_CELL`) while their character is near. In a crowd, look for `phase.variant_refused`
+in the server log. Test: `stopshere1463.test.ts`, results on OT3-3451. **Not played since.** Peer image (server).
 
 **Needs:** peer rebuild (Lua); server rebuild for its half.
 

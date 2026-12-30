@@ -176,6 +176,14 @@ keep their Lambert against the fixed normal (a lamp is close and the normal is a
 scatter with the lamp's direction (one more dot product per light; per-vertex, so cheap). Brightness then follows the
 view and the sun, not the editor's yaw or the storm's direction.
 
+
+**As written on 2026-12-25 (OT3-1320, `?evenlight=1`, off, not run):** not the scatter but what chimney smoke has since OT3-1296, a normal
+that points to the sky, worked out on the CPU for each draw (twelve multiplications), so no shader and no bake. Left out: flames and
+all else that is added to the picture but the steam of the five cave pools; `meshes/e/` and `meshes/w/` (their own white light);
+`meshes/l/` (the smoke of a lamp stands over its light, which a normal to the sky would turn away from). Indoors the place to look is
+Urshilaku, Astral Burial, from the door to Karma Burial (3093, 6393, 12801): the pools to the east (yaw 109, pitch 10; turned 268
+and 326 degrees) against those to the west (yaw 238, pitch 10; turned 40 and 97).
+
 ### GL3 (P2, mid and high): the Ghostfence sparkle past the grid
 
 SM5's card path (the plumes note) for `x\ex_gg_particles_01.nif`: instead of dropping the system in the paged copy,

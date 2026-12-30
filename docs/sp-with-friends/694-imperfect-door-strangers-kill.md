@@ -24,4 +24,5 @@ scripts). A full retail scan before and after: no difference but the new field. 
 Imperfect and the Dreugh had no story death already. questscan passes. Not run in a harness.
 
 **Note.** Finding 164's sweep called this door "no defect" because the sim peer reads the world's count. That holds with
-`scriptClasses` on. Live runs with it off, where the door reads the player's own count.
+`scriptClasses` on. Live runs with it off, where the door reads the player's own count. Since finding [2625](2625-struck-before-he-woke.md) the page
+runs the door with the classes on as well: a private kill never raised the world's count.

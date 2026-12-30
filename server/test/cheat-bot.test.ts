@@ -213,7 +213,9 @@ test('containers: puts of unheld, invented and bound items into merchant stock a
   await open(w.cheat, CHEST, []);
   assert.equal((await op(w.cheat, CHEST, 'take', 'arrow_iron', 9)).reason, 'gone', 'the honest player\'s stored arrows reached the cheat');
   // The looted 42 gold is real; the rest of the claims are not.
-  w.cheat.sendEvent('PlayerInventory', { items: [...START.cheat.filter((i) => i.id !== 'gold_001'), { id: 'gold_001', n: 142 }] });
+  // The page says which refusals it has heard, as every page does with its pack (refusalheard.ts).
+  const statesSeen = Math.max(...w.cheat.inbox.events.filter((e) => e.name === 'SelfItemStates').map((e) => (e.value as { seq: number }).seq));
+  w.cheat.sendEvent('PlayerInventory', { items: [...START.cheat.filter((i) => i.id !== 'gold_001'), { id: 'gold_001', n: 142 }], statesSeen });
   await new Promise((r) => setTimeout(r, 100));
   const have = await pack(w, w.cheatChar);
   assertNoGain(have, { gold_001: 42 });

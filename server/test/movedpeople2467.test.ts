@@ -210,3 +210,19 @@ for (const [group, people] of Object.entries(GROUPS)) {
     assert.deepEqual(bad, []);
   });
 }
+
+test('finding 2467: a healing that fails does not cost the login, and the next login heals', async (t) => {
+  const p = Object.values(GROUPS).flat().find((x) => x.who === 'Korst Wind-Eye')!, n = p.legs.length, leg = p.legs[n - 1]!, old = LIVE_RECORDS[p.who]![n - 1]!;
+  const w = await world(t), f = await w.join('Avis');
+  w.server.playerStore.update(f.charId, (d) => { d.facts = structuredClone(old); d.appearance = { name: f.name } as never; }, 'now');
+  f.c.close();
+  await w.stop();
+  const r = await world(t, w.dataDir), store = r.server.playerStore as unknown as { touchFacts?: unknown };
+  store.touchFacts = () => { delete store.touchFacts; throw new Error('test'); }; // once
+  const back = await r.join(f.name, true, leg[3]);
+  assert.equal(Object.hasOwn(store, 'touchFacts'), false, 'the healing was tried');
+  assert.deepEqual(Object.keys(own(r, back, p.ref)).sort(), Object.keys(old).sort(), 'the record is as it was');
+  back.c.close(); await settle(150);
+  const again = await r.join(f.name, true, leg[3]);
+  assert.equal(await settled(() => wrong(r, again, p, leg)), undefined);
+});

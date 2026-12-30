@@ -12,6 +12,20 @@ uniform float skyBlendingStart;
 uniform vec4 aerialHaze;
 uniform mat4 osg_ViewMatrixInverse;
 
+#include "lib/sky/horizon.glsl"
+
+// OT3-1225: where the surface is from the eye, in view space; the haze over it has the colour of the sky in that direction.
+vec3 fogLook = vec3(0.0);
+
+vec3 fogColour(float fogValue)
+{
+#if @useGLES
+    if (gl_Fog.density != 0.0 && fogValue > 0.0) // near land has no haze to colour
+        return airAlong(fogLook, osg_ViewMatrixInverse);
+#endif
+    return gl_Fog.color.xyz;
+}
+
 float aerialHazeFog(float fogValue, float dist, float worldZ)
 {
     if (aerialHaze.x <= 0.0)
@@ -40,7 +54,7 @@ vec4 applyFogAtDistZ(vec4 color, float euclideanDist, float linearDist, float fa
 #ifdef ADDITIVE_BLENDING
     color.xyz *= 1.0 - fogValue;
 #else
-    color.xyz = mix(color.xyz, gl_Fog.color.xyz, fogValue);
+    color.xyz = mix(color.xyz, fogColour(fogValue), fogValue);
 #endif
 
 #if @skyBlending
@@ -59,6 +73,7 @@ vec4 applyFogAtDistZ(vec4 color, float euclideanDist, float linearDist, float fa
 // The surface's view position gives its world height for the haze.
 vec4 applyFogAtDistView(vec4 color, float euclideanDist, float linearDist, float far, vec3 viewPos)
 {
+    fogLook = viewPos;
     return applyFogAtDistZ(color, euclideanDist, linearDist, far, (osg_ViewMatrixInverse * vec4(viewPos, 1.0)).z);
 }
 

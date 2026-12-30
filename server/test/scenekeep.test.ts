@@ -109,7 +109,8 @@ test('finding 1422: a mesh and its copy never share a draw callback of the recor
 test('finding 1321: whatever moves an epoch says what moved, or a kept draw is stale', { skip }, () => {
   const src = readFileSync(join(TOOL, '..', '..', 'wgpu_scene.cpp'), 'utf8').split('\n');
   const bare = src.flatMap((l, i) => /\+\+(I\.|mImpl->)?(recordEpoch|bindGroupEpoch|texGen)\b/.test(l)
-    && !src.slice(i - 2, i + 3).some((x) => /\bmoved\.(one|all)\(/.test(x)) ? [l.trim()] : []);
+    && !src.slice(i - 2, i + 3).some((x) => /\bmoved\.(one|all)\(|^\s*(I\.)?textureMoved\(/.test(x)) ? [l.trim()] : []);
+  assert.match(src.join('\n'), /void textureMoved\(const void\* id\)\s*\{\s*moved\.one\(id\);/, 'which says it first, then tells the new path (OT3-2587)');
   // releaseTex alone: its caller has put the views on the list purgeReleasedViews goes by, which names the groups.
   assert.equal(bare.length, 1, bare.join('\n'));
   assert.match(bare[0]!, /purgeReleasedViews/);

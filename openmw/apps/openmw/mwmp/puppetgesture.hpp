@@ -70,6 +70,11 @@ namespace MWMP
             return root;
         return shows ? root - first : 0.f;
     }
+    /// ...and what that took off on this axis: a place in the picture and this are a place among the keyframes (OT3-2571).
+    inline float rootTakenOff(float first, bool movesBody, bool shows)
+    {
+        return movesBody && shows ? first : 0.f;
+    }
 
     /// Counts how long a copy has been free to make one; true when it rolls the dice now.
     inline bool gestureDue(float& stood, bool may, float duration)

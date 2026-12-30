@@ -195,6 +195,19 @@ Build the tables from the same commit: with older ones it reports faults that ar
 one after another by the same characters, so a quest that another one shuts reads as "never": play it alone before you believe it. No walk, no escort, no
 collision and no script of the game is in it (the simulator is a stand-in).
 
+## Both in short pieces (`crowd-pieces.sh`, OT3-3050, OT3-3403)
+
+The two above take an hour and more in one go. `crowd-pieces.sh` cuts them into pieces of some minutes, each a run of its own, and keeps one table. A piece
+whose row is there is not played again. Besides the plain runs it plays two friends in one party (`--modes party`: what the server credits to the friend is
+theirs), the party switches of `[rules]` (`story`, `all`), and 24 and 40 people on whom the same quest sets the same man in the same second (finding 2580).
+
+```
+export OMW_MWDATA=<Data Files>
+bash bots/crowd-pieces.sh list
+../ci/capped.sh 4 -- bash bots/crowd-pieces.sh run crowd-200-live-1of12 /tmp/pieces
+bash bots/crowd-pieces.sh table /tmp/pieces
+```
+
 # Test companions
 
 `soak.ts` proves the server survives load. `companion-bots.ts` gives you players to

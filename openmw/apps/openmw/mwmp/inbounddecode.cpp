@@ -3,6 +3,7 @@
 // OT3-745: the inbound frame decode, moved here verbatim from NetManager::pumpInboundToLua so it
 // links without the engine (apps/mwmp_fuzz fuzzes it). Keep this file free of engine includes.
 #include "inbounddecode.hpp"
+#include "stride.hpp"
 
 #include <cstddef>
 #include <cstring>
@@ -161,7 +162,7 @@ namespace MWMP
             // LSER array of flat number-tables (PROTOCOL.md); yaw/pitch dequantized back to
             // radians, animVel to 0..2. Envelope-seq stale-drop for the movement family.
             const uint32_t seq = readLE<uint32_t>(p + 2);
-            if (seq <= lastMoveSeqIn)
+            if (isStaleSeq(seq, lastMoveSeqIn))
                 return InboundResult::Stale;
             lastMoveSeqIn = seq;
             if (frame.size() < 7)
@@ -204,7 +205,7 @@ namespace MWMP
             // ONE MP_ActorMoveBatch: an LSER array of {ref=<RefNum>, x,y,z,yaw,pitch,
             // flags,animVel}. The ref travels as userdata so Lua gets a resolvable object.
             const uint32_t seq = readLE<uint32_t>(p + 2);
-            if (seq <= lastMoveSeqIn)
+            if (isStaleSeq(seq, lastMoveSeqIn))
                 return InboundResult::Stale;
             lastMoveSeqIn = seq;
             if (frame.size() < 11)
@@ -241,7 +242,10 @@ namespace MWMP
                 lserKV(body, "yaw", readLE<uint16_t>(pose + 12) * (2.0 * sPi / 65536.0));
                 lserKV(body, "pitch", pose[14] / 255.0 * sPi - sPi / 2.0);
                 lserKV(body, "flags", pose[15]);
-                lserKV(body, "animVel", pose[16] / 127.5);
+                if (const float stride = strideOf(pose[17], pose[16]); stride >= 0.f)
+                    lserKV(body, "stride", stride); // OT3-3165: byte 16 is no speed then
+                else
+                    lserKV(body, "animVel", pose[16] / 127.5);
                 if (pose[17] & sPoseStamped)
                     lserKV(body, "st", readLE<uint16_t>(pose + 18)); // sample time, ms mod 65536
                 body.push_back(0x4); // TABLE_END (entry)
@@ -257,7 +261,7 @@ namespace MWMP
             // The client's own authoritative pose; reconciliation hangs off lastInputSeq.
             // Stale-drop shares the movement-family cursor like every lossy type.
             const uint32_t seq = readLE<uint32_t>(p + 2);
-            if (seq <= lastMoveSeqIn)
+            if (isStaleSeq(seq, lastMoveSeqIn))
                 return InboundResult::Stale;
             lastMoveSeqIn = seq;
             if (frame.size() < 7)

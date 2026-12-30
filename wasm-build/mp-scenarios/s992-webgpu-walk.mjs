@@ -103,6 +103,7 @@ import { frameSummary } from '../renderer-ab.mjs';
 import { SERVER_RULES, poseCheck, restHoursTo } from '../look-ab.mjs';
 import { pinViewDistance, poseNow, reachPose, setupCamera, snapToSpot, viewDistNow } from './_fixedpose.mjs';
 import { awaitSky } from './_webgpuab.mjs';
+import { lookIntoBlack, withProbe } from './_blackprobe.mjs';
 import { SKY_ARRIVE_S } from '../webgpu-accept-sky.mjs';
 import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
 import { CLEAR, GPU_COUNTERS_RE, HIDE_PAGE_NOTES, NIGHT_HOUR, PLACES, SPOTS, VIEWS, WALK_REGIONS, contactSheet, dropVerdict,
@@ -126,6 +127,8 @@ const WEATHER_ON = process.env.S992_WEATHER !== '0';
 // Empty: the page as shipped.
 const RAW_Q = (process.env.S992_QUERY ?? '').trim().replace(/^[?&]+/, '');
 export const QUERY = RAW_Q ? `&${RAW_Q}` : '';
+// S992_BLACKPROBE=1: a WebGL2 picture with black land is looked into on the spot, draw by draw (wasm-build/black-probe.mjs).
+const BLACK_PROBE = process.env.S992_BLACKPROBE === '1';
 const PURSE = 200;
 const CONVERGE_EPS = 64; // units: puppet steering + render delay + 2 Hz mirrors (s10 uses 48 on the flat)
 
@@ -339,8 +342,9 @@ export default async function run(ctx) {
     + `${SPOT_SETTLE_S} s settle + ${SAMPLE_S} s sample a view${mode ? `; frames dropped > ${MAX_DROP * 100}% fail` : ''}`);
 
   const chromeArgs = UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [];
-  const a = await ctx.launchClient('walk-a', QUERY, { ...BOOT, chromeArgs });
-  const b = await ctx.launchClient('walk-b', QUERY, { ...BOOT, chromeArgs });
+  const boot = BLACK_PROBE && !mode ? withProbe({ ...BOOT, chromeArgs }) : { ...BOOT, chromeArgs };
+  const a = await ctx.launchClient('walk-a', QUERY, boot);
+  const b = await ctx.launchClient('walk-b', QUERY, boot);
   const both = [a, b];
   const failures = [];
   const shots = [];
@@ -384,6 +388,7 @@ export default async function run(ctx) {
     // OT3-811: 0ed264dd's WebGL2 walk drew a stretch of land pure black at the Balmora street spot
     // (1% of the frame), the same shape s989 drew there at noon; the WebGPU walk drew it lit.
     const black = blackLand(shotImg);
+    if (black.black && BLACK_PROBE && !mode) await lookIntoBlack(ctx, c, v.name, join(OUT, `${renderer}-${v.name}-black.json`), readFileSync(png));
     const magenta = warningMagenta(shotImg);
     const s = JSON.parse(await c.evalAsync(SAMPLE(SAMPLE_S * 1000)));
     const frame = frameSummary(s.d);
@@ -557,6 +562,12 @@ export default async function run(ctx) {
     });
     await ctx.sleep(3000);
     await shoot('balmora-street');
+
+    // OT3-1526: a piece of the map is drawn once (three times with ?mapdraw=4); more only while something is missing in it.
+    for (const c of both) {
+      const m = JSON.parse((await c.eval('JSON.stringify(globalThis.__omwLocalMap || null)')) || 'null');
+      ctx.log(`  ${c.name}: ${m ? `${m.segments} pieces of the map, drawn ${m.draws} times (${(m.draws / m.segments).toFixed(2)} each)` : 'no count of the map (__omwLocalMap: test builds only)'}`);
+    }
 
     // The WebGPU pass: the whole walk's console, and the renderer decision once more.
     if (mode) {

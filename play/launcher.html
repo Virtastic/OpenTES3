@@ -287,6 +287,9 @@
       <button id="ch-safe-no" class="btn btn-ghost" type="button">Dismiss</button>
     </div>
   </div>
+  <!-- OT3-3070: for players who cannot bear flashes. One choice for both games, kept in this browser; the game page reads it at
+       its start (index.html omwFlashLine). autocomplete=off: a reloaded page shows what is kept, not what stood here. -->
+  <label class="mw-check sp-safe-row"><input type="checkbox" id="ch-flash" autocomplete="off" checked> Flash the screen red when I am hit</label>
   <p class="note muted" id="ch-separate">Characters are separate: a Morrowind character never appears online, and an online one never appears here.</p>
 </main>
 
@@ -360,12 +363,13 @@
   <div class="modal mw-window">
     <h3 class="mw-window-title" id="sv-title">Your saves</h3>
     <button class="m-close" id="sv-close" type="button" aria-label="Close">&times;</button>
-    <p>Saves live in this browser only. Download them to keep a copy or move them to another browser.
+    <p>Saves live in this browser only. Download them to keep a copy or move them to another browser:
+       the import takes single saves and the whole .zip.
        Close any open game tab before importing.</p>
     <div id="sv-groups"></div>
     <div class="sv-acts">
       <button id="sv-all" class="btn btn-ghost" type="button">Download all (.zip)</button>
-      <input id="sv-file" class="mw-sr" type="file" accept=".omwsave" multiple aria-label="Import a save">
+      <input id="sv-file" class="mw-sr" type="file" accept=".omwsave,.zip" multiple aria-label="Import a save">
       <label class="btn btn-ghost" for="sv-file">Import a save</label>
     </div>
     <!-- OT3-1063: players moving from the old site (its /export-save page) import here. -->
@@ -1071,7 +1075,8 @@
    if (err){
      // The front door owns the one error map (server/web/play.js, the sign-in page at /play):
      // say it there. Not "/": that is the chooser now (OT3-293).
-     location.replace('/play#mperror=' + err[1]);
+     // Whole: how long to wait, which other sign-in and when a ban ends stand behind the code (finding 2830).
+     location.replace('/play' + h);
      return;
    }
    const tk = /[#&]mpticket=([^&]+)/.exec(h);
@@ -1193,7 +1198,11 @@
    }
    function remember(choice){ try { localStorage.setItem(LAST, choice); } catch(e){} }
    function recall(){ var v = null; try { v = localStorage.getItem(LAST); } catch(e){} return v === 'sp' || v === 'online' ? v : null; }
-   return { singleUrl: singleUrl, deepLink: deepLink, deepSafe: deepSafe, hostedOption: hostedOption, worldStatus: worldStatus,
+   // OT3-3070: the red flash of a blow. Without a choice of the player's own it is on, but for a computer that asks for less motion.
+   var FLASH = 'opentes3.hitFlash';
+   function flashOn(reduced){ var v = null; try { v = localStorage.getItem(FLASH); } catch(e){} return v === '0' || v === '1' ? v === '1' : !reduced; }
+   function keepFlash(on){ try { localStorage.setItem(FLASH, on ? '1' : '0'); } catch(e){} }
+   return { flashOn: flashOn, keepFlash: keepFlash, singleUrl: singleUrl, deepLink: deepLink, deepSafe: deepSafe, hostedOption: hostedOption, worldStatus: worldStatus,
             singlePlayerOn: singlePlayerOn, remember: remember, recall: recall, withSafe: withSafe, keepRenderer: keepRenderer,
             papers: papers };
  })();
@@ -1265,6 +1274,16 @@
      renderSource();
      $('sp-title').focus();
    }
+
+   // OT3-3070. The box always says what the game will do: a browser that keeps nothing puts the tick back.
+   const flash = $('ch-flash'), showFlash = () => {
+     let reduced = false;
+     try { reduced = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch(e){}
+     flash.checked = C.flashOn(reduced);
+   };
+   flash.addEventListener('change', () => { C.keepFlash(flash.checked); showFlash(); });
+   addEventListener('pageshow', showFlash); // back from the game, or changed in another tab
+   showFlash();
 
    $('card-sp').addEventListener('click', showSource);
    $('card-online').addEventListener('click', goOnline);
@@ -1442,19 +1461,27 @@
      const list = Array.from(e.target.files || []);
      e.target.value = '';
      const done = [], bad = [];
+     let here = 0;
      for (const f of list) {
-       let r;
-       try { r = await S.importSave(await f.arrayBuffer(), f.name); } catch(err){ r = { ok: false, why: String(err && err.message || err) }; }
-       if (r.ok) done.push(f.name + ' → ' + S.sourceLabel(r.source) + (r.key.endsWith('/' + f.name) ? '' : ' (renamed: ' + r.key.slice(r.key.lastIndexOf('/') + 1) + ')'));
-       else bad.push(f.name + ': ' + r.why);
+       let inside;
+       try { inside = await S.savesIn(f); } catch(err){ inside = { ok: false, why: String(err && err.message || err) }; }
+       if (!inside.ok) { bad.push(f.name + ': ' + inside.why); continue; }
+       for (const v of inside.saves) {
+         let r;
+         try { r = await S.importSave(await v.bytes(), v.name, undefined, v); } catch(err){ r = { ok: false, why: String(err && err.message || err) }; }
+         if (r.ok) done.push(v.name + ' → ' + S.sourceLabel(r.source) + (r.key.endsWith('/' + v.name) ? '' : ' (renamed: ' + r.key.slice(r.key.lastIndexOf('/') + 1) + ')'));
+         else if (r.already && inside.saves.length > 1) here++;
+         else bad.push(v.name + ': ' + r.why);
+       }
      }
-     let msg = (done.length ? 'Imported ' + done.join('; ') + '. ' : '') + (bad.length ? 'Refused ' + bad.join('; ') + '.' : '');
+     let msg = (done.length ? 'Imported ' + (done.length > 5 ? done.length + ' saves' : done.join('; ')) + '. ' : '')
+       + (here ? here + ' of them ' + (here === 1 ? 'was' : 'were') + ' here already. ' : '') + (bad.length ? 'Refused ' + bad.join('; ') + '.' : '');
      if (done.length) {
        const p = await S.askPersist();
        if (p.persisted === true) msg += ' This browser will keep your saves.';
        else if (p.persisted === false) msg += ' This browser may clear its storage when space runs low; keep a downloaded copy.';
      }
-     say(msg, bad.length && !done.length ? 'err' : 'ok');
+     say(msg, bad.length && !done.length && !here ? 'err' : 'ok');
      render();
    });
  })();

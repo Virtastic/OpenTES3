@@ -497,7 +497,8 @@ namespace MWWorld
             if (effect == nullptr)
                 continue;
             const MWMP::CosmeticHitPlan plan = MWMP::cosmeticHitPlan(info.mData.mRange, info.mData.mArea, onActor);
-            if (plan.hitOnTarget)
+            if (plan.hitOnTarget // OT3-3667: once, though the simulator says it as well
+                && MWMP::flashDue(target.getCellRef().getRefNum(), effect->mId.serializeText(), false))
                 MWMechanics::playEffects(target, *effect, true);
             if (plan.spawnArea)
             {
@@ -877,6 +878,7 @@ namespace MWWorld
             auto* projectile = mPhysics->getProjectile(magicBoltState.mProjectileId);
 
             const auto pos = projectile->getSimulationPosition();
+            mRendering->boltMoved(magicBoltState.mNode->getPosition(), pos); // OT3-1207: friends' bolts too
             magicBoltState.mNode->setPosition(pos);
             for (const auto& sound : magicBoltState.mSounds)
                 sound->setPosition(pos);

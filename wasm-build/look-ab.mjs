@@ -171,6 +171,15 @@ export const VIEWS = {
   'fp-wall-longsword': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { item: 'iron longsword', stance: 'weapon' }, what: 'first person at a house wall, an iron longsword drawn (OT3-1185)' },
   'fp-wall-hands': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { stance: 'spell' }, what: 'first person at a house wall, bare hands raised to cast (OT3-1185)' },
   'fp-back-claymore': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'iron claymore', stance: 'weapon' }, what: 'the claymore pose 200 units back from the wall: the control, alike before and after (OT3-1185)' },
+  // OT3-2612: one weapon of each other class at the same place, and an enchanted one: a round haft, a head with real
+  // edges, a wrapped grip, a blade.
+  'fp-back-longsword': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'iron longsword', stance: 'weapon' }, what: 'first person, an iron longsword drawn: the grip and the guard (OT3-2612)' },
+  'fp-back-mace': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'iron mace', stance: 'weapon' }, what: 'first person, an iron mace drawn: the round haft, the flanges stay sharp (OT3-2612)' },
+  'fp-back-axe': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'iron battle axe', stance: 'weapon' }, what: 'first person, an iron battle axe drawn: the haft round, the blade flat (OT3-2612)' },
+  'fp-back-spear': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'iron spear', stance: 'weapon' }, what: 'first person, an iron spear drawn: the shaft against the wall (OT3-2612)' },
+  'fp-back-staff': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'steel staff', stance: 'weapon' }, what: 'first person, a steel staff drawn: the shaft and its head (OT3-2612)' },
+  'fp-back-dagger': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'iron dagger', stance: 'weapon' }, what: 'first person, an iron dagger drawn, the closest to the eye (OT3-2612)' },
+  'fp-back-flamesword': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'iron flamesword', stance: 'weapon' }, what: 'first person, an Iron Flamesword drawn: the glow lies on the finer mesh without a gap (OT3-2612)' },
   // OT3-1199: glass armour up close at noon (the class glass-armour, the NIF sphere map x2.5 of
   // OT3-1313), laid on the street 90-110 u ahead and looked down onto. `place`: [record, ahead (u),
   // side (u, + = right), z rotation (deg)] relative to the read-back pose.
@@ -410,6 +419,9 @@ export const TICKETS = [
       // page: the same draws, the trees' leaf clumps shade as rounded canopies. The look is for the
       // maintainer to judge before the default changes.
       { name: 'high-meshfoliage1', tier: 'high', params: { meshfoliage: 1, glcount: 1 }, against: 'high-meshalpha1' },
+      // OT3-1123: smooth normals ON (?meshsmooth=1; off by default): the same draws, and hardly a change
+      // to see (1.8% of the placed objects, at rr-colony the doors): a check that nothing else moved.
+      { name: 'high-meshsmooth1', tier: 'high', params: { meshsmooth: 1, glcount: 1 }, against: 'high-meshalpha1' },
     ],
   },
   {
@@ -424,6 +436,18 @@ export const TICKETS = [
     variants: [
       { name: 'high-vmdepth0', tier: 'high', params: { vmdepth: 0 } },
       { name: 'high-vmdepth1', tier: 'high', params: { vmdepth: 1 } },
+    ],
+  },
+  {
+    // OT3-2612: the weapon in one's own hands with real edges and round hafts, off by default. Before =
+    // ?weaponclose=0, after = ?weaponclose=1, both written out: boots of their own. For the person: the
+    // silhouette of haft and grip round, no faceted grip, no blade that lost its bevel, no stain in the
+    // shading, no gap at a collar. A friend's weapon stays the file's mesh (not in these pictures).
+    id: 'OT3-2612', what: "the weapon in one's own hands with a finer shape (before ?weaponclose=0 / after ?weaponclose=1)",
+    weather: 'clear', views: ['fp-back-claymore', 'fp-back-longsword', 'fp-back-mace', 'fp-back-axe', 'fp-back-spear', 'fp-back-staff', 'fp-back-dagger', 'fp-back-flamesword'],
+    variants: [
+      { name: 'high-weaponclose0', tier: 'high', params: { weaponclose: 0 } },
+      { name: 'high-weaponclose1', tier: 'high', params: { weaponclose: 1 } },
     ],
   },
   {
@@ -469,20 +493,21 @@ export const TICKETS = [
   {
     // OT3-1199 and siblings (OT3-1227, 1243, 1261, 1290, 1299, 1313): PBR-lite materials, the
     // performance record the per-tier budget asks for (opentes3-work/perf-budget.md: frame p50/p95
-    // per view, off against on, same bake). Base = the default page (PBR-lite off by default);
-    // on = ?pbr=1 at the tier's defaults (high: everything incl. the ambient specular of OT3-1208;
-    // mid: the cheap subset), and high without the hemisphere (?pbrambient=0) for its own cost.
+    // per view, off against on, same bake). Base = the default page, which has them on for high (everything
+    // incl. the ambient specular of OT3-1208) and mid (the cheap subset) since 2026-12-10; off = ?pbr=0 (until
+    // January this pair was ?pbr=1 against the default: a page against itself), and high without the
+    // hemisphere (?pbrambient=0) for its own cost.
     // Views at noon, clear: Balmora's street and glass armour up close (a Dwemer ruin, Arkngthand:
     // half metal, grit floor, is s1280's: DRAWUP_PLACES=arkngthand DRAWUP_QUERY=&pbr=1, since s990
     // poses exterior spots only on this line). The 'on' boots fail on a shader error; the look is the maintainer's call.
-    id: 'OT3-1199', what: 'PBR-lite materials (?pbr=1) against the default page: frame time and the look at noon',
+    id: 'OT3-1199', what: 'PBR-lite materials (the default page) against ?pbr=0: frame time and the look at noon',
     weather: 'clear', views: ['balmora-street', 'glass-closeup'],
     variants: [
       { name: 'high-base', tier: 'high', params: {} },
-      { name: 'high-pbr1', tier: 'high', params: { pbr: 1 }, asserts: ['shaders'] },
+      { name: 'high-pbr0', tier: 'high', params: { pbr: 0 }, asserts: ['shaders'] },
       { name: 'high-pbr1-noambient', tier: 'high', params: { pbr: 1, pbrambient: 0 }, asserts: ['shaders'] },
       { name: 'mid-base', tier: 'mid', params: {} },
-      { name: 'mid-pbr1', tier: 'mid', params: { pbr: 1 }, asserts: ['shaders'] },
+      { name: 'mid-pbr0', tier: 'mid', params: { pbr: 0 }, asserts: ['shaders'] },
     ],
   },
   {
@@ -670,11 +695,15 @@ export const SETTING_OF = {
   meshrepair: ['Models', 'mesh repair', (v) => (Number(v) === 1 ? 'true' : 'false')],
   // OT3-1131: foliage normals on flora leaf clumps (off by default; ?meshfoliage=1 is the after).
   meshfoliage: ['Models', 'mesh foliage normals', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1123: smooth normals (off by default; ?meshsmooth=1 is the after).
+  meshsmooth: ['Models', 'mesh smooth normals', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-2612: the weapon in one's own hands (off by default, and then the page writes nothing).
+  weaponclose: ['Models', 'weapon close up', (v) => (Number(v) === 1 ? 'true' : '(absent)')],
   // OT3-1185: ?vmdepth=0 draws the first-person arms in the world's depth (the old look), 1 writes the default.
   vmdepth: ['Camera', 'web viewmodel depth', (v) => (Number(v) === 1 ? 'true' : 'false')],
   // OT3-1157: generated normal maps (off by default, nothing written); ?gennormals=1|2 writes the level.
   gennormals: ['Shaders', 'web generated normal maps', (v) => (['1', '2'].includes(String(v)) ? String(v) : '(absent)')],
-  // OT3-1199: PBR-lite (off by default, nothing written); ?pbr=1 writes it and its parts.
+  // OT3-1199: PBR-lite (on for mid and high); ?pbr=0 writes nothing, ?pbr=1 it and its parts.
   pbr: ['Shaders', 'pbr lite', (v) => (Number(v) === 1 ? 'true' : '(absent)')],
   pbrambient: ['Shaders', 'pbr ambient specular', (v) => (Number(v) === 1 ? 'true' : 'false')],
   wet: ['Shaders', 'pbr wetness', (v) => (Number(v) === 1 ? 'true' : 'false')],
@@ -918,7 +947,7 @@ export const SHADER_ERROR_RE = /glCompileShader\b.*FAILED|glLinkProgram\b.*FAILE
 /** OT3-1131: a NIF that failed to load (the engine draws marker_error instead), a mesh fix list
  *  that did not parse, or fix-list entries that did not match their file (scenemanager.cpp,
  *  niffilemanager.cpp, nif/exception.hpp). */
-export const NIF_ERROR_RE = /NIFFile Error|Failed to load '[^']*\.nif'|Mesh fix list \S+ ignored|Mesh fixes \S+: \d+ applied, \d+ did not match|hash differs \(file is/i;
+export const NIF_ERROR_RE = /NIFFile Error|Failed to load '[^']*\.nif'|Mesh fix list \S+ ignored|Mesh fixes .+?: \d+ applied, \d+ did not match|hash differs \(file is/i;
 export function nifErrors(lines) {
   const out = [];
   for (const raw of lines ?? []) {

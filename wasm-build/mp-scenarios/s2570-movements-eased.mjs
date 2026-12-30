@@ -14,6 +14,9 @@
 // fault. NOT judged: whether it looks better.
 // Out, in wasm-build/harness-out/s2570/: index.html (the page to show), <scene>-<off|on>.webm, stills, index.json.
 //
+// S2570_LOOK=legturn films ?legturn=1 instead (OT3-3787): one scene, the friend runs at an angle; out in
+// harness-out/s2570-legturn/.
+//
 //   MEASURE_ON=1 HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS="s2570" ENGINE_TAG=... PEER_TAG=... \
 //     bash ci/jenkins/run-harness.sh        S2570_RENDERER=webgl2 films on WebGL2 (HARNESS_RENDERER=webgl2)
 // The switch is the page's; the engine needs a1d32e3ea (without it the reading of the GPU's time fails faultLines).
@@ -29,10 +32,12 @@ import { forceWeather, pinHour, pinViewDistance, poseNow, setupCamera, snapToSpo
 import { awaitSky } from './_webgpuab.mjs';
 import { SERVER_RULES, SHADER_ERROR_RE, angleDiff, faceCommand, shaderErrors } from '../look-ab.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
-import { LINE, MARK, REGION, SCENES, STRIP, TAKES, WEAPONS, actScript, clipName, filmScript, motionSheet, stillName } from '../motion-looks.mjs';
+import { LOOKS, MARK, REGION, STRIP, WEAPONS, actScript, clipName, filmScript, motionSheet, stillName } from '../motion-looks.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const OUT = join(ROOT, 'wasm-build', 'harness-out', 's2570');
+const LOOK_NAME = process.env.S2570_LOOK || 'animblend', LOOK = LOOKS[LOOK_NAME];
+if (!LOOK) throw new Error(`S2570_LOOK=${LOOK_NAME}: one of ${Object.keys(LOOKS).join(', ')}`);
+const OUT = join(ROOT, 'wasm-build', 'harness-out', LOOK_NAME === 'animblend' ? 's2570' : `s2570-${LOOK_NAME}`);
 const RENDERER = process.env.S2570_RENDERER === 'webgl2' ? 'webgl2' : 'webgpu';
 export const windowSize = process.env.MEASURE_WINDOW || '1280,720';
 export const managedPeer = true;
@@ -42,11 +47,11 @@ export const serverRules = SERVER_RULES;
 
 const READ_CFG = "(function(){try{var fs=(typeof FS!=='undefined')?FS:(window.Module&&Module.FS);return fs?fs.readFile('/settings.cfg',{encoding:'utf8'}):''}catch(e){return ''}})()";
 
-/** On the mark, facing right, the sword worn and put away. */
-async function onMark(ctx, c) {
+/** On the mark, facing as the scene begins, the sword worn and put away. */
+async function onMark(ctx, c, mark) {
   await c.cmd('stance:none');
-  const at = await snapToSpot(ctx, c, MARK);
-  await c.cmd(faceCommand(at, MARK.yaw, MARK.pitch));
+  const at = await snapToSpot(ctx, c, mark);
+  await c.cmd(faceCommand(at, mark.yaw, mark.pitch));
   await c.cmd(`use:${WEAPONS[0]}`);
   await ctx.sleep(1500);
 }
@@ -69,14 +74,14 @@ const copyOf = (c, id) => c.eval(`JSON.stringify(JSON.parse(window.omw.state.pup
 async function film(ctx, camera, actor, scene, side) {
   const friend = scene.who === 'actor', who = friend ? actor : camera, problems = [];
   const id = String(await actor.eval('window.omw.state.playerId'));
-  await onMark(ctx, who);
+  await onMark(ctx, who, scene.from);
   if (friend) await atPose(ctx, camera, scene.view);
   else await snapToSpot(ctx, actor, { ...MARK, y: MARK.y + 600 }); // north of the mark, where these scenes never look
   if (scene.third) await camera.cmd('cam:3p');
   const view = scene.third ? 'ThirdPerson' : 'FirstPerson';
   await until(ctx, `the camera in ${view}`, async () => (await camMode(camera)) === view);
   await until(ctx, `${WEAPONS[0]} worn`, async () => String(await who.eval('window.omw.state.equippedIds||""')).includes(WEAPONS[0]));
-  const near = (q) => q && Math.hypot(q.x - MARK.x, q.y - MARK.y) < 60;
+  const near = (q) => q && Math.hypot(q.x - scene.from.x, q.y - scene.from.y) < 60;
   const before = friend ? await until(ctx, 'the mover on the mark in the camera\'s world', async () => { const q = await copyOf(camera, id); return near(q) && q; }, 40_000) : null;
   const p = await until(ctx, 'the one who acts on the mark', async () => { const q = await poseNow(who).catch(() => null); return near(q) && q; });
   let far = 0, off = 360, broke = null, over = false;
@@ -109,12 +114,12 @@ async function film(ctx, camera, actor, scene, side) {
   if (scene.acts.some(([, a]) => a.startsWith('walk:')) && far < 60) problems.push(`nobody walked (${Math.round(far)} units)`);
   if (scene.turnsTo && off > 3) problems.push(`the turn to ${scene.turnsTo} degrees ended ${Math.round(off)} short`);
   const drawn = stances.indexOf('weapon');
-  if (drawn < 0 || !stances.slice(drawn).some((x) => x !== 'weapon')) problems.push(`drawn and put away not seen (${stances.join(', ') || 'no stance'})`);
+  if (!scene.unarmed && (drawn < 0 || !stances.slice(drawn).some((x) => x !== 'weapon'))) problems.push(`drawn and put away not seen (${stances.join(', ') || 'no stance'})`);
   if (scene.ends) {
     const worn = String(await who.eval('window.omw.state.equippedIds||""'));
     if (!worn.includes(scene.ends)) problems.push(`after the weapon changes ${worn || 'nothing'} is worn, not ${scene.ends}`);
   }
-  if (friend) {
+  if (friend && !scene.unarmed) {
     const at = copies.findIndex((q) => q.stance === 1);
     if (at < 0 || !copies.slice(at).some((q) => q.stance === 0)) problems.push('the camera\'s copy of the mover never drew and put away');
     if (!copies.some((q) => q.jumps > before.jumps)) problems.push('the camera\'s copy of the mover never jumped');
@@ -132,14 +137,14 @@ export default async function run(ctx) {
   const shots = {}, failures = [];
   const actor = await bootClient(ctx, RENDERER, 'mover');
   await arm(ctx, actor);
-  for (const [n, take] of TAKES.entries()) {
+  for (const [n, take] of LOOK.takes.entries()) {
     let c = null;
     const bad = (what) => { failures.push(`${take.side}: ${what}`); ctx.log(`  PROBLEM ${take.side}: ${what}`); };
     try {
       c = await bootClient(ctx, RENDERER, `camera${n + 1}`, take.query);
       await c.eval(HIDE_PAGE_NOTES);
-      const has = String(await c.eval(READ_CFG).catch(() => '')).split('\n').includes(LINE);
-      if (has !== (take.side === 'on')) bad(`settings.cfg ${has ? 'has' : 'lacks'} "${LINE}"`);
+      const has = String(await c.eval(READ_CFG).catch(() => '')).split('\n').includes(LOOK.line);
+      if (has !== (take.side === 'on')) bad(`settings.cfg ${has ? 'has' : 'lacks'} "${LOOK.line}"`);
       const clock = await pinHour(ctx, c, 12);
       if (clock.problem) bad(clock.problem);
       await setupCamera(ctx, c); // beside Fargoth: its script lines run on him
@@ -149,7 +154,7 @@ export default async function run(ctx) {
       await arm(ctx, c);
       const sky = await awaitSky(ctx, c, 0);
       if (!sky.arrived) ctx.log(`  ${c.name}: the clear sky had not come after ${sky.waitedS} s`);
-      for (const s of SCENES) {
+      for (const s of LOOK.scenes) {
         try {
           const shot = await film(ctx, c, actor, s, take.side);
           (shots[s.name] ??= {})[take.side] = shot;
@@ -161,7 +166,7 @@ export default async function run(ctx) {
       for (const l of c.luaErrors().slice(0, 3)) bad(`Lua: ${l.slice(0, 200)}`);
     } catch (e) { bad(errMsg(e)); } finally { await c?.close?.(); }
     writeFileSync(join(OUT, 'index.json'), JSON.stringify({ renderer: RENDERER, shots, failures }, null, 1) + '\n');
-    writeFileSync(join(OUT, 'index.html'), motionSheet(shots, RENDERER));
+    writeFileSync(join(OUT, 'index.html'), motionSheet(shots, RENDERER, LOOK));
   }
   for (const l of actor.luaErrors().slice(0, 3)) failures.push(`mover: Lua: ${l.slice(0, 200)}`);
   const refused = srvLines(ctx, /conn\.move_refused/, 5);

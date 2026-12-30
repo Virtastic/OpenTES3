@@ -29,6 +29,8 @@
 //
 // Output: <out>/<hash>.<stage>.wgsl, its <hash>.<stage>.wgsl.reflect sidecar (the WG5 <-> WG6
 // contract, scene_logic parseReflection) and manifest.json (modules, programs, download cost).
+// What the engine ships is wgsl/pack beside it (wgsl-pack.mjs, OT3-1865): the modules in one file, each different
+// line once, with fallback.idx and content.hash.
 // A vertex module that outputs the water clip distance (passClipDist) also gets
 // <hash>.vert.clip.wgsl + .reflect, its hardware clip-distances variant (OT3-250, WG8:
 // wgsl-prep.mjs clipDistancesVariant), validated by naga like the base module.
@@ -47,6 +49,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { availableParallelism, tmpdir } from 'node:os';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import { clipDistancesReflect, clipDistancesVariant, declaredVaryings, needsClipFlip, pairLocations, prepareForWgsl, reflectText } from './wgsl-prep.mjs';
+import { clearPack, writePack } from './wgsl-pack.mjs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -66,6 +69,7 @@ export const UPSTREAM_OMWFX_DIR = join(ROOT, 'openmw', 'files', 'data', 'shaders
 export const DEFAULT_CORPUS = join(HERE, 'wgsl', 'corpus.json');
 export const DEFAULT_HOST_CORPUS = join(HERE, 'wgsl', 'corpus.host.json'); // permutations.mjs
 export const DEFAULT_OUT = join(HERE, 'wgsl', 'out');
+export const DEFAULT_PACK = join(HERE, 'wgsl', 'pack');
 export const TOOLS_DIR = join(HERE, '.tools');
 
 // Scene shader templates the web build never requests, so a walk cannot cover them. Anything
@@ -258,6 +262,18 @@ export function withReturnAfterDiscard(wgsl) {
   return wgsl.replace(/^fn [^\n]*\) -> ([^\n{]+) \{\n(?:(?!\})[^\n]*\n)*?[ \t]*discard;\n(?=\})/gm, (m, type) => `${m}return ${type}();\n`);
 }
 
+// OT3-2593: WGSL promises two shaders the same position for the same vertex only when both mark it @invariant AND compute it
+// by the same data and control flow: the mark alone promises nothing. The ground's later layers are drawn where the depth
+// EQUALS the first layer's, with other modules; all of terrain.vert's compute it with the same functions, and must go on
+// doing so. Exactly one mark, or the bake fails.
+export function withInvariantPosition(wgsl) {
+  const type = /@vertex\s*fn\s+main\s*\([\s\S]*?\)\s*->\s*([A-Za-z_]\w*)/.exec(wgsl)?.[1];
+  const out = type && new RegExp(`struct\\s+${type}\\s*\\{[\\s\\S]*?\\n\\}`).exec(wgsl);
+  const marks = out ? out[0].split('@builtin(position)').length - 1 : 0;
+  if (marks !== 1) throw new Error(`the vertex output has ${marks} positions, not 1`);
+  return wgsl.slice(0, out.index) + out[0].replace('@builtin(position)', '@invariant @builtin(position)') + wgsl.slice(out.index + out[0].length);
+}
+
 // One source: preprocess -> WGSL prep (bindings, samplers, varyings) -> glslang (Vulkan SPIR-V)
 // -> naga (SPIR-V -> WGSL) -> naga again (the WGSL front end and validator). `locations` is the
 // varying table of the source's program group (pairLocations) or null. Returns
@@ -276,6 +292,9 @@ export async function translate(entry, tools, work, { pre = null, locations = nu
   if (g.status !== 0) return { step: 'glslang', error: firstLines(g) };
   const n = await runTool(tools.naga, [...NAGA_SPV_ARGS, base + '.spv', base + '.wgsl']);
   if (n.status !== 0) return { step: 'naga spv->wgsl', error: firstLines(n) };
+  if (entry.stage === 'vert') {
+    try { writeFileSync(base + '.wgsl', withInvariantPosition(readFileSync(base + '.wgsl', 'utf8'))); } catch (e) { return { step: 'invariant position', error: e.message }; }
+  }
   writeFileSync(base + '.wgsl', withDerivativeUniformityOff(withReturnAfterDiscard(readFileSync(base + '.wgsl', 'utf8')), entry.stage));
   const v = await runTool(tools.naga, [base + '.wgsl']);
   if (v.status !== 0) return { step: 'naga wgsl validate', error: firstLines(v) };
@@ -521,7 +540,7 @@ export async function bake(corpus, tools, outDir) {
   return { ok, failed };
 }
 
-// What a bake costs a player: raw bytes (held in the page's memory for the whole session) and the download.
+// What a bake costs a player: raw bytes and the download (about; OT3-1865: what is shipped and held is the pack, a seventh).
 // The modules ride in openmw.data, compressed as ONE stream (link-openmw.sh, make_br.sh), and they share
 // nearly all their text: a sum of files compressed alone (what this used to print) is 15 times too much.
 // Quality 9 for speed; the shipped quality 11 is about a fifth smaller.
@@ -565,6 +584,7 @@ async function main(argv) {
   // (permutations.mjs writes corpus.host.json).
   const corpusPath = arg('--corpus', existsSync(DEFAULT_CORPUS) || !existsSync(DEFAULT_HOST_CORPUS) ? DEFAULT_CORPUS : DEFAULT_HOST_CORPUS);
   const outDir = arg('--out', DEFAULT_OUT);
+  const packDir = arg('--pack', outDir === DEFAULT_OUT ? DEFAULT_PACK : join(outDir, 'pack'));
   if (!existsSync(corpusPath)) {
     console.error(`no corpus at ${corpusPath}: run node wasm-build/webgpu/permutations.mjs (host), or boot the WebGL2 page with ?shaderlog=1, walk (docs/WEBGPU.md WG5) and save omwShaderDump()`);
     return 2;
@@ -586,6 +606,7 @@ async function main(argv) {
     for (const f of readdirSync(outDir)) { // no module of an older bake survives
       if (/\.wgsl(\.reflect)?$|^manifest\.json$|^fallback\.idx$|^content\.hash$/.test(f)) rmSync(join(outDir, f));
     }
+    clearPack(packDir); // OT3-1865: nor is it shipped by a bake that stops half way
     const r = await bake(corpus, tools, outDir);
     failed = r.failed;
     for (const f of failed) console.log(`UNTRANSLATABLE ${f.hash}.${f.stage} at ${f.step}:\n  ${f.error.replaceAll('\n', '\n  ')}`);
@@ -597,8 +618,10 @@ async function main(argv) {
     writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 1) + '\n');
     writeFileSync(join(outDir, 'fallback.idx'), fallbackIndexText(corpus.keyIndex, r.ok));
     writeFileSync(join(outDir, 'content.hash'), `${contentHash([outDir, join(HERE, 'wgsl', 'templates')])}\n`);
+    const packed = writePack(outDir, packDir); // OT3-1865: what link-openmw.sh ships
     console.log(`translated ${r.ok.length}/${corpus.sources.length} (+${r.ok.filter((o) => o.clip).length} clip-distances variants): ${size.files} files (${size.unique} different), ` +
-      `${size.wgsl} bytes of WGSL + ${size.reflect} of .reflect in memory, about ${size.brotli} to download, ${(corpus.programs || []).length} programs checked -> ${outDir}`);
+      `${size.wgsl} bytes of WGSL + ${size.reflect} of .reflect, about ${size.brotli} to download, ${(corpus.programs || []).length} programs checked -> ${outDir}`);
+    console.log(`packed: ${packed.modules} files, ${packed.lines} different lines, ${packed.bytes} bytes in the page's memory instead of ${packed.raw} -> ${packDir}`);
   }
   return failed.length || cov.missingTemplates.length || cov.missingPasses.length ? 1 : 0;
 }

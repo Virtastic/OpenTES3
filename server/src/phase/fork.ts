@@ -143,9 +143,13 @@ export interface ForkRequest {
 
 export interface ForkPlayer { id: number; charId: string; cellKey?: string; system?: boolean; bot?: boolean; accountKey?: string; pose?: { x: number; y: number; z: number } }
 
+/** `taken` (OT3-3405): what a bargain of theirs has taken from it (variants.ts health): the next copy is given that order again. */
+export interface SeenHp { c: number; b: number; taken?: number }
+/** The wounds of a fight that is dropped, without what the next copy loses anyway: 300 of 534 after a bargain for 100 is 400 of 634. */
+const woundsOf = (hp: SeenHp): { c: number; b: number } => ({ c: hp.c + (hp.taken ?? 0), b: hp.b + (hp.taken ?? 0) });
 /** live: its variant fights; dead: it died in the fork (the fact waits for the fork's end);
  *  gone: its variant was retired without a death (it goes back to the world). */
-export interface ForkActor { refKey: string; recordId?: string; state: 'live' | 'dead' | 'gone'; /** the variant's last seen health (OT3-363) */ hp?: { c: number; b: number };
+export interface ForkActor { refKey: string; recordId?: string; state: 'live' | 'dead' | 'gone'; /** the variant's last seen health (OT3-363) */ hp?: SeenHp;
   /** OT3-1063 finding 196: characters who saw the copy die in the fork's phase without being
    *  members (a friend who partied up mid-fight and follows a member, OT3-273). */
   witnesses?: string[];
@@ -157,7 +161,9 @@ export interface ForkActor { refKey: string; recordId?: string; state: 'live' | 
   spared?: ReadonlySet<string>;
   /** Finding 569: who began the fight with it: the character, whatever session they are on. Absent while it only walks
    *  (finding 1360): who sent it somewhere has not raised a hand against it. */
-  begunBy?: string }
+  begunBy?: string;
+  /** Finding 2554: when its people last stood together with it, it fought nobody (a Calm spell): the parting broke off no fight. */
+  calm?: boolean }
 
 export interface Fork {
   id: string;
@@ -221,8 +227,8 @@ export interface ForkDeps {
   walkRoom?(cellKey: string): boolean;
   /** Finding 1360: where the copy was last seen. */
   variantPose?(cellKey: string, refKey: string, phase: string): { x: number; y: number; z: number; rotZ: number } | undefined;
-  /** Finding 1360: does the copy fight now? */
-  variantFights?(cellKey: string, refKey: string, phase: string): boolean;
+  /** Finding 1360: does the copy fight now? undefined = the simulator has not said. */
+  variantFights?(cellKey: string, refKey: string, phase: string): boolean | undefined;
   /** Is there a peer phase slot for a new key in this cell? Absent = always. */
   hasRoom?(cellKey: string, walk?: boolean): boolean;
   requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } & BlowOpts & ForeignOpts): { ok: boolean; reason?: string };
@@ -251,7 +257,7 @@ export interface ForkDeps {
    *  and the party may stand in one of these characters' world. Then the actor is back in their own. */
   onLoan?(charIds: string[], cellKey: string, refKey: string): void;
   /** OT3-363: the variant's last reported health (variants.ts stats). Absent = wounds are not kept. */
-  variantHp?(cellKey: string, refKey: string, phase: string): { c: number; b: number } | undefined;
+  variantHp?(cellKey: string, refKey: string, phase: string): SeenHp | undefined;
   /** OT3-363: did this player just fall (downed, dead or respawned)? Picks the message. */
   fell?(playerId: number): boolean;
   /** OT3-363: how long wounds are kept (ms; default WOUND_KEEP_MS, 0 = never). */
@@ -263,6 +269,10 @@ export interface ForkDeps {
   clearStored?(charId: string, cellKey: string, refKey: string, id: string): void;
   /** OT3-271: a `forked` id another owner keeps alive (an escort, escort.ts): not stale. */
   ownsId?(id: string): boolean;
+  /** Finding 2554: his fight with this character is broken off, and he lives: a quest that set him on them does it again (core/calledout.ts). */
+  brokenOff?(charId: string, refKey: string): void;
+  /** Finding 2556: has a quest set him on this player, or on a friend beside them, and he only waits for the fight to go on? */
+  setOn?(p: ForkPlayer, refKey: string): boolean;
   /** Finding 1928: a `forked` fact without its fight is about to go: it may have been a walk. */
   stale?(charId: string, cellKey: string, refKey: string, id: string): void;
   /** OT3-553: do a victim's siders join its fork ([phases] forkAllies)? Absent = true, vanilla. */
@@ -333,7 +343,7 @@ export class PhaseForks {
     const ms = this.deps.woundMs ?? WOUND_KEEP_MS;
     if (!(ms > 0) || !a.hp || !(a.hp.c > 0) || !(a.hp.c < a.hp.b)) return false;
     const until = this.now() + ms;
-    for (const c of f.members) this.wounds.set(`${c}|${f.cellKey}|${a.refKey}`, { hp: { c: a.hp.c, b: a.hp.b }, until });
+    for (const c of f.members) this.wounds.set(`${c}|${f.cellKey}|${a.refKey}`, { hp: woundsOf(a.hp), until });
     if (this.wounds.size > MAX_WOUNDS) this.pruneWounds();
     return true;
   }
@@ -424,7 +434,9 @@ export class PhaseForks {
     if (req.walk && this.deps.walkRoom?.(req.cellKey) === false && !this.makeWalkRoom(req.cellKey)) return this.capped(p, req, 'walks');
     const mayJoin = (f: Fact | undefined): boolean => (req.walk ? stands(req.cellKey, f) && f?.t !== 'forked' : standsAsShared(f, req.cellKey));
     const theirs = (c: string): boolean => mayJoin(this.deps.facts(c, req.cellKey)?.[req.refKey]) && !this.elsewhere(c, req.cellKey, req.refKey, [world], actorId);
-    const blow: BlowOpts = req.blow === true && req.allyOf === undefined ? { struck: p.id, crime: !req.fought && (this.deps.assaultCrime?.() ?? true), ...(req.fought ? { fought: req.fought } : {}) } : {};
+    const first = req.blow === true && req.allyOf === undefined;
+    const fought = req.fought ?? (first && this.deps.setOn?.(p, req.refKey) === true ? 'self' : undefined); // finding 2556
+    const blow: BlowOpts = first ? { struck: p.id, crime: !fought && (this.deps.assaultCrime?.() ?? true), ...(fought ? { fought } : {}) } : {};
     // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
     if (running && this.deps.keyOf(world, req.cellKey) === running.phase) {
       const join = running.members.filter((c) => theirs(c) || c === world);
@@ -822,6 +834,7 @@ export class PhaseForks {
       const fell = a.state === 'dead' && (a.there?.has(charId) ?? true); // finding 693: only who was there holds a death
       this.deps.writeFacts([charId], f.cellKey, a.refKey, fell ? { t: 'dead' } : undefined);
       if (fell) this.deps.onDead?.([charId], f.cellKey, a.refKey, a.recordId, 'fork');
+      else this.brokenOff(a, [charId]);
     }
     metrics.phaseForks.inc({ result: 'left' });
     log('info', 'phase.fork_left', { id: f.id, cellKey: f.cellKey, charId, why });
@@ -857,7 +870,7 @@ export class PhaseForks {
       this.leave(f, c, 'apart');
       const ms = this.deps.woundMs ?? WOUND_KEEP_MS;
       for (const a of f.actors.values()) {
-        if (ms > 0 && a.state === 'live' && a.hp && a.hp.c > 0 && a.hp.c < a.hp.b) this.wounds.set(`${c}|${f.cellKey}|${a.refKey}`, { hp: { c: a.hp.c, b: a.hp.b }, until: now + ms });
+        if (ms > 0 && a.state === 'live' && a.hp && a.hp.c > 0 && a.hp.c < a.hp.b) this.wounds.set(`${c}|${f.cellKey}|${a.refKey}`, { hp: woundsOf(a.hp), until: now + ms });
       }
     }
   }
@@ -902,6 +915,7 @@ export class PhaseForks {
     this.deps.retireVariant(f.cellKey, a.refKey, f.phase, 'stays_behind');
     a.state = 'gone';
     this.release(f, a);
+    this.brokenOff(a, f.members);
     log('info', 'phase.fork_stays_behind', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, world });
   }
 
@@ -952,9 +966,25 @@ export class PhaseForks {
   /** OT3-363: what each opponent has left, for a fight that is dropped. Before world.sweepVariants takes the
    *  copies nobody stands beside: read after it, the last two seconds of blows were lost (finding 689). */
   readHealth(): void {
-    for (const f of this.forks.values()) for (const a of f.actors.values()) {
-      if (a.state === 'live') a.hp = this.deps.variantHp?.(f.cellKey, a.refKey, f.phase) ?? a.hp;
+    for (const f of this.forks.values()) {
+      const together = this.together(f);
+      for (const a of f.actors.values()) {
+        if (a.state !== 'live') continue;
+        a.hp = this.deps.variantHp?.(f.cellKey, a.refKey, f.phase) ?? a.hp;
+        const fights = together ? this.deps.variantFights?.(f.cellKey, a.refKey, f.phase) : undefined;
+        if (fights !== undefined) a.calm = !fights;
+      }
     }
+  }
+  /** Does every member who is here stand in the fight's world? Once one of them does not, the simulator has him lose sight of
+   *  them and say that he fights nobody: that is the parting, not a spell. */
+  private together(f: Fork): boolean {
+    if (!this.deps.near) return true;
+    const here = this.here(f).filter((p) => f.members.includes(p.charId));
+    return here.length > 0 && here.every((p) => this.deps.keyOf(this.deps.worldOf?.(p.charId, f.cellKey) ?? p.charId, f.cellKey) === f.phase);
+  }
+  private brokenOff(a: ForkActor, chars: readonly string[]): void {
+    if (a.calm !== true) for (const c of chars) this.deps.brokenOff?.(c, a.refKey);
   }
 
   /** The 2 s pass, after world.sweepVariants: a fight whose variant is gone is abandoned (that
@@ -983,6 +1013,7 @@ export class PhaseForks {
         a.state = 'gone';
         changed = true;
         metrics.phaseForks.inc({ result: 'disengaged' });
+        this.brokenOff(a, f.members);
         log('info', 'phase.fork_disengaged', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, members: f.members.length });
         n++;
         // Other fights still run under the same id (the key does not move): back to the world now.

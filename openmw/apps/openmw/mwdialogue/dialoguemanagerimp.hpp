@@ -50,6 +50,7 @@ namespace MWDialogue
         Compiler::StreamErrorHandler mErrorHandler;
 
         MWWorld::Ptr mActor;
+        MWWorld::SafePtr mPartner; ///< mActor for settlePartner: found again, or known to be gone, when somebody else speaks up
         bool mTalkedTo;
 
         int mChoice;
@@ -65,8 +66,16 @@ namespace MWDialogue
 
         const MWDialogue::KeywordSearch& getKeywordSearch() const;
         std::vector<ESM::RefId> parseTopicIdsFromText(const std::string& text) const;
-        void addTopicsFromText(const std::string& text);
+        /// `listFollows`: the caller's window asks for the list at once (getAvailableTopics), with nothing in between.
+        void addTopicsFromText(const std::string& text, bool listFollows = true);
 
+        // OT3-3703: ONE ANSWER A LINE. Asking the actor about every topic of the game is what costs; it was done for the line
+        // and again for the list beside it, in the same breath. mAsked: mActorKnownTopics is of this moment and only
+        // markExhausted is left to do. Whatever may change an answer takes it back.
+        // One condition rolls a die at every asking, Detected (filter.cpp): line and list now share one roll. Retail asks it in greetings only.
+        bool mAsked = false;
+        void askActor();
+        void markExhausted();
         void updateActorKnownTopics();
         void updateGlobals();
 
@@ -85,6 +94,9 @@ namespace MWDialogue
         const ESM::Dialogue* searchDialogue(const ESM::RefId& id);
 
         void updateOriginalDisposition();
+        /// Finding 2503: `actor` speaks now, maybe over a talk with somebody else that nobody ended. What the bribe or the
+        /// praise in it changes for good is that person's, not the one's who speaks now.
+        void settlePartner(const MWWorld::Ptr& actor);
 
     public:
         DialogueManager(const Compiler::Extensions& extensions, Translation::Storage& translationDataStorage);
@@ -118,6 +130,8 @@ namespace MWDialogue
 
         std::vector<std::string> getKnownTopicIds() const override;
 
+        std::size_t getKnownTopicCount() const override { return mKnownTopics.size(); }
+
         void addChoice(std::string_view text, int choice) override;
         const std::vector<std::pair<std::string, int>>& getChoices() const override;
 
@@ -132,6 +146,7 @@ namespace MWDialogue
         // calbacks for the GUI
         void keywordSelected(std::string_view keyword, ResponseCallback* callback) override;
         void goodbyeSelected() override;
+        std::optional<int> settledDisposition(const MWWorld::Ptr& actor) override;
         void questionAnswered(int answer, ResponseCallback* callback) override;
 
         void persuade(int type, ResponseCallback* callback) override;

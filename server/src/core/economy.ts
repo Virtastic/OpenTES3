@@ -47,9 +47,9 @@ export function hintGold(p: Player, source: GoldSource, now = Date.now()): void 
 // 20 bought at the smith, or a stack of bread put in a chest, then bread bought. A purchase IS
 // server-seen in part: the merchant's purse rose by what the pack paid (worldstate.ts purse op,
 // paired with BarterDone, OT3-539). That gold explains bought units, each priced at least
-// BUY_PRICE_FLOOR of the record's base value (vanilla's getBarterOffer: a buyer with 100
-// Mercantile, Personality, Luck and full disposition pays about 0.42 of it; only a heavily
-// fortified Mercantile goes lower, and is still counted as before). The pool lives PURSE_PAID_MS.
+// BUY_PRICE_FLOOR of the record's base value. Most honest prices are above it (vanilla's
+// getBarterOffer); the best buyers can go below it with a trader who is poor at it (Mercantile 100
+// and disposition 100 against 25: about a fifth), and are still counted as before. The pool lives PURSE_PAID_MS.
 export const PURSE_PAID_MS = 30_000;
 export const BUY_PRICE_FLOOR = 0.25;
 export function notePursePaid(p: Player, gold: number, now = Date.now()): void {
@@ -71,7 +71,8 @@ export function spendPursePaid(p: Player, want: number, value: number | undefine
 // OT3-1063 (finding 2066): ANOTHER ONE OF WHAT WAS SOLD, PICKED UP FROM THE WORLD WITHIN THE HOUR. A basket sold to Arrille, the
 // next one taken from a cave's floor: a gain of a departed id, counted as a redeclare (live: six of seven), refused under enforce.
 // The pickup IS server-seen: a content ref is granted once a character (worldstate.ts take()). Only its record is the page's word, so
-// one pickup explains PICKUP_WORTH of base value at most, unless the server knows the ref (`sure`). It lives PICKUP_MS.
+// one pickup explains PICKUP_WORTH of base value at most, unless the server knows the ref (`sure`): what a quest touches
+// (phase-refs.json) and, finding 2511, whatever the content places that is worth more (dear-refs.json). It lives PICKUP_MS.
 export const PICKUP_MS = 30_000;
 export const PICKUP_WORTH = 500;
 export function notePickup(p: Player, id: string, n: number, sure: boolean, now = Date.now()): void {

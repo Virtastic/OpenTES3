@@ -44,7 +44,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { readRecords, zstr, sub } from './esm-reader.mjs';
+import { readRecords, zstr, sub, recordValue } from './esm-reader.mjs';
 import { defaultContentList, takeContentArgs } from './content-args.mjs';
 
 // OT3-504: the retail journal-id prefixes. Main quest: Morrowind's acts (a1, a2, b1..b8 with
@@ -287,13 +287,18 @@ export function wakesOnShow(text) {
  *  PlaceItem of; null for a script that may start from zero. */
 const FRESH_ZERO = /^(?:onactivate|ondeath|onmurder|onknockout|onpc\w+|getattacked|hitonme\b.*|menumode)$/;
 const LASTING = /^(?:(?:"[^"]+"|[^\s"]+?)\s*->\s*)?(?:enable|disable|journal|additem|removeitem|placeitem|placeitemcell|placeatpc|placeatme|positioncell|position|lock|unlock|setdelete|startscript|startcombat|forcegreeting|resurrect|cast|explodespell|addspell|removespell|becomewerewolf|undowerewolf|raiserank|pcraiserank|pcjoinfaction|pcexpell|pcclearexpelled|gotojail|drop|ai(?:follow|escort)\w*|aitravel|aiwander|disable(?:player|teleport)\w*|mod(?!region)\w+|set(?!pos\b|angle\b|atstart\b)\w+)\b/i;
+/** Finding 2542: WHAT IS SEEN AND HEARD, NOT KEPT: a sound, a voice, a message, a film. The six standing stones of Solstheim rang
+ *  again on every new page, each once, long after their ritual. Asked separately (`heard`): such a script needs its memory in time,
+ *  and is none of those that keep it with script classes off (1391). A loop is reached from every state, so it is not among them. */
+const HEARD = /^(?:(?:"[^"]+"|[^\s"]+?)\s*->\s*)?(?:playsound(?:3d)?(?:vp)?|say|messagebox|streammusic|playbink)\b/i;
 /* Finding 2280: THE CLICK IS SUCH AN EFFECT TOO. A script that has once asked OnActivate gets every click on its object until it
  *  calls Activate. chapeldoorScript lets the player through itself the first time (`set done to 1, Activate`) and returns before
  *  the question ever after, so the door is a plain door again. On a new page it had asked before `done` came back, and then asked
  *  no more: nobody opened the door to Almalexia. Only for a script that calls Activate: the others keep their object shut. */
 const CLICK = '@click';
 const COMPARE = { '==': (a, b) => a === b, '=': (a, b) => a === b, '!=': (a, b) => a !== b, '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b };
-export function actsFromZero(text) {
+export function actsFromZero(text, heard = false) {
+  const counts = heard ? HEARD : LASTING;
   const locals = new Set(), later = new Map(); // later: local -> the numbers the script gives it
   const root = [], open = [{ body: root }];
   for (const raw of text.split(/\r?\n/)) {
@@ -322,7 +327,7 @@ export function actsFromZero(text) {
       const v = p.own.get(what);
       return v === undefined ? {} : { is: holds(v, n) };
     }
-    if (what === 'onactivate') reached.add(CLICK); // finding 2280
+    if (what === 'onactivate' && !heard) reached.add(CLICK); // finding 2280
     if (FRESH_ZERO.test(what)) return { is: holds(0, n) };
     if (what === 'getbuttonpressed') return { is: holds(-1, n) };
     return { what, holds: (x) => holds(x, n), n };
@@ -361,7 +366,7 @@ export function actsFromZero(text) {
       go({ ...p, own: new Map(p.own).set(name, v) });
       return;
     }
-    if (set || LASTING.test(s)) reached.add(s);
+    if (set || counts.test(s)) reached.add(s);
     const said = new Map(p.said); // what it changes itself is open again
     if (set) said.delete(name);
     else if (/^(?:enable|disable)$/i.test(s)) said.delete('getdisabled');
@@ -460,6 +465,28 @@ export function deadCountTally(text) {
     return null;
   }
   return dead.size ? [...dead].sort() : null;
+}
+
+/** Finding 2625 (OT3-3551): A DOOR THAT ASKS ITS USER FOR A KILL AND DOES NOTHING ELSE. SothaImperfectDoor lets somebody through once
+ *  `GetDeadCount "Imperfect"` is not 0. World class, it ran on the peer and read the WORLD's tally, which a private fight never
+ *  raises: whoever struck the Imperfect before he was awake had killed him and stood at a shut door for good. The kill is the
+ *  character's (OT3-51), so the page asks. Narrow: OnActivate and GetDeadCount conditions, a message, the plain Activate; no other
+ *  statement. Returns the counted ids (lowercased, sorted), or null. */
+export function deadCountGate(text) {
+  const dead = new Set();
+  let used = false, opens = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const l = stripComment(raw).trim().toLowerCase();
+    if (!l || /^(begin|end|endif|else|return)\b/.test(l) || /^messagebox\b/.test(l)) continue;
+    if (/^activate$/.test(l)) { opens = true; continue; }
+    const cond = l.match(/^(?:if|elseif)\s*\((.*)\)$/)?.[1].trim();
+    if (cond === undefined) return null;
+    if (/^onactivate\s*==?\s*1$/.test(cond)) { used = true; continue; }
+    const d = cond.match(/^getdeadcount\s*,?\s*(?:"([^"]+)"|(\S+))\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
+    if (!d) return null;
+    dead.add(d[1] ?? d[2]);
+  }
+  return used && opens && dead.size ? [...dead].sort() : null;
 }
 
 /** Finding 165 (OT3-1639): A SCRIPT THAT ONLY WATCHES WHETHER THE CHARACTER'S FOLLOWER IS FOLLOWING
@@ -804,7 +831,8 @@ function sentTo(text, obj) {
  *  "misc_dwarfbone_unique"` in boneScript, a dialogue-started global; staceyScript in Vivec for the
  *  chest at Ghostgate). Each character has their own copy of a container (OT3-82) and their engine is
  *  given it with its cell's state only, so after a relog such a count reads the content default. The
- *  server sends the character's copy of these at join, before the scripts start. */
+ *  server sends the character's copy of these at join, before the scripts start. Finding 2282: and a chest that its
+ *  own script asks whether it is empty. */
 export function containerReads(placed, scripts, classes, kinds) {
   const byObj = new Map(); // object id -> [refKey, cell][]
   for (const [refKey, p] of placed) if (p.cell) (byObj.get(p.id) ?? byObj.set(p.id, []).get(p.id)).push([refKey, p.cell]);
@@ -818,9 +846,12 @@ export function containerReads(placed, scripts, classes, kinds) {
     for (const raw of text.split(/\r?\n/)) {
       for (const m of stripComment(raw).toLowerCase().matchAll(/(?:"([^"]+)"|([a-z_][\w']*))\s*->\s*\(?\s*getitemcount\s*,?\s*(?:"([^"]+)"|([^\s,"()]+))/g)) {
         const obj = m[1] ?? m[2], item = m[3] ?? m[4];
-        if (kinds.get(obj) !== 'CONT' || own.includes(obj)) continue;
+        // Finding 2282: a chest that asks whether ITSELF is empty (ColonyChestMaryn, "== 0") writes "I have taken it all" in the frames
+        // before its cell's state is there, now that its own numbers come back at the login (finding 1390).
+        const itself = own.includes(obj) && /^\)*\s*(?:==\s*0|<\s*1|<=\s*0)\b/.test(stripComment(raw).slice(m.index + m[0].length));
+        if (kinds.get(obj) !== 'CONT' || (own.includes(obj) && !itself)) continue;
         for (const [refKey, cell] of byObj.get(obj) ?? []) {
-          if (from && ![...from].some((c) => c !== cell)) continue; // the reader stands in the chest's own cell only
+          if (from && !itself && ![...from].some((c) => c !== cell)) continue; // the reader stands in the chest's own cell only
           const items = ((out[cell] ??= {})[refKey] ??= []);
           if (!items.includes(item)) { items.push(item); items.sort(); }
         }
@@ -1019,12 +1050,14 @@ export function analyzeScript(text, globalNames) {
   if (deathGatedSelfDisable(text)) player.add('dead-count');
   const once = hidesOnce(text); // finding 887
   const again = actsFromZero(text); // finding 1390
+  const heard = again ? null : actsFromZero(text, true); // finding 2542
   const wakes = wakesOnShow(text); // finding 1410
+  const away = movesAway(text); // finding 2761 (a global script stands on nothing: classifyScripts asks for its object)
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
-    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(answersBlow(text) ? { answersBlow: true } : {}), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(once ? { hidesOnce: once } : {}), ...(wakes ? { wakesOnShow: wakes } : {}), ...(again ? { actsFromZero: again.locals, ...(again.gives.length ? { givesAgain: again.gives } : {}), ...(again.locks ? { locksAgain: true } : {}) } : {}), ...(hazard ? { hazard: true } : {}),
+    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(answersBlow(text) ? { answersBlow: true } : {}), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(once ? { hidesOnce: once } : {}), ...(wakes ? { wakesOnShow: wakes } : {}), ...(again ? { actsFromZero: again.locals, ...(again.gives.length ? { givesAgain: again.gives } : {}), ...(again.locks ? { locksAgain: true } : {}) } : {}), ...(heard ? { heardFromZero: heard.locals } : {}), ...(hazard ? { hazard: true } : {}),
     ...(writes.has('setatstart') && !more ? { swing: true } : {}), ...(rolledPlace(text, isGlobal) ? { rolledPlace: true } : {}),
-    ...(fights.size ? { fights: sorted(fights) } : {}) };
+    ...(fights.size ? { fights: sorted(fights) } : {}), ...(away ? { movesAway: away } : {}) };
 }
 
 /** Finding 635: does the script roll a GLOBAL (`Set Carniusloc to Random 3`) and move somebody to the
@@ -1348,6 +1381,7 @@ export function parseScript(text) {
       const key = raiseKey(op.slice(3)), n = Number(w[1]);
       if (key && Number.isInteger(n) && n > 0) { cur.raises.push([key, n]); return; }
     }
+    if (op === 'moddisposition' && !ref) { const n = Number(w[1]); if (Number.isInteger(n)) cur.likes = (cur.likes ?? 0) + n; return; } // finding 2686: the speaker's
     if (op === 'setpccrimelevel') { if (w[1] && Number(w[1]) === 0) cur.pardons = true; return; } // finding 2374: the price on their head, taken off as a reward
     if (op === 'showmap') { if (w[1]) cur.maps.push(w[1].toLowerCase()); return; } // finding 558: no world effect either
     if (!op || !EFFECTS.has(op)) return;
@@ -1460,6 +1494,15 @@ export function parseScript(text) {
     for (const [k, n] of b.raises) sum[k] = (sum[k] ?? 0) + n;
     for (const j of b.journals) raiseGives.push({ quest: j.quest, index: j.index, raises: sum });
   }
+  // Finding 2745: per stage written in a block, what that block changes between two factions (ModFactionReaction).
+  const viewGives = [];
+  for (const b of blocks) {
+    const views = {};
+    for (const e of b.effects) if (e.op === 'modfactionreaction' && e.args.length >= 3 && /^-?\d+$/.test(e.args[2])) views[`${e.args[0]}|${e.args[1]}`] = (views[`${e.args[0]}|${e.args[1]}`] ?? 0) + Number(e.args[2]);
+    for (const j of b.journals) viewGives.push({ quest: j.quest, index: j.index, views });
+  }
+  // Finding 2686: per stage written in a block, by how much whoever says it likes the player more for it.
+  const likeGives = blocks.flatMap((b) => b.journals.map((j) => ({ quest: j.quest, index: j.index, likes: b.likes ?? 0 })));
   // Finding 1000: per stage written in a block, the sky that block gives a region (EndGame's ModRegion and
   // ChangeWeather beside C3_DestroyDagoth 20): the end of the Blight is seen by everybody credited with it.
   const skies = [];
@@ -1492,7 +1535,7 @@ export function parseScript(text) {
       alternatives.push({ quest: x.quest, a, b });
     }
   }
-  return { effects: all, stagesSet, alternatives, topics, maps, standing, globalSets, itemGives, spellGives, raiseGives, skies };
+  return { effects: all, stagesSet, alternatives, topics, maps, standing, globalSets, itemGives, spellGives, raiseGives, likeGives, viewGives, skies };
 }
 
 /**
@@ -1583,6 +1626,37 @@ export function killStages(text, ownActor, rewards = false, living = false) {
     if (gift) for (const actor of many.keys()) out.push({ actor, reward: (gift[1] ?? gift[2]).toLowerCase() });
   }
   return out;
+}
+
+/**
+ * Finding 2595: the stages an actor's own script writes at its death WHATEVER ELSE IS TRUE: they stand in the first block that asks
+ * `if ( OnDeath == 1 )`, in no other `if`, and nothing before that block can end the script (but for `if ( MenuMode == 1 ) Return`: the death waits).
+ * Whoever killed that actor and never had such a stage has a page that never read the death. [[quest, index], ...]
+ */
+export function sureDeaths(text) {
+  const out = [], heads = [];
+  let own = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = stripComment(raw).trim().toLowerCase();
+    if (!line) continue;
+    const head = line.match(/^(if|elseif|else|endif)\b/)?.[1];
+    if (head === 'endif') { if (own && heads.length === 1) return out; heads.pop(); continue; }
+    if (own && heads.length === 1 && head && head !== 'if') return out; // its `else`
+    if (!own && /\bondeath\b/.test(line)) {
+      if (heads.length > 0 || !/^if\s*\(\s*ondeath\s*==\s*1\s*\)$/.test(line)) return [];
+      own = true;
+    }
+    if (head === 'if') { heads.push(line); continue; }
+    if (head) { if (heads.length === 0) return []; heads[heads.length - 1] = head; continue; }
+    if (/^return\b/.test(line)) {
+      if (own) { if (heads.length === 1) return out; return []; }
+      if (heads.length !== 1 || !/^if\s*\(\s*menumode\s*==\s*1\s*\)$/.test(heads[0])) return [];
+    }
+    if (!own || heads.length !== 1) continue;
+    const w = words(line);
+    if ((w[0] === 'journal' || w[0] === 'setjournalindex') && w[1] && /^\d+$/.test(w[2] ?? '')) out.push([w[1], Number(w[2])]);
+  }
+  return own ? out : [];
 }
 
 /**
@@ -1709,12 +1783,14 @@ export function load(files) {
   const placed = new Map();       // refKey -> { id, cell }
   const interiors = new Set();    // cell keys of interior cells
   const kinds = new Map();        // OT3-278 (wire F3): obj id -> its record type, for the interactable ones
+  const values = new Map();       // finding 2511: item id -> its base value, the last record winning
   const organic = new Set();      // OT3-585: CONT ids flagged Organic or Respawns
   const emptyConts = new Set();   // OT3-179: CONT ids whose record holds no items (no NPCO)
   const guardNpcs = new Set();    // OT3-780: NPC_ ids of class Guard
   const actorIds = new Set();     // OT3-1063 (finding 048): NPC_ and CREA record ids
   const npcClass = new Map();     // OT3-1063 finding 052: NPC_ id -> class (CNAM), the last record winning
   const npcFaction = new Map();   // ... and its faction (ANAM)
+  const reactions = new Map();    // finding 2745: FACT id -> what it thinks of others (ANAM + INTV), the last record winning
   const spellTypes = new Map();   // OT3-1063 finding 109: SPEL id -> SPDT type (2 disease, 3 blight)
   const contItems = new Map();    // OT3-1607 (finding 137): CONT id -> its NPCO entries [count, id]
   const levItems = new Map();     // ... and LEVI id -> { cn, fl, e: [[id, level]] }
@@ -1826,12 +1902,15 @@ export function load(files) {
           else if (cur && k === 'INDX' && v.length >= 4) cur.rank = v.readInt32LE(0);
           // OT3-974: the soul a placed soul gem holds (ESM::CellRef XSOL).
           else if (cur && k === 'XSOL') cur.soul = zstr(v).toLowerCase() || undefined;
+          else if (cur && k === 'NAM9' && v.length >= 4) cur.count = v.readInt32LE(0); // finding 2511: how many lie there (absent: one)
         }
       } else {
         // Any record with a SCRI is an object carrying a local script.
         const s = sub(rec, 'SCRI');
         const id = zstr(sub(rec, 'NAME')).toLowerCase();
         if (id && INTERACTABLE.has(t)) kinds.set(id, t);
+        const value = id ? recordValue(t, rec) : undefined;
+        if (value !== undefined) values.set(id, value);
         if (id && (t === 'NPC_' || t === 'CREA')) {
           actorIds.add(id); // OT3-1063 (finding 048)
           // OT3-1608 (finding 138): a merchant's restocking levelled entries are rolled from it.
@@ -1845,6 +1924,11 @@ export function load(files) {
           if (cls === 'guard') guardNpcs.add(id); else guardNpcs.delete(id);
           npcClass.set(id, cls);
           npcFaction.set(id, zstr(sub(rec, 'ANAM') ?? Buffer.alloc(0)).toLowerCase());
+        }
+        if (id && t === 'FACT') {
+          const of = new Map(); let to = null;
+          for (const [k, v] of rec.subs) if (k === 'ANAM') to = zstr(v).toLowerCase(); else if (k === 'INTV' && to !== null) { of.set(to, v.readInt32LE(0)); to = null; }
+          reactions.set(id, of);
         }
         if (id && t === 'CONT') {
           const fl = sub(rec, 'FLAG');
@@ -1881,7 +1965,7 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs, actorIds, npcClass, npcFaction, spellTypes, contItems, levItems, actorItems };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, values, organic, emptyConts, guardNpcs, actorIds, npcClass, npcFaction, reactions, spellTypes, contItems, levItems, actorItems };
 }
 
 // OT3-278 (wire F3): what a player can reach for -- containers, doors, activators, the carryable
@@ -1937,14 +2021,16 @@ export function organicLoot(placed, organic, contItems = new Map(), levItems = n
   return { lists, conts, refs, restock, restockRefs };
 }
 
-/** OT3-1063 (finding 048): actor-homes.json -- cellKey -> refKey -> 1 for every placed NPC or
- *  creature (NPC_, CREA), the cell the content files load it in. ref-positions.json leaves actors
+/** OT3-1063 (finding 048): actor-homes.json -- cellKey -> refKey -> 1, or [x, y] (whole units) outdoors, for every placed NPC or
+ *  creature (NPC_, CREA), the cell the content files load it in, and where (finding 1430). ref-positions.json leaves actors
  *  out on purpose (their content pose would refuse an honest barter), so it cannot say where an
  *  actor's home is: the server files a companion away from home (awayActors / visitors) and names
  *  the home in a grant only for an actor this table knows (ContentTable.actorHome). */
 export function actorHomes(placed, actorIds) {
   const out = {};
-  for (const [refKey, p] of placed) if (p.cell && actorIds?.has(p.id)) (out[p.cell] ??= {})[refKey] = 1;
+  for (const [refKey, p] of placed) if (p.cell && actorIds?.has(p.id)) {
+    (out[p.cell] ??= {})[refKey] = p.pos && /^-?\d+,-?\d+$/.test(p.cell) ? [Math.round(p.pos[0]), Math.round(p.pos[1])] : 1;
+  }
   return out;
 }
 
@@ -2231,6 +2317,43 @@ export function stageHandIn(sources, quests) {
     }
   }
   return [...out.values()];
+}
+
+/** Finding 2685: the money one person gives a player to carry to another (phase-quests.json `carried`: { give: { "<index>": n },
+ *  back: { "<index>": [persons] } }). Manwe's guild dues are for Ranis Athrys (MG_PayDues 50, 100). A stage carries money when every
+ *  line that writes it gives gold, and somebody else's line takes gold at a later one: whoever sent the player (their line opens the
+ *  quest), or for that very sum (the 400 for Cassius's debt, EB_Invisible). `give`: what is taken, never more than was given. `back`:
+ *  the stages where it is taken, each with the persons whose death has the line said without it. */
+export function carriedGold(sources, quests) {
+  const rows = new Map();
+  for (const s of sources) {
+    const sum = (op) => (s.parsed.effects ?? []).filter((e) => e.op === op && e.ref === 'player' && String(e.args?.[0]).toLowerCase() === 'gold_001')
+      .reduce((n, e) => n + (Number(e.args[1] ?? 1) || 0), 0);
+    const dead = (s.conds ?? []).filter((c) => c.type === '6' && c.name && ((c.cmp === '2' && c.value >= 0) || ((c.cmp === '0' || c.cmp === '3') && c.value > 0))).map((c) => c.name.toLowerCase());
+    const row = { who: s.actor?.toLowerCase(), gives: sum('additem'), takes: sum('removeitem'), dead };
+    for (const x of new Set(s.parsed.stagesSet.map((y) => `${y.quest}:${y.index}`))) {
+      const at = x.lastIndexOf(':'), quest = x.slice(0, at);
+      if (quests[quest]) (rows.get(quest) ?? rows.set(quest, []).get(quest)).push({ ...row, index: Number(x.slice(at + 1)) });
+    }
+  }
+  const out = {};
+  for (const [quest, all] of rows) {
+    const said = all.filter((r) => r.who), first = Math.min(...said.map((r) => r.index));
+    const sent = new Set(said.filter((r) => r.index === first).map((r) => r.who));
+    const give = {}, back = {};
+    for (const index of [...new Set(all.map((r) => r.index))].sort((a, b) => a - b)) {
+      const at = all.filter((r) => r.index === index);
+      if (index === first) continue; // given along with the order it is for the way (Caius's 200): the player's own, to pay Zabamund with or not
+      if (!at.every((r) => r.who && r.gives > 0 && r.takes === 0)) continue;
+      const n = Math.min(...at.map((r) => r.gives)), by = new Set(at.map((r) => r.who));
+      const ends = said.filter((r) => r.index > index && r.takes > 0 && !by.has(r.who) && (sent.has(r.who) || r.takes === n));
+      if (ends.length === 0) continue;
+      give[index] = Math.min(n, Math.max(...ends.map((r) => r.takes)));
+      for (const e of ends) back[e.index] = [...new Set(all.filter((r) => r.index === e.index && r.takes === 0).flatMap((r) => r.dead))].sort();
+    }
+    if (Object.keys(give).length > 0) out[quest] = { give, back };
+  }
+  return out;
 }
 
 /** Finding 1800: the dead a stage rests on while a later line of the quest counts them again (phase-quests.json `fell`:
@@ -2657,7 +2780,35 @@ function waterLocals(lines, locals) {
 function poseLocals(lines, locals) {
   if (!lines.some((l) => POSE_MOVES.test(l))) return {};
   const body = withoutHidingWhatItMoved(lines.filter((l) => !/^\s*(short|long|float|begin|end)\b/i.test(l)));
-  return body.some((l) => POSE_LASTING.test(l)) ? {} : writtenLocals(body, locals);
+  if (body.some((l) => POSE_LASTING.test(l))) return {};
+  const out = writtenLocals(body, locals), done = movesAway(lines.join('\n'));
+  if (done && out[done.local]) out[done.local] = out[done.local].filter((v) => v !== done.value); // finding 2761: "it is out of the way" is kept
+  return out;
+}
+/** Finding 2761: A SCRIPT THAT MOVES SOMETHING OUT OF THE WAY FOR GOOD and hides it at the next visit: `if ( CellChanged == 1 ) if ( doOnce == 2 )
+ *  "wall"->Disable`, a wall it moved itself and never shows again (Nchuleftingth's Test of Pattern, the one script of the three masters).
+ *  Returns { local, value, target }, or null. Whose riddle it is: each character's own (DECISIONS-V2 OT3-943), so it runs on their client, and the
+ *  server hides the wall for whoever's own local says it is done (ContentTable.movedAway). */
+export function movesAway(text) {
+  if (!/\bcellchanged\b/i.test(text ?? '')) return null;
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/;.*$/, '').trim().toLowerCase()).filter(Boolean);
+  const locals = new Set(lines.map((l) => /^(?:short|long|float)\s+(\w+)/.exec(l)?.[1]).filter(Boolean));
+  const moved = new Set(lines.map((l) => /^"?([^"]+?)"?\s*->\s*(?:move|moveworld)\b/.exec(l)?.[1]).filter(Boolean));
+  const at = lines.findIndex((l) => /^if\s*\(?\s*cellchanged\s*==\s*1\s*\)?$/.test(l));
+  const asks = /^if\s*\(?\s*(\w+)\s*==\s*(-?\d+)\s*\)?$/.exec(lines[at + 1] ?? ''), hides = /^"?([^"]+?)"?\s*->\s*disable$/.exec(lines[at + 2] ?? '');
+  if (at < 0 || !asks || !hides || lines[at + 3] !== 'endif' || lines[at + 4] !== 'endif') return null;
+  if (!locals.has(asks[1]) || Number(asks[2]) === 0 || !moved.has(hides[1]) || lines.some((l) => /(?:^|->\s*)(?:enable|setatstart)$/.test(l))) return null;
+  return { local: asks[1], value: Number(asks[2]), target: hides[1] };
+}
+/** ...and where: cellKey -> the target's refKey -> { at, from }: where it stands and where the thing stands that moves it, [x, y]. */
+function movedAwayRefs(placed, attachedTo, target) {
+  const by = new Map(), out = {};
+  for (const p of placed.values()) if (p.pos && attachedTo.includes(p.id)) by.set(p.cell, p.pos);
+  for (const [refKey, p] of placed) {
+    const from = p.id === target && p.pos ? by.get(p.cell) : undefined;
+    if (from) (out[p.cell] ??= {})[refKey] = { at: p.pos.slice(0, 2).map(Math.round), from: from.slice(0, 2).map(Math.round) };
+  }
+  return out;
 }
 /** OT3-3583 (finding 2651): A NUMBER THAT ONLY SAYS WHICH HALF OF THE DAY IT WAS. rolfScript sets rolftime to 1 by night and to 0 by day, and a
  *  1 by day is a morning that has come: BM_BearHunt1 105, the Ristaag is lost. The clock runs on while the player is signed out, so a night
@@ -2906,6 +3057,75 @@ export function storyTalk(dials, quests, scripts = new Map(), attached = new Map
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
+/** Finding 2743: story-mouths.json -- actor -> who switches themselves off once that one is dead in the character's own count (deathGatedSelfDisable)
+ *  and has a line that moves a quest on: the mouths of the Telvanni councilors. Whoever keeps their errand must keep the councilor. */
+export function storyMouths(scripts, attached, talk) {
+  const out = {};
+  for (const [id, text] of scripts) for (const dead of deathGatedSelfDisable(text) ?? []) for (const who of attached.get(id) ?? []) {
+    const mouth = String(who).toLowerCase();
+    if (talk[mouth]?.length && mouth !== dead && !(out[dead] ??= []).includes(mouth)) out[dead].push(mouth);
+  }
+  return Object.fromEntries(Object.entries(out).filter(([, l]) => l.length > 0).map(([d, l]) => [d, l.sort()]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+/** Finding 2552: story-parts.json -- actor -> [[quest, from, to]]: who has something to do in a quest at these stages that writes no stage of it by
+ *  itself, so that neither story-talk.json nor story-kills.json names them: a line that takes the arms, gives a thing or walks with the player (the
+ *  Nords of CO_13a 20, Malexa), a death that somebody's own script counts for their lines (Ignatius's robots), one that its own script counts in a
+ *  global until enough have fallen (the trackers of BM_BearHunt2), and one that its own script sees by its health (Tirvel Balen, CO_9a 40).
+ *  Read by [rules] partyTarget = "story". A row of the first kind, which they can only do alive, ends in a 1: it also keeps them for a friend (finding 2551). */
+const PART_ACTS = /\bplayer"?\s*->\s*"?(?:additem|removeitem)\b|^\s*set\s|\bstartscript\b|\b(?:aifollow|aifollowcell|aiescort|aiescortcell)\b/im;
+export function storyParts(dials, scripts, attached, storyKills = {}, talk = {}) {
+  const out = {};
+  const add = (who, quest, lo, hi, ...alive) => {
+    const from = Math.max(1, lo);
+    if (!Number.isFinite(hi) || from > hi || (talk[who] ?? []).some(([q, a, b]) => q === quest && a <= from && b >= hi)) return;
+    const rows = (out[who] ??= []);
+    if (!rows.some(([q, a, b, l]) => q === quest && l === alive[0] && a <= from && b >= hi)) out[who] = [...rows.filter(([q, a, b, l]) => !(q === quest && l === alive[0] && a >= from && b <= hi)), [quest, from, hi, ...alive]];
+  };
+  const rangeOf = (info, quest) => info.conds.filter((c) => c.type === '4' && c.name?.toLowerCase() === quest && typeof c.value === 'number').reduce(([lo, hi], { cmp, value: v }) => [
+    Math.max(lo, cmp === '0' || cmp === '3' ? v : cmp === '2' ? v + 1 : 0), Math.min(hi, cmp === '0' || cmp === '5' ? v : cmp === '4' ? v - 1 : Infinity)], [0, Infinity]);
+  const infos = [...dials.values()].filter((d) => d.type !== 4).flatMap((d) => [...d.infos.values()]).filter((i) => i.actor && i.result);
+  for (const info of infos) {
+    if (!PART_ACTS.test(info.result.split(/\r?\n/).map((l) => stripComment(l)).join('\n'))) continue;
+    for (const quest of new Set(info.conds.filter((c) => c.type === '4' && c.name).map((c) => c.name.toLowerCase()))) {
+      const [lo, hi] = rangeOf(info, quest);
+      if (lo > 0) add(info.actor.toLowerCase(), quest, lo, hi, 1);
+    }
+  }
+  const counters = []; // [the quest, the stage, the global a script asks for it]
+  const counted = []; // [who, the global their death counts, the first stage their script asks for, by quest]
+  for (const [id, text] of scripts) {
+    const on = (attached.get(id) ?? []).map((a) => String(a).toLowerCase());
+    if (on.length > 0 && /getdeadcount/i.test(text)) for (const { actor, local } of deadCountLocals(text)) {
+      if (storyKills[actor]?.length) continue;
+      for (const i of infos) {
+        if (!on.includes(i.actor.toLowerCase()) || !i.conds.some((c) => c.type === '3' && c.name?.toLowerCase() === local)) continue;
+        for (const st of parseScript(i.result).stagesSet) { const [lo, hi] = rangeOf(i, st.quest); add(actor, st.quest, lo, Math.min(hi, st.index - 1)); }
+      }
+    }
+    const stack = []; // the test each open branch stands under
+    const firsts = {}; // quest -> the first stage this script asks for
+    for (const raw of text.split(/\r?\n/)) {
+      const line = stripComment(raw).trim().toLowerCase();
+      for (const m of line.matchAll(/getjournalindex\s*,?\s*"?(\w+)"?\s*\)?\s*(==|>=|=)\s*(\d+)/g)) if (Number(m[3]) > 0) firsts[m[1]] = Math.min(firsts[m[1]] ?? Infinity, Number(m[3]));
+      const head = line.match(/^(if|elseif|else|endif)\b/)?.[1];
+      if (head === 'if') { stack.push(line); continue; }
+      if (head === 'elseif') { stack[Math.max(0, stack.length - 1)] = line; continue; }
+      if (head === 'else') { stack[Math.max(0, stack.length - 1)] = ''; continue; }
+      if (head === 'endif') { stack.pop(); continue; }
+      const tally = line.match(/^set\s+"?(\w+)"?\s+to\s+\(?\s*"?(\w+)"?\s*\+\s*1\b/);
+      if (tally && tally[1] === tally[2] && stack.some((x) => /\bondeath\b/.test(x))) for (const who of on) counted.push([who, tally[1], firsts]);
+      const j = line.match(/^(?:setjournalindex|journal)\s*,?\s*"?(\w+)"?\s*,?\s*(\d+)/);
+      if (!j) continue;
+      for (const x of stack) for (const m of x.matchAll(/\(?\s*"?(\w+)"?\s*(?:>=|>|==|=)\s*[1-9]\d*/g)) counters.push([j[1], Number(j[2]), m[1]]);
+      if (stack.some((x) => /^(?:else)?if\s*\(?\s*gethealth\s*(?:<=?\s*0|<\s*1|==?\s*0)/.test(x))) for (const who of on) add(who, j[1], firsts[j[1]] ?? 1, Number(j[2]) - 1);
+    }
+  }
+  for (const [who, global, firsts] of counted) for (const [quest, index, g] of counters) if (g === global) add(who, quest, firsts[quest] ?? 1, index - 1);
+  for (const rows of Object.values(out)) rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1] || a[2] - b[2]));
+  return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
 /** OT3-974: ref-souls.json -- cellKey -> refKey -> {id, soul} for every placed object the content
  *  files fill with a soul (a CELL ref's XSOL: thirty filled gems in the retail data, eight on the
  *  Balmora Mages Guild's shelves). The server hands that soul to the character who picks the gem
@@ -2914,6 +3134,20 @@ export function storyTalk(dials, quests, scripts = new Map(), attached = new Map
 export function refSouls(placed) {
   const out = {};
   for (const [refKey, p] of placed) if (p.cell && p.soul) (out[p.cell] ??= {})[refKey] = { id: p.id, soul: p.soul };
+  return out;
+}
+
+/** Finding 2511: dear-refs.json -- cellKey -> refKey -> {id, n} for every loose thing the content files place that is worth more
+ *  than DEAR (all that lie there together). The server gives a placed thing to each character once, but knew the record only of what
+ *  a quest touches (phase-refs.json); for the rest it had the page's word, and that explains a gain up to DEAR only
+ *  (core/economy.ts PICKUP_WORTH, the same number). */
+export const DEAR = 500;
+export function dearRefs(placed, values) {
+  const out = {};
+  for (const [refKey, p] of placed) {
+    const n = Math.max(1, Math.abs(p.count ?? 1));
+    if (p.cell && (values.get(p.id) ?? 0) * n > DEAR) (out[p.cell] ??= {})[refKey] = { id: p.id, n };
+  }
   return out;
 }
 
@@ -3156,6 +3390,12 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
     const counted = deadCountTally(text);
     if (counted && counted.every(handled)) a.readsPlayer = [...new Set([...a.readsPlayer, 'dead-tally'])].sort();
   }
+  // Finding 2625 (OT3-3551): a door or the like (no actor) that opens to whoever has made a kill.
+  for (const [id, text] of db.scripts) {
+    const a = analysis.get(id);
+    if (!(classes[id]?.attachedTo ?? []).length || !a || a.readsPlayer.length || db.actorAttached.has(id)) continue;
+    if (deadCountGate(text)) a.readsPlayer = [...new Set([...a.readsPlayer, 'dead-gate'])].sort();
+  }
   // Finding 165 (OT3-1639): a watch of a follower that dialogue or the character's own script orders to follow the player.
   const followOrder = (obj) => new RegExp(`(^|\\n)\\s*(?:"${esc(obj)}"|${/\s/.test(obj) ? '(?!)' : esc(obj)})\\s*->\\s*ai(?:follow|escort)(?:cell)?\\b[^\\n]*\\bplayer\\b`, 'i');
   // Finding 495: ...or that they PositionCell (gadaynScript: the suitor a dialogue-started script stands in the shop).
@@ -3205,6 +3445,7 @@ function classifyScripts(db, classes, overrides, analysis) {
       if (e.attachedTo.length && e.attachedTo.every((o) => db.kinds.get(o) === 'CONT') && readsOwnContents(db.scripts.get(id) ?? '')) why.push('container-view');
       // finding 700 (OT3-1943): the water a crank moves is the character's own.
       if (e.attachedTo.length && !db.actorAttached.has(id) && watchesWater(db.scripts.get(id) ?? '')) why.push('own-water');
+      if (a.movesAway && e.attachedTo.length && !db.actorAttached.has(id)) why.push('moves-away'); // finding 2761
       // finding 724: locals kept for the actor's own lines, which the player's engine judges.
       if (db.actorAttached.has(id) && talkLocals(db.scripts.get(id) ?? '', a).some((v) => asked.has(v)
         && (asked.get(v).has(undefined) || e.attachedTo.some((o) => asked.get(v).has(o))))) why.push('talk-local');
@@ -3237,6 +3478,7 @@ function classifyScripts(db, classes, overrides, analysis) {
       rest.givesAgain = rest.givesAgain.filter((x) => db.kinds.has(x) && !['ACTI', 'CONT', 'DOOR', 'NPC_', 'CREA'].includes(db.kinds.get(x)));
       if (rest.givesAgain.length === 0) delete rest.givesAgain;
     }
+    if (rest.movesAway) { const { target, ...done } = rest.movesAway; rest.movesAway = { ...done, refs: movedAwayRefs(db.placed, e.attachedTo, target) }; } // finding 2761
     Object.assign(e, { run, why, textHash, analysis: rest });
     counts[run]++;
     for (const w of why) reasons[w] = (reasons[w] ?? 0) + 1;
@@ -3391,6 +3633,10 @@ export function ownEngineStages(writers, scripts, classes, globals, infoOf = () 
  *  below VA_VampCurse 20 and above it, but none at 20. A friend party credit put there never had the conversation.
  *  Read off the retail lines by test/sametalk1287.test.ts, which fails when another one is missing here. */
 export const SAME_TALK_STAGES = { va_vampchild: [70], va_vampcurse: [20] };
+/** Finding 2588: the cue for a scene only the player's own game plays. Meryn sends somebody on the stage (MS_Performers 30), and the script on the
+ *  mark there gives them fifteen seconds to stand on it: a friend credited with it was told nothing and had missed the show (150). Whoever
+ *  is at 10 or 20 keeps the script of the play and goes to Meryn themselves. In the same `journey` list. */
+export const OWN_CUE_STAGES = { ms_performers: [30] };
 /** Finding 1851: stages where the writer alone went wrong, by a word, a refusal or by being seen: the vow of silence broken, Azura's
  *  wager disturbed, the helm forgotten at Neminda's, Uryn Maren spoken to on his way. Nobody dies in them (`byDeath`), no ending of
  *  the quest need be written (`choices`), and whoever is credited one has failed beside a friend. Each read in the retail lines;
@@ -3401,14 +3647,22 @@ export const SLIP_STAGES = { tt_sanctusshrine: [70], da_azura: [25], da_mephala:
   hh_ashlanderebony: [200], hr_honorchallenge: [200], ht_monopoly: [200], ms_adulterer: [110], co_6: [100], co_12a: [150], mg_spycatch: [110],
   eb_bone: [50, 55], ms_estatesale: [25], // finding 2294
   // Finding 2300: the goblet called stolen, the riddles lost, and two words to the next person before the one who rewards.
-  tg_ss_churchpolice: [60], il_courtesy: [70], hr_clearsarethi: [110], tt_maargan: [110],
+  // Finding 2581: and the forged deed handed back to who forged it. Only since the engine mends her line can anybody do that.
+  tg_ss_churchpolice: [60], tg_ss_generosity2: [30], il_courtesy: [70], hr_clearsarethi: [110], tt_maargan: [110],
   // A word that needs less than the writer's friend has: Adusamsi saved by who was never sent (the errand's own end is 40 or 45, and at 50
   // Lalatia goes on to the next). Finding 2301: Vivec on Dagoth Ur, before he has offered Wraithguard; at 55 he offers it no more.
-  ic27_oracle_a: [50], b8_meetvivec: [55] };
+  ic27_oracle_a: [50], b8_meetvivec: [55],
+  // Finding 2586: the locket handed to Bolvyn Venim, the ledger to Yngling himself, and the agent told where Addhiranirr is. Caius asks
+  // for exactly 45 or 60: a friend who had won her over (45) and was moved to 53 had to begin again. 56 is written after 53.
+  tg_ss_generosity1: [30], tg_ss_yngling: [50], a1_6_addhiranirrinformant: [53, 56] };
 /** Finding 2300: "no" to the person who asks, where the question is not put again. A friend who has not answered keeps the question, as at a
- *  slip (they are in `slips` too), and unlike a slip the refusal holds: who said no is not taken along by the friend who says yes (1856). */
+ *  slip (they are in `slips` too), and unlike a slip the refusal holds against the friend's yes itself, the next step. No further: what the
+ *  friend writes after that, with a number above the no, is credited to who refused as to anybody in step (MV_RunawaySlave 97). */
 export const REFUSED_STAGES = { da_mephala: [30], eb_actor: [35], eb_bone: [30], eb_deadmen: [40], eb_invisible: [40], eb_pest: [26], eb_unrequited: [30],
-  ms_apologies: [7], mv_bountyhunter: [40], mv_lostring: [30], mv_richpilgrim: [30], mv_traderabandoned: [30], mv_wanderingpilgrim: [40] };
+  ms_apologies: [7], mv_bountyhunter: [40], mv_lostring: [30], mv_richpilgrim: [30], mv_traderabandoned: [30], mv_wanderingpilgrim: [40],
+  // Finding 2586, all of them read. Left out are a "no" that is asked again or ends the quest (each one's own already), and one after which
+  // the road goes on for both (MV_DeadTaxman 40, MV_SlaveMule 40, DA_Boethiah 45): the friend left behind would lose the rest.
+  mv_runawayslave: [36], mv_monsterdisease: [48], ms_adulterer: [100], ms_barbarianbook: [100] };
 /** Finding 1856: stages of another road that credit hands on all the same (quest -> the member's stage -> the writer's). The writer's
  *  road ends in the death of the one person who can still end the member's, and by one quest a death is shared: Falco (CO_12) owes his
  *  thanks from 100 on; Tul (MV_FakeSlave) writes nothing when he dies at 55. The writer's end is better than none. */
@@ -4066,7 +4320,8 @@ export function scan(files, opts = {}) {
   for (const { quest, index, side } of stageSides(liveSources, quests)) ((quests[quest].globals ??= {})[index] ??= {}).side = side;
   // (finding 504) quest -> the stages whose lines give different items or spells (IC29_Crusher 50's Foe-Grinder or
   // Foe-Quern by skill, IC2_Muck 15's spell of the player's choice), phase-quests.json `pick`: party credit can
-  // hand on neither, and past the stage the line is gone, so it stays the member's own.
+  // hand on neither, and past the stage the line is gone, so it stays the member's own. Finding 2333: nor can it know which number is
+  // theirs where the lines give more or less of one thing (Lassnr's five pelts or two).
   const picks = (quest, index, ids) => {
     if (ids.every((r) => r.length === ids[0].length && r.every((id) => ids[0].includes(id)))) return;
     own504(quest, index);
@@ -4092,7 +4347,7 @@ export function scan(files, opts = {}) {
     const at = key.lastIndexOf(':');
     const quest = key.slice(0, at), index = key.slice(at + 1);
     const rows = memberRows(itemFrom.get(key), quest, Number(index), all);
-    picks(quest, index, rows.map((r) => [...r.keys()]));
+    picks(quest, index, rows.map((r) => [...r].map(([id, n]) => `${n} ${id}`)));
     const items = {};
     for (const id of [...rows[0].keys()].sort()) {
       if (!rows.every((r) => r.has(id))) continue;
@@ -4146,6 +4401,80 @@ export function scan(files, opts = {}) {
     for (const k of Object.keys(rows[0]).sort()) if (rows.every((r) => r[k] > 0)) raises[k] = Math.min(...rows.map((r) => r[k]));
     if (Object.keys(raises).length > 0) (quests[key.slice(0, at)].raises ??= {})[key.slice(at + 1)] = raises;
   }
+  // Finding 2745: a stage a line of which changes what one faction thinks of another: every line that writes it, for whom it is, and what it changes
+  // (phase-quests.json `views`, core/factionviews.ts). Not where a script writes the stage as well: MoonAndStar runs again for a friend who takes their own ring.
+  const viewLines = new Map(), viewShut = new Set();
+  for (const s of liveSources) for (const st of s.parsed.viewGives ?? []) {
+    if (!quests[st.quest]) continue;
+    const key = `${st.quest}:${st.index}`;
+    if (!s.info) { viewShut.add(key); continue; }
+    if (!viewLines.has(key)) viewLines.set(key, []);
+    const house = s.info.pcFaction ?? (s.info.pcRank >= 0 ? (s.actor && db.npcFaction?.get(s.actor)) || s.faction || undefined : undefined);
+    viewLines.get(key).push({ s, row: { ...(house ? { house } : {}), views: Object.fromEntries(Object.entries(st.views).sort().map(([k, n]) => [k, [db.reactions?.get(k.split('|')[0])?.get(k.split('|')[1]) ?? 0, n]])) } });
+  }
+  for (const [key, all] of viewLines) {
+    if (viewShut.has(key) || !all.some((x) => Object.keys(x.row.views).length > 0)) continue;
+    const at = key.lastIndexOf(':'), quest = key.slice(0, at), index = key.slice(at + 1);
+    const seen = new Set(), rows = memberRows(all.map((x) => x.s), quest, Number(index), all).map((x) => x.row).filter((r) => { const k = JSON.stringify(r); return !seen.has(k) && seen.add(k); });
+    if (rows.some((r) => Object.keys(r.views).length > 0)) (quests[quest].views ??= {})[index] = rows;
+  }
+  // Finding 2686: stage -> by how much its speaker likes the player more for it (phase-quests.json `likes`: { "<index>": 10 }), the
+  // least any line of the stage gives. A script's own ModDisposition has no speaker the server could name: such a stage gives none.
+  const likeRows = new Map();
+  for (const s of liveSources) for (const st of s.parsed.likeGives ?? []) {
+    if (!quests[st.quest]) continue;
+    const key = `${st.quest}:${st.index}`, row = likeRows.get(key) ?? { from: [], n: [] };
+    row.from.push(s); row.n.push(s.from.startsWith('info:') ? st.likes : 0);
+    likeRows.set(key, row);
+  }
+  for (const [key, row] of likeRows) {
+    const at = key.lastIndexOf(':');
+    const n = Math.min(...memberRows(row.from, key.slice(0, at), Number(key.slice(at + 1)), row.n));
+    if (n > 0) (quests[key.slice(0, at)].likes ??= {})[key.slice(at + 1)] = n;
+  }
+  // Finding 2744: a stage one line of which gives more reputation or rank than the least above: every line that writes it, with what it asks for
+  // (phase-quests.json `thanks`, core/roadgifts.ts; not where a script writes the stage as well, for who has it from there heard no line; in the order of the files, and `file`, for where a later file's line stands is not known here). HR_RescueSarethi 100: 5 and a rank for a member, nothing for a stranger or beside the Hortator talk.
+  const standingRoads = new Map();
+  for (const s of liveSources) {
+    if (!s.info) continue;
+    const own = (s.actor && db.npcFaction?.get(s.actor)) || s.faction || undefined;
+    for (const st of s.parsed.standing ?? []) {
+      if (!quests[st.quest]) continue;
+      const rep = {}, raise = st.raise.map((f) => f ?? own).filter(Boolean);
+      for (const [f, n] of st.rep) if (n > 0 && (f ?? own)) rep[f ?? own] = (rep[f ?? own] ?? 0) + n;
+      const raises = Object.fromEntries(Object.entries((s.parsed.raiseGives ?? []).find((r) => r.quest === st.quest && r.index === st.index)?.raises ?? {}).filter(([, n]) => n > 0));
+      const line = s.parsed.stagesSet.filter((j) => quests[j.quest]), here = line.findIndex((j) => j.quest === st.quest && j.index === st.index);
+      const i = s.info, house = i.pcFaction ?? (i.pcRank >= 0 ? own : undefined);
+      const road = { topic: s.dial.id, maybe: [], at: [], num: [] };
+      if (house) { road.house = house; road.rank = Math.max(i.pcRank, 0) + 1; }
+      for (const c of i.conds) {
+        if (c.type === '4') road.at.push([c.name, Number(c.cmp), c.value]);
+        else if (c.type === '2') road.num.push([c.name, Number(c.cmp), c.value]);
+        else if (c.type === '1' && c.fn === '46' && own) { // the player is of the speaker's faction, or is not
+          const may = [0, 1].filter((v) => [v === c.value, v !== c.value, v > c.value, v >= c.value, v < c.value, v <= c.value][Number(c.cmp)]);
+          if (may.length === 1 && may[0] === 0) road.stranger = own;
+          else if (may.length === 1 && !road.house) { road.house = own; road.rank = 1; }
+        } else road.maybe.push([c.type, c.fn, c.cmp, c.name, c.value].join(' ').trim());
+      }
+      for (const [k, v] of [['who', i.actor], ['faction', i.faction], ['class', i.cls], ['cell', i.cell], ['liking', i.index > 0 ? i.index : undefined],
+        ['rank', i.rank >= 0 ? i.rank : undefined], ['sex', i.sex >= 0 ? i.sex : undefined], ['line', i.actor ? undefined : i.id], ['file', i.file]]) if (v !== undefined) road.maybe.push(`${k} ${v}`);
+      const before = line.slice(0, Math.max(here, 0)).filter((j) => j.quest !== st.quest).map((j) => [j.quest, j.index]);
+      const key = `${st.quest}:${st.index}`;
+      if (!standingRoads.has(key)) standingRoads.set(key, []);
+      standingRoads.get(key).push({ s, road: { ...Object.fromEntries(Object.entries(road).filter(([, v]) => !Array.isArray(v) || v.length > 0)), ...(before.length ? { with: before } : {}),
+        ...(Object.keys(rep).length ? { rep } : {}), ...(raise.length ? { raise } : {}), ...(Object.keys(raises).length ? { raises } : {}) } });
+    }
+  }
+  const byScript = new Set(liveSources.filter((s) => !s.info).flatMap((s) => s.parsed.stagesSet.map((j) => `${j.quest}:${j.index}`)));
+  for (const [key, all] of standingRoads) {
+    if (byScript.has(key)) continue;
+    const at = key.lastIndexOf(':'), quest = key.slice(0, at), index = key.slice(at + 1);
+    const roads = memberRows(all.map((x) => x.s), quest, Number(index), all).map((x) => x.road);
+    const st = quests[quest].standing?.[index], ra = quests[quest].raises?.[index];
+    const count = (l, f) => (l ?? []).filter((x) => x === f).length;
+    if (roads.some((r) => Object.entries(r.rep ?? {}).some(([f, n]) => n > (st?.rep?.[f] ?? 0)) || (r.raise ?? []).some((f) => count(r.raise, f) > count(st?.raise, f))
+      || Object.entries(r.raises ?? {}).some(([k, n]) => n > (ra?.[k] ?? 0)))) (quests[quest].thanks ??= {})[index] = roads;
+  }
   // Finding 1000: stage -> the sky its writer gives with it (phase-quests.json `sky`: { "<index>": [{ region, chances?,
   // current? }] }), only where every writer of the stage gives the same one.
   const skyRows = new Map();
@@ -4163,6 +4492,7 @@ export function scan(files, opts = {}) {
     (quests[key.slice(0, at)].sky ??= {})[key.slice(at + 1)] = JSON.parse(rows[0]);
   }
   for (const { quest, index, items } of stageHandIn(liveSources, quests)) (quests[quest].handIn ??= {})[index] = items; // finding 1620
+  for (const [quest, row] of Object.entries(carriedGold(liveSources, quests))) quests[quest].carried = row; // finding 2685
   // OT3-1063 (finding 096): the speaker's own locals that keep an item-giving writer from being
   // said twice (Baladas Demnevanni's `givenReward`, Cunius Pelelius's `givenKey`): the writer's
   // filter wants the local at its start value and its result sets it. A member credited the stage
@@ -4357,10 +4687,14 @@ export function scan(files, opts = {}) {
   // by GetDeadCount is there whenever it happened, so an early kill is not lost; the quest only does not want it yet.
   // Finding 1470: `n`: how many must be dead (`Dead <actor>` >= 5), where it is more than one.
   // Finding 1008: `place`: the stage is written only for a player who stands there. One road that asks for no place is enough.
-  const addKill = (actor, quest, index, source, from, asks, place, n = 1, by = undefined) => {
+  // Finding 2096: `road`: the first and the last stage at which this line asks; none: it asks whenever the death was.
+  const roads = new Map(); // row -> its roads
+  const addKill = (actor, quest, index, source, from, asks, place, n = 1, by = undefined, road = undefined) => {
     const list = (storyKills[actor] ??= []);
     const had = list.find((k) => k.quest === quest && k.index === index);
-    if (!had) { list.push({ quest, index, source, ...(from !== undefined ? { from } : {}), ...(asks > 0 ? { asks } : {}), ...(place ? { place } : {}), ...(n > 1 ? { n } : {}), ...(by ? { by } : {}) }); return; }
+    const row = (k) => (roads.get(k) ?? roads.set(k, []).get(k)).push(road ?? [0, Infinity]);
+    if (had) row(had);
+    if (!had) { list.push({ quest, index, source, ...(from !== undefined ? { from } : {}), ...(asks > 0 ? { asks } : {}), ...(place ? { place } : {}), ...(n > 1 ? { n } : {}), ...(by ? { by } : {}) }); row(list.at(-1)); return; }
     if (had.by !== by) delete had.by;
     if (had.place !== place) delete had.place;
     if (had.from !== undefined && !(from >= had.from)) { if (from === undefined) delete had.from; else had.from = from; } // the easiest road to the stage
@@ -4369,6 +4703,8 @@ export function scan(files, opts = {}) {
   };
   const asksOf = (info, quest) => Math.max(0, ...info.conds.filter((c) => c.type === '4' && c.name === quest && c.value !== null)
     .map((c) => (c.cmp === '0' || c.cmp === '3' ? c.value : c.cmp === '2' ? c.value + 1 : 0)));
+  const roadOf = (info, quest) => info.conds.filter((c) => c.type === '4' && c.name === quest && c.value !== null).reduce(([lo, hi], { cmp, value: v }) => [
+    Math.max(lo, cmp === '0' || cmp === '3' ? v : cmp === '2' ? v + 1 : 0), Math.min(hi, cmp === '0' || cmp === '5' ? v : cmp === '4' ? v - 1 : Infinity)], [0, Infinity]);
   for (const dial of db.dials.values()) {
     for (const info of dial.infos.values()) {
       if (!info.result) continue;
@@ -4378,12 +4714,12 @@ export function scan(files, opts = {}) {
         return (cmp === 0 && v >= 1) || (cmp === 1 && v === 0) || (cmp === 2 && v >= 0) || (cmp === 3 && v >= 1);
       }).map((c) => ({ a: c.name, n: Number(c.cmp) === 2 ? c.value + 1 : Number(c.cmp) === 1 ? 1 : c.value }));
       const from = `info:${dial.id}:${info.id}`;
-      for (const st of parseScript(info.result).stagesSet) for (const { a, n } of dead) addKill(a, st.quest, st.index, from, undefined, asksOf(info, st.quest), undefined, n);
+      for (const st of parseScript(info.result).stagesSet) for (const { a, n } of dead) addKill(a, st.quest, st.index, from, undefined, asksOf(info, st.quest), undefined, n, undefined, roadOf(info, st.quest));
       // OT3-1063 finding 230: a Dead-gated question (`Choice "..." n ...`) reaches the stages its
       // answers write: the INFOs of the same topic and speaker filtered on one of its values
       // (HR_GuardGuarHerds 50: Drulene Falen's bandits). Missed, the targets were open-world mobs.
-      if (dead.length) for (const st of choiceAnswerStages(dial, info)) for (const { a, n } of dead) addKill(a, st.quest, st.index, from, undefined, asksOf(info, st.quest), undefined, n);
-      for (const k of killStages(info.result)) addKill(k.actor, k.quest, k.index, from, undefined, asksOf(info, k.quest), undefined, k.n);
+      if (dead.length) for (const st of choiceAnswerStages(dial, info)) for (const { a, n } of dead) addKill(a, st.quest, st.index, from, undefined, asksOf(info, st.quest), undefined, n, undefined, roadOf(info, st.quest));
+      for (const k of killStages(info.result)) addKill(k.actor, k.quest, k.index, from, undefined, asksOf(info, k.quest), undefined, k.n, undefined, roadOf(info, k.quest));
     }
   }
   const lateDeaths = new Map(); // actor -> what its own OnDeath writes only from a stage on (finding 2094)
@@ -4410,7 +4746,19 @@ export function scan(files, opts = {}) {
       }
     }
   }
+  // Finding 2595: `sure`: the actor's own script writes this stage at every death (sureDeaths), so who killed them and has it not never had it read.
+  for (const [id, text] of db.scripts) if (/\bondeath\b/i.test(text)) for (const obj of db.attached.get(id) ?? []) for (const [quest, index] of sureDeaths(text)) {
+    const row = storyKills[obj]?.find((k) => k.quest === quest && k.index === index);
+    if (row) row.sure = true;
+  }
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);
+  // Finding 2096: `mute`: the stages on the way at which nobody asks after the death (Gamin Girith, CO_3 35: Falco asks at 10 only, and at 20 the
+  // quest needs Gamin's own word; Hecerinde: Habasi asks at 5 and from 50 on).
+  for (const list of Object.values(storyKills)) for (const k of list) {
+    const q = quests[k.quest];
+    const mute = [...(q?.stages ?? []), ...(q?.unlisted ?? [])].filter((i) => i > 0 && i >= (k.asks ?? 0) && i < k.index && !q.branches.includes(i) && !roads.get(k).some(([lo, hi]) => lo <= i && i <= hi));
+    if (mute.length > 0) k.mute = mute.sort((x, y) => x - y);
+  }
   // Finding 1288: an end of the quest that a script writes at this death (Graring, CO_8 100 and 150), past an end that does not need
   // it (60): the quest failed. `byDeath` has those a line of dialogue writes.
   for (const list of Object.values(storyKills)) for (const k of list) {
@@ -4419,6 +4767,16 @@ export function scan(files, opts = {}) {
     const better = (o) => o < k.index && !list.some((x) => x.quest === k.quest && x.index === o);
     if (k.source.startsWith('script:') && ends.includes(k.index) && (ends.some(better)
       || (!k.place && list.some((x) => x.place && x.quest === k.quest && x.source === k.source && x.index < k.index)))) k.fails = true;
+  }
+  // Finding 2332: `harm`: such an end (a line's or a script's) that gives nothing, while a stage no death writes is still ahead and gives something
+  // (TT_CuringTouch 200, Lette is dead; 100, cured). Not an order carried out (IL_WidowLand 120 is paid), nor where there is nothing better (Kjeld).
+  const byADeath = new Set(Object.values(storyKills).flatMap((l) => l.map((k) => `${k.quest}:${k.index}`)));
+  for (const list of Object.values(storyKills)) for (const k of list) {
+    const q = quests[k.quest];
+    if (!q || q.branches.length === 0 || (!k.fails && !q.byDeath?.includes(k.index))) continue;
+    const gives = (i) => q.standing?.[i] !== undefined || q.items?.[i] !== undefined || q.globals?.[i] !== undefined || q.pick?.includes(i) === true;
+    const better = (i) => i > Math.max(k.asks ?? 0, k.from ?? 0) && i >= Math.min(...q.branches) && !byADeath.has(`${k.quest}:${i}`) && gives(i);
+    if (!gives(k.index) && [...q.stages, ...(q.unlisted ?? [])].some(better)) k.harm = true;
   }
 
   const refTables = refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report);
@@ -4484,8 +4842,8 @@ export function scan(files, opts = {}) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.journey = [...new Set([...(row.journey ?? []), ...list])].sort((a, b) => a - b);
   }
-  // Finding 1287: and the stages whose next line can only be said in the same talk.
-  for (const [q, list] of Object.entries(SAME_TALK_STAGES)) {
+  // Finding 1287: and the stages whose next line can only be said in the same talk; finding 2588: and a cue of one's own.
+  for (const [q, list] of [...Object.entries(SAME_TALK_STAGES), ...Object.entries(OWN_CUE_STAGES)]) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.journey = [...new Set([...(row.journey ?? []), ...list.filter((i) => row.stages?.includes(i))])].sort((a, b) => a - b);
   }
@@ -4539,6 +4897,10 @@ export function scan(files, opts = {}) {
   const speakers = speakerRefs(db.placed, db.dials); // OT3-951
   const sales = dialogueSales(db.dials); // finding 193
   const talk = storyTalk(db.dials, quests, db.scripts, db.attached); // finding 1180
+  const parts = storyParts(db.dials, db.scripts, db.attached, storyKills, talk); // finding 2552
+  report.storyParts = Object.keys(parts).length;
+  const mouths = storyMouths(db.scripts, db.attached, talk); // finding 2743
+  report.storyMouths = Object.keys(mouths).length;
   const gifts = followGifts(db.placed, db.dials, db.scripts); // finding 1431
   report.followGifts = gifts.gives.length;
   report.storyTalk = Object.keys(talk).length;
@@ -4546,6 +4908,8 @@ export function scan(files, opts = {}) {
   report.speakerRefs = Object.values(speakers).reduce((n, c) => n + Object.keys(c).length, 0);
   const souls = refSouls(db.placed); // OT3-974
   report.refSouls = Object.values(souls).reduce((n, c) => n + Object.keys(c).length, 0);
+  const dear = dearRefs(db.placed, db.values); // finding 2511
+  report.dearRefs = Object.values(dear).reduce((n, c) => n + Object.keys(c).length, 0);
   const kept = keptClicks(db.placed, db.kinds, db.scripts, db.attached); // finding 2411
   report.keptClicks = Object.values(kept).reduce((n, c) => n + Object.keys(c).length, 0);
   const stashes = stashChests(db.placed, db.kinds, db.organic, db.emptyConts); // OT3-179
@@ -4560,7 +4924,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, victims, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, talk, gifts, speakers, souls, kept, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, victims, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, talk, parts, mouths, gifts, speakers, souls, dear, kept, stashes, globalDefaults, report };
 }
 
 /*
@@ -4911,9 +5275,12 @@ export function writeTables(outDir, t) {
   w('stat-raise-refs.json', t.statRaises ?? {}); // finding 192 (OT3-1682; always written, optional for the server)
   w('dialogue-sales.json', t.sales ?? {}); // finding 193 (OT3-1686; always written, optional for the server)
   if (t.talk) w('story-talk.json', t.talk); // finding 1180 (OT3-2240; optional for the server)
+  if (t.parts) w('story-parts.json', t.parts); // finding 2552 (optional for the server)
+  if (t.mouths) w('story-mouths.json', t.mouths); // finding 2743 (optional for the server)
   if (t.gifts) w('follow-gifts.json', t.gifts); // finding 1431 (OT3-2648; optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
   if (t.souls) w('ref-souls.json', t.souls); // OT3-974 (optional for the server)
+  if (t.dear) w('dear-refs.json', t.dear); // finding 2511 (optional for the server)
   w('kept-clicks.json', t.kept ?? {}); // findings 2411, 2412 (always written; without it the puzzle box can be lost again)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179
   if (t.globalDefaults) w('global-defaults.json', t.globalDefaults); // OT3-616 (optional for the server)

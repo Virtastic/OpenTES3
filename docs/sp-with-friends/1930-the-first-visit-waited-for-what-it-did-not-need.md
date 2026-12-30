@@ -12,7 +12,7 @@
   3. The bar counted files. A step sound of 20 KB moved it as far as 2 MB of an archive.
 - **Fix (OT3-3036):**
   - `preload()` can fetch byte ranges (`spans`). `OMW_START_BYTES` holds those of the three starts (new character, returning character,
-    title menu), recorded from the game. Low and high read the same files. The bytes stay in the page's memory until the loading screen goes;
+    title menu), recorded from the game. Low and high read the same files. The bytes stay in the page's memory until the loading screen goes (since OT3-2405, finding 1214, until the piece around them is on the device);
     what is not among them is read as ever. The whole pieces are fetched later, behind the menus and the sounds, for the next start.
   - Film, voices, sounds, in that order, are asked for when the wait is over and come while the engine loads. On a line under about
     6 Mbit/s the film is still waited for, or it would stop and start. A browser that can store nothing, or saves data, waits for all three.

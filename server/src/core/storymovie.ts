@@ -34,7 +34,7 @@ type Clock = { gameHour: number; day: number; month: number; year: number };
 export function nightOf(t: Clock, rested: number): number {
   return Math.floor((daysPassed(t) * 24 + t.gameHour + rested - 12) / 24);
 }
-const hourOf = (t: Clock, rested: number): number => (t.gameHour + rested) % 24;
+const hourOf = (t: Clock, rested: number): number => (((t.gameHour + rested) % 24) + 24) % 24; // below 0: days away (finding 748)
 
 interface Movie { when(doc: PlayerDoc, p: Player): boolean; nightly?: true }
 const stage = (doc: PlayerDoc, q: string): number => Math.max(0, charStage(doc, q));

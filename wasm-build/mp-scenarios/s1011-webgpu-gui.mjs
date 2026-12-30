@@ -56,10 +56,11 @@ import { compareImages, decodePng, encodePng } from '../image-diff.mjs';
 import { FIGURE_BOXES, GUI_BOOT_QUERY, GUI_CELL, GUI_NPC, GUI_POSE, GUI_STEPS, MYGUI_RE, PAIR, RING_CHAINED_RE, RING_GROWN_RE, PIPELINES_LATE_RE, boxFile, cropImage, figureShare, figureVerdict,
   guiBufferProblems, guiSceneProblem, mapBack, mapBox, mapToggled, menuScanPoints, pairBoxPx, retryFirst, shotFile, worldButtonPoints } from '../webgpu-accept.mjs';
 import { goodbye, talkTo } from './_dialogue.mjs';
+import { inBrowserDir } from '../firefox-cdp.mjs';
 import { RENDERERS, acceptSkip, apart, atPose, bootClient, errMsg, faultLines, pairRow, sameWorld, shoot, writeReport } from './_abrun.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const OUT = join(ROOT, 'wasm-build', 'harness-out', 's1011');
+const OUT = join(ROOT, 'wasm-build', 'harness-out', inBrowserDir('s1011'));
 const num = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' && Number.isFinite(Number(process.env[k])) ? Number(process.env[k]) : d);
 const WINDOW_S = num('S1011_WINDOW_S', 2);
 const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };

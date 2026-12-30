@@ -59,6 +59,11 @@ namespace Nif
         /// which the optimizer never merges; on binary alpha (DXT1 leaves) a test draws the same
         /// pixels, unsorted, and lets the shapes merge.
         std::optional<std::uint8_t> mAlphaTest;
+        /// OT3-1190 (`blend: keep`, with `alpha: test`): the blending stays on, so the edge stays soft; the test only stops
+        /// texels as clear as that from writing depth and hiding what is drawn after them.
+        bool mKeepBlend = false;
+        /// OT3-1190 (`switch: hair`): applied only when the caller passes hairFixes.
+        bool mHairSwitch = false;
         /// OT3-1075 (`texture: {from: <name>, to: <name>}`): every external NiSourceTexture of the
         /// file whose name is `from` (case-insensitive, either slash) names `to` instead. The
         /// loader then resolves `to` as it resolves any texture name (textures/ prefix, the .dds
@@ -124,8 +129,8 @@ namespace Nif
     struct NiAlphaProperty;
 
     /// OT3-964: blending off, testing on with GREATER `threshold`; the other bits (blend modes,
-    /// NoSorter) are kept, so the change is exactly the one the fix names.
-    void makeAlphaTested(NiAlphaProperty& property, std::uint8_t threshold);
+    /// NoSorter) are kept, so the change is exactly the one the fix names. `keepBlend`: blending stays on.
+    void makeAlphaTested(NiAlphaProperty& property, std::uint8_t threshold, bool keepBlend = false);
 
     /// Applies the matching entries to a freshly parsed file. Runs before Nif::cleanupFile so
     /// vertex and triangle indices are the file's own. `alphaFixes` false ([Models] mesh fix
@@ -134,8 +139,10 @@ namespace Nif
     /// OT3-1131: `collisionFixes` false (the default, [Models] mesh fix collision off) leaves every
     /// `collision: none` fix out, neither applied nor counted. It changes what collides, so it must
     /// be the same on every process of one world: the server decides it.
+    /// OT3-1190: `hairFixes` false (the default, [Models] mesh fix hair off) leaves every fix with `switch: hair` out, the same way. Visual only.
     MeshFixStats applyMeshFixes(
-        NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes = true, bool collisionFixes = false);
+        NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes = true, bool collisionFixes = false,
+        bool hairFixes = false);
 }
 
 #endif

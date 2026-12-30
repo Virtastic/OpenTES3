@@ -112,3 +112,16 @@ test("finding 2360: the factor's estate in Raven Rock is a home too: a stranger 
   for (const c of [owner, stranger]) { c.sendCellChange(bar, 0, 0, 0); await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === bar); }
   assert.equal((await take(stranger, bar, await drop(owner, bar))).ok, true, 'the bar is everybody\'s');
 });
+
+// Finding 2621: BM_SkaalAttack 100 and 105 give the player a house in the Skaal village.
+test("finding 2621: the house the Skaal give is a home too: a stranger takes nothing off its floor, junk throws nothing out", async (t) => {
+  const { server, join, drop, take } = await world(t);
+  const HOUSE = "Skaal Village, The Blodskaal's House";
+  const owner = await join('Owner', HOUSE), stranger = await join('Stranger', HOUSE);
+  const trophy = await drop(owner, HOUSE, 'daedric_crescent');
+  assert.equal((await take(stranger, HOUSE, trophy)).reason, 'not_yours');
+  for (let i = 0; i < MAX_LITTER_PER_ACCOUNT + 2; i++) await drop(owner, HOUSE);
+  const doc = await (server.world as unknown as { cells: CellStore }).cells.get(HOUSE);
+  assert.equal(Object.keys(doc.placed).length, MAX_LITTER_PER_ACCOUNT + 3);
+  assert.equal((await take(owner, HOUSE, trophy)).ok, true);
+});

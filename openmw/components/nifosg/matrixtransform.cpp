@@ -1,7 +1,33 @@
 #include "matrixtransform.hpp"
 
+#include <typeinfo>
+
 namespace NifOsg
 {
+    namespace
+    {
+        // By exact type: whatever is not known here is something, so a new kind of node is walked.
+        bool onlyBareBelow(const osg::Group& group)
+        {
+            for (unsigned int i = 0; i < group.getNumChildren(); ++i)
+            {
+                const osg::Node& child = *group.getChild(i);
+                if (child.getCullCallback() != nullptr)
+                    return false;
+                if (typeid(child) == typeid(MatrixTransform))
+                {
+                    if (!static_cast<const MatrixTransform&>(child).carriesNothing())
+                        return false;
+                }
+                else if (typeid(child) != typeid(osg::Group) || !onlyBareBelow(static_cast<const osg::Group&>(child)))
+                    return false;
+            }
+            return true;
+        }
+    }
+
+    bool MatrixTransform::sSkipBare = true;
+
     MatrixTransform::MatrixTransform(const Nif::NiTransform& transform)
         : osg::MatrixTransform(transform.toMatrix())
         , mScale(transform.mScale)
@@ -13,7 +39,32 @@ namespace NifOsg
         : osg::MatrixTransform(copy, copyop)
         , mScale(copy.mScale)
         , mRotationScale(copy.mRotationScale)
+        , mCarriesNothing(copy.mCarriesNothing) // OSG copies the bound with its "computed": the answer found with it goes along
     {
+    }
+
+    bool MatrixTransform::isBare(const osg::MatrixTransform& node)
+    {
+        return sSkipBare && typeid(node) == typeid(MatrixTransform)
+            && static_cast<const MatrixTransform&>(node).carriesNothing() && node.getCullCallback() == nullptr;
+    }
+
+    void MatrixTransform::accept(osg::NodeVisitor& nv)
+    {
+        if (!nv.validNodeMask(*this))
+            return;
+        if (nv.getVisitorType() == osg::NodeVisitor::CULL_VISITOR && isBare(*this))
+            return;
+        nv.pushOntoNodePath(this);
+        nv.apply(*this);
+        nv.popFromNodePath();
+    }
+
+    osg::BoundingSphere MatrixTransform::computeBound() const
+    {
+        const osg::BoundingSphere bound = osg::MatrixTransform::computeBound();
+        mCarriesNothing = !bound.valid() && onlyBareBelow(*this);
+        return bound;
     }
 
     void MatrixTransform::setScale(float scale)

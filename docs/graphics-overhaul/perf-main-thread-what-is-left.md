@@ -48,7 +48,7 @@ Costs in ms of main thread a frame on an idle laptop. A small laptop takes two t
 | 3 | **The picture under the water**, 119 parts drawn again on low and 132 on mid at Balmora's street (`water.cpp`, `Refraction`) | 0.8 to 1.2 | 0.8 to 1.3 | computed: parts from the cull model, times 6.4 to 10.2 µs; an upper bound | not to draw it when houses hide the water. Not designed, needs a test whether water is visible | none | step 2; cheap to add to step 1 |
 | 4 | **Merged pieces that are never kept** (OT3-2645, `osg_wgpu_bridge.cpp`) | not known, perhaps 0 | 0.3 to 1 | high: counted and computed, 1.5. Mid: guess. Low has no far merged pieces | about 20 lines, landed for the next bake (`5d7a666c6`, finding 1422) | none | steps 1 and 2 |
 | 5 | **Old GL buffers** (OT3-1505, `IncrementalCompileOperation.cpp`) | 0.4 | 0.4 | measured on high; grows with what is loaded, not with the tier | a few lines in OSG, draft ready; **OSG and the builder image must be rebuilt** | none | step 3 |
-| 6 | **Bones that carry nothing** (OT3-2646, `Skeleton::traverse`), see below | 0.1 to 0.3 | 0.3 to 0.5 | computed for high (0.4 to 0.7), guess for the others | one early return in each of the two cull visitors | none | step 3 |
+| 6 | **Bones that carry nothing** (OT3-2646, `Skeleton::traverse`), see below | 0.1 to 0.3 | 0.3 to 0.5 | computed for high (0.4 to 0.7), guess for the others | **written 24 December**, in no build yet, `?barebones=0` compares | none | step 3 |
 | 7 | **Mechanics** | up to 1 | up to 1 | measured on high; depends on people, not on the tier | nothing known | high | **stays** |
 | 8 | **Animations and nodes** | 0.4 to 0.7 | 0.7 | measured on high | nothing cheap | some | mostly step 3 |
 
@@ -64,6 +64,16 @@ A body's skeleton is walked by every camera that sees it. OSG skips what is outs
 - Measured: skeletons take 1.65 to 2.67 ms of the cull on high. 1.33 to 2.06 of that is the bones themselves, only 0.15 to 0.35 what hangs on them.
 - Counted in the retail files, nodes that carry nothing: a person 19 to 25 of about 60; beast folk 28 of 68; guar 69 of 69; nix-hound 70 of 70; cliff racer 55 of 55. The skin does not hang on the bones, so a creature's whole walk is for nothing.
 - **Trap:** particle emitters and lamps work during this walk and have no ball either. They must not be skipped.
+
+**Written 24 December 2026 (OT3-2646), in no build yet, gain not measured.** `NifOsg::MatrixTransform::accept`: a camera passes by a bone below which there is nothing but plain bones and plain groups. `?barebones=0` walks them as before, to compare. Why the picture is the same:
+
+- **Things attached later** (weapon, shield, torch, light, arrow, spell glow, soul effect): the answer is found together with the ball, and OSG throws that away up to the root when anything is attached or taken off at any depth. So it is right in the frame in which the thing appears.
+- **Things a script or an animation shows or hides:** what is hidden still counts as something, so its bones are walked as before.
+- **Emitters, updaters, lamps, switches, and any node of a kind not known here** count as something.
+- **Shadows and the water picture** use the same walk; the walk that measures the sun map's box looks for drawables only and leaves the same bones out.
+- **The first-person arms** are walked like any body, by the same rule; their own angle of view hangs on the root above.
+- **The mouse, searches by name, animation and the simulator** are other walks and see all bones as before. The skin takes its bones from their matrices, not from the camera.
+- **The balls still move:** they are found as before; only the walk is left out.
 
 ## How to read the next build
 

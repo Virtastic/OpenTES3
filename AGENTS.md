@@ -166,7 +166,7 @@ CDN (proxied DNS) → edge Caddy (/opt/edge, vhost sites/opentes3.caddy, CDN ori
   a host port.
 - The deploy keeps `:prod` and `:prev` image tags.
 - Find out what is live by its engine hash:
-  `curl -s https://play.opentes3.com/index.html | grep -o '__ENGINE_VER = "[^"]*"'`.
+  `curl -s https://play.opentes3.com/index.html | grep -oE '__ENGINE_VER = "\w+"'`.
 - **The box is shared.** Never stop, prune or restart anything that is not `opentes3*`. Never run
   `docker system prune` or `docker image prune -a`. Mind the disk and RAM.
 - **Never build on the VPS.** Images are built on the laptop and shipped.
@@ -389,7 +389,7 @@ The standing goal for these loops is in `docs/GOAL-V2.md`.
   `openmw-mp:tier2` / prod peer image runs as uid **1001**, so mounted secrets must be readable by
   that uid.
 - The peer needs real retail data at `/data/gamedata`. Without `Morrowind.esm` it does not
-  start; the deploy gates check for `simpeer.ready_to_spawn`.
+  start; the deploy gates check for `"event":"simpeer.ready"` (`simpeer.ready_to_spawn` is written before the start and proves nothing).
 - A test that reads files outside `server/` must `skip` when they are absent, or the peer image
   build fails.
 - Engine C++: before committing, run `~/opentes3-work/bin/syn-hooks.sh <tree> <changed .cpp/.hpp>`. It

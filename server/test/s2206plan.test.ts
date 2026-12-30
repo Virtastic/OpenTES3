@@ -56,7 +56,7 @@ test('s2206: the spy notes a report and a declaration, and nothing else', opts, 
   assert.equal(s.send(frame('PlayerInventory')), 7);
   s.send(frame('PlayerInventoryX')); s.send('PlayerInventory'); s.send(new Uint8Array(3));
   s.send(frame('PlayerInventory').buffer);
-  assert.deepEqual({ ...w['__s2206'] }, { reports: [10], declared: [20, 20] });
+  assert.deepEqual({ ...w['__s2206'] }, { reports: [10], declared: [20, 20], star: [] });
   assert.equal(s.sent.length, 5);
 });
 

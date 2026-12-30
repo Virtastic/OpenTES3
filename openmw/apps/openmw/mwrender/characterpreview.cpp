@@ -22,6 +22,7 @@
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
+#include <components/sceneutil/pbrlite.hpp>
 #include <components/sceneutil/rtt.hpp>
 #include <components/sceneutil/shadow.hpp>
 #include <components/settings/values.hpp>
@@ -315,7 +316,10 @@ namespace MWRender
         stateset->addUniform(new osg::Uniform("skinAmount", 0.f));
         stateset->addUniform(new osg::Uniform("selfGrain", 0.f)); // OT3-2213: no wall's grain on the figure
         stateset->addUniform(new osg::Uniform("layerGrain", osg::Vec4f()));
+        stateset->addUniform(new osg::Uniform("whiteWater", 0.f)); // OT3-1264: nor a waterfall's light
         stateset->addUniform(new osg::Uniform("ghostLook", osg::Vec2f(0.f, 1.f)));
+        stateset->addUniform(new osg::Uniform("flameBreath", 0.f));
+        stateset->addUniform(new osg::Uniform("windowGlow", osg::Vec3f()));
         stateset->addUniform(new osg::Uniform("distortionStrength", 0.f));
         // The weather's, on the engine's root above: this light is the figure's own.
         stateset->addUniform(new osg::Uniform("sunDirectness", 1.f));
@@ -323,14 +327,16 @@ namespace MWRender
         stateset->addUniform(new osg::Uniform("webDayCap", Settings::shaders().mWebPeopleCap ? 2.f : 0.f));
         // OT3-2527: nor its haze, fog and rain: the figure stands 700 units from its camera, and a blizzard took half its light.
         stateset->addUniform(new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f)));
-        stateset->addUniform(new osg::Uniform("pbrState", osg::Vec4f(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, 0.f, Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f)));
+        stateset->addUniform(new osg::Uniform("pbrState", osg::Vec4f(SceneUtil::pbrHighlightState(), 0.f, Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f)));
 #ifdef __EMSCRIPTEN__
         // The osg::Fog above does nothing on the web: the shaders read these (as in localmap.cpp).
         stateset->addUniform(new osg::Uniform("osg_Fog_start", 10000000.f));
         stateset->addUniform(new osg::Uniform("osg_Fog_end", 10000000.f));
         stateset->addUniform(new osg::Uniform("osg_Fog_scale", 0.f));
+        stateset->addUniform(new osg::Uniform("osg_Fog_density", 0.f)); // OT3-1209
 #endif
         stateset->addUniform(new osg::Uniform("viewmodelDepth", osg::Vec2f(0.f, 0.f))); // OT3-1185: not the arms' value
+        stateset->addUniform(new osg::Uniform("viewmodelShade", 0.f)); // OT3-1211: as viewmodelDepth
 
         osg::ref_ptr<osg::Texture2D> dummyTexture = new osg::Texture2D();
         dummyTexture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);

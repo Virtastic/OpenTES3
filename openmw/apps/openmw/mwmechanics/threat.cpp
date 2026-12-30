@@ -8,8 +8,11 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <string>
+#include <vector>
 
 #include <components/debug/debuglog.hpp>
+#include <components/esm/refid.hpp>
 #include <components/esm3/loadmgef.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -123,6 +126,25 @@ namespace MWMechanics::Threat
                 if (package->sideWithTarget() && keyOf(package->getTarget()) == k)
                     return true;
             return false;
+        }
+
+        /** The avatar `owner` summoned it: no companion, whom a quest may need alive. */
+        bool isSummonOf(const MWWorld::Ptr& body, Key owner)
+        {
+            const ESM::RefNum master = MWMP::summonerOf(body.getCellRef().getRefNum());
+            return master.isSet() && MWMP::Aggro::keyOf(master.mContentFile, master.mIndex) == owner;
+        }
+
+        /** OT3-3409: a companion the server names as one no quest needs ([aggro] hirelings, empty by default). */
+        bool isHired(const MWWorld::Ptr& body)
+        {
+            static const std::vector<ESM::RefId> ids = [] {
+                std::vector<ESM::RefId> v;
+                for (const std::string& id : tunables().hired)
+                    v.push_back(ESM::RefId::stringRefId(id));
+                return v;
+            }();
+            return !ids.empty() && std::find(ids.begin(), ids.end(), body.getCellRef().getRefId()) != ids.end();
         }
 
         std::string nameOf(const MWWorld::Ptr& actor)
@@ -298,6 +320,7 @@ namespace MWMechanics::Threat
             int fightable = -1; // asked only when the side has a second body: canFight casts a ray
             float nearest = std::numeric_limits<float>::max(); // any body
             float pet = std::numeric_limits<float>::max(); // its nearest creature that fights here
+            bool summon = false, other = false; // a summon of the player's own, or a hireling, fights here; anybody else of theirs is in it
         };
         const auto fights = [&](const MWWorld::Ptr& body) {
             const ESM::RefNum ref = body.getCellRef().getRefNum();
@@ -321,6 +344,8 @@ namespace MWMechanics::Threat
             if (keyOf(targets[i]) != owner && d < s.pet && fights(targets[i])
                 && targets[i].getClass().getCreatureStats(targets[i]).getAiSequence().isInCombat(actor))
                 s.pet = d;
+            if (keyOf(targets[i]) != owner)
+                (isSummonOf(targets[i], owner) || isHired(targets[i]) ? s.summon : s.other) = true;
             int can = -1;
             if (s.index >= 0)
             {
@@ -375,6 +400,7 @@ namespace MWMechanics::Threat
                 if (side != sides.end())
                 {
                     p.distance = std::min(p.distance, side->second.nearest);
+                    p = MWMP::Aggro::onlySummons(p, side->second.summon && !side->second.other);
                     p = MWMP::Aggro::withPet(p, side->second.pet < std::numeric_limits<float>::max(), side->second.pet);
                 }
                 if (probe && p.alive && p.sameSpace && (p.visible || p.byPet))
@@ -393,8 +419,17 @@ namespace MWMechanics::Threat
             std::vector<MWWorld::Ptr> stop;
             for (const auto& [k, why] : dropped)
             {
+                const auto of = sides.find(k);
                 Log(Debug::Info) << "[mp] aggro drop: " << nameOf(actor) << " pid=" << pidOf(k) << " ("
-                                 << MWMP::Aggro::dropName(why) << ")";
+                                 << MWMP::Aggro::dropName(why) << ") foes=" << targets.size()
+                                 << (of == sides.end() ? " side=none" : "")
+                                 << (of != sides.end() && of->second.summon ? " summon" : "")
+                                 << (of != sides.end() && of->second.other ? " other" : "")
+                                 << (of != sides.end() && of->second.pet < std::numeric_limits<float>::max() ? " pet fights" : "");
+                // Finding 2430: not a protected one, who is out of the fight as the dead are but did not fall.
+                if (const MWWorld::Ptr body = ptrOf(k); why == MWMP::Aggro::Drop::Death && !body.isEmpty()
+                    && body.getClass().getCreatureStats(body).isDead())
+                    noteFallen(actor, body);
                 for (const MWWorld::Ptr& target : targets)
                     if (onSide(target, k))
                         stop.push_back(target);
@@ -482,6 +517,14 @@ namespace MWMechanics::Threat
         // only guards a table left from before the actor turned to pursuit).
         if (end != MWMP::Aggro::End::None && !seq.isInPursuit() && !actor.getClass().isClass(actor, "Guard"))
             reset(actor, seq, end == MWMP::Aggro::End::Left);
+    }
+
+    void noteTruce(const MWWorld::Ptr& actor)
+    {
+        if (!on())
+            return;
+        if (MWMP::Aggro::Table* t = registry().find(keyOf(actor)))
+            t->noteTruce();
     }
 
     std::string describe(const MWWorld::Ptr& actor)

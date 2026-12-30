@@ -217,16 +217,22 @@ local function applyArmor(attack)
     end
 end
 
+-- OpenTES3 finding 2785: on the simulator, where blows are decided, a player is an avatar: an NPC's body.
+local function isPlayersBody(object)
+    return Player.objectIsInstance(object) or (mp.isAvatar ~= nil and mp.isAvatar(object) == true)
+end
+
 local function adjustDamageForDifficulty(attack, defendant)
-    local attackerIsPlayer = attack.attacker and Player.objectIsInstance(attack.attacker)
+    local attackerIsPlayer = attack.attacker ~= nil and isPlayersBody(attack.attacker)
     -- The interface guarantees defendant is never nil
-    local defendantIsPlayer = Player.objectIsInstance(defendant)
+    local defendantIsPlayer = isPlayersBody(defendant)
     -- If both characters are NPCs or both characters are players then
     -- difficulty settings do not apply
     if attackerIsPlayer == defendantIsPlayer then return end
 
     local fDifficultyMult = core.getGMST('fDifficultyMult')
     local difficultyTerm = core.getGameDifficulty() * 0.01
+    if difficultyTerm == 0 then return end -- OpenTES3 finding 2785: as shipped: the blow is not touched at all
     local x = 0
 
     if defendantIsPlayer then

@@ -150,3 +150,21 @@ test('finding 059: a refused drop put back into the pack is not an unexplained i
   assert.equal(itemSources.worst().length, 1, 'a gain past the returned count was explained by the refusal');
   c.close();
 });
+
+test('finding 059: the pack without it was told before the drop itself: its return is no unexplained increase either', async (t) => {
+  itemSources.reset();
+  const c = await boot(t, 24);
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }] }); // the pack overtook the drop
+  c.sendEvent('ObjectSpawnRequest', {
+    tempId: 9, recordId: 'iron_dagger', cellKey: '20,20', x: 1, y: 2, z: 3, rotZ: 0, count: 1, fromInventory: true });
+  await c.waitEvent('ObjectSpawnRefused', (v) => (v as { tempId?: number }).tempId === 9);
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 2 }], statesSeen: 1 }); // heard, and back in the pack
+  await new Promise((r) => setTimeout(r, 300));
+  itemSources.sweep(Date.now() + PENDING_MS + 1000);
+  assert.deepEqual(itemSources.worst().map((w) => [w.charId, w.unexplained]), [], 'the returned dagger read unexplained');
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 3 }], statesSeen: 1 }); // one from nowhere
+  await new Promise((r) => setTimeout(r, 300));
+  itemSources.sweep(Date.now() + PENDING_MS + 1000);
+  assert.equal(itemSources.worst().length, 1, 'a gain past the returned count was explained by the refusal');
+  c.close();
+});

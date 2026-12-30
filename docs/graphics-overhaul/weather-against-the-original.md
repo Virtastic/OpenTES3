@@ -12,7 +12,7 @@ Low tier: [`low-against-the-original.md`](low-against-the-original.md), section 
 |---|---|---|---|
 | Rain and thunder: number of drops, speed, lightning in fog and light | as OpenMW | none | read |
 | Dark bars among the drops, stripes and white dots on wet rock | our faults, mended for the next build: OT3-2473, 2466, 2474 | was wrong | seen before the mend, not after |
-| Lightning strikes at a different moment on each player's screen | the original has one player; draft `sw1-lightning.diff`, OT3-1693 | multiplayer | read |
+| Lightning strikes at a different moment on each player's screen | the original has one player; mended on ot3-january, not played yet (OT3-1693) | multiplayer | read |
 | **Ash and blight: the veil of dust** | **about half as thick**, section 2, OT3-2838 | a side effect of two softenings | seen thin; the share is computed |
 | Snow and blizzard | magenta clouds (OT3-2652) and silent blizzards (OT3-2656) are mended; the rest reads as OpenMW | was wrong | read, no picture |
 | Snow, ash, blight and blizzard after a door | they are there at once: the mesh carries saved particles over their whole life (corrected in pass 341; pass 340 said they start from none) | what the original does was not checked | counted in the retail meshes, loader read |
@@ -40,7 +40,43 @@ Low tier: [`low-against-the-original.md`](low-against-the-original.md), section 
 
 From the six emitters of `ashcloud.nif` (size, speed, lifetime, spread), by simulation. The puff's texture is approximated, so trust the ratio and not the third digit.
 
-**What to do.** First look; it needs no code: `sea-ashwind` (s2009's scene) as it is, with `?eyefade=0`, and with `?nosoft=1`, which is nearest to the original's rule. The near fade must stay: without it a puff fills the screen and vanishes in one frame.
+**Corrected on 2026-12-25 (OT3-2838, by reading; not seen).** It is worse than the table, and a fault of ours. The near fade also multiplies by the angle between the line of sight and the particle's
+normal, on the belief that the normal faces the camera. It is one fixed direction, (0.3, 0.3, 0.3) in the storm's own space (`nifosg/particle.cpp`), on both renderers. So the dust depends on where one looks. Reckoned again, mean of eight directions, level view:
+the original 0.41, soft particles only 0.36, **ours 0.11, and 0.025 in the thinnest direction**. Snow and the small flakes have the same loss, which fits the thin snowfall of `65b8c54f`.
+`?fulldust=1` (off) fades by the distance alone, over half a puff's size: 0.32, and 0.36 once OT3-1254 has taken out the 0.845. What is still missing is the near fade itself, which must stay. No cost: the same puffs, the same pixels.
+
+| share of the picture covered, mean of eight directions | original | today | `?fulldust=1` | with OT3-1254 too | today in the thinnest direction |
+|---|---|---|---|---|---|
+| ash storm, puffs | 0.45 | 0.11 | 0.34 | 0.38 | a tenth of the original |
+| blight storm, puffs | 0.42 | 0.10 | 0.31 | 0.35 | a tenth |
+| snowfall | 0.0088 | 0.0015 | 0.0071 | 0.0085 | a twelfth |
+| blizzard, clouds | 0.19 | 0.05 | 0.14 | 0.16 | an eighth |
+| blizzard, flakes | 0.0028 | 0.0009 | 0.0022 | 0.0026 | a seventh |
+
+Reckoned again for all kinds with the alpha of the game's own textures and the figures of the four models (so ash is 0.45 here, not 0.41). The small flakes of ash and blight (4.5 units) cover next to nothing; they go from 0.24 to 0.84 of what they were.
+**All of them pass through one place, the weather loop of `sky.cpp`, and it is the only one that fades particles by an angle.** Smoke, steam, waterfalls and flames have no near fade, so they never lost anything; material files and shader properties are for surfaces, with real normals. Rain is made outside that loop, without soft particles, so it has no such fade. Only a mod's model could still ask for the rule by the angle on particles (its own `soft_effect` data).
+Ash and blight turn with the storm, which blows away from Red Mountain: their thin way to look is half into the wind, to the left (and its opposite). A blizzard always blows north and its model stands the other way: half into the wind, to the right, south-west and north-east. Snow does not turn: south-east and north-west.
+The nodes inside the models were read too: those of the dust and of the snow leave the normal's direction as it is, those of the blizzard's drifts turn only its height, and those of its flakes also turn it by 7 degrees.
+
+**Can one still find the way?** What is left of a wall's contrast behind fog and particles, by reckoning (fog from the table of [`distant-land-and-horizon.md`](distant-land-and-horizon.md), section 3; full = with OT3-1254):
+
+| at | original | low, today / full | high, today / full |
+|---|---|---|---|
+| blizzard, 500 units | 0.30 | 0.69 / 0.67 | 0.50 / 0.49 |
+| blizzard, 750 | 0.28 | 0.43 / 0.41 | 0.30 / 0.28 |
+| blizzard, 1,000 | 0.27 | 0.18 / 0.17 | 0.10 / 0.09 |
+| ash, 500 | 0.53 | 0.94 / 0.72 | 0.94 / 0.72 |
+| ash, 1,000 | 0.43 | 0.89 / 0.61 | 0.69 / 0.47 |
+| ash, 1,500 | 0.39 | 0.69 / 0.47 | 0.44 / 0.29 |
+| blight, 750 | 0.49 | 0.90 / 0.66 | 0.62 / 0.46 |
+| blight, 1,000 | 0.46 | 0.70 / 0.50 | 0.48 / 0.34 |
+
+Near by one sees more than in the original. Farther off one already sees less, from the fog, not the particles. In a blizzard the switch takes 0.02 at most. In ash and blight it takes more, and on high the original is passed from about 1,100 (ash) and 700 units (blight) on.
+For somebody who stands still, particles alone never hide more than the original's: every fade is at most 1. (With `?blizzard=1` the flakes keep their place in the world, so a runner meets other ones than in the original.) If the storms are too thick then, the fog is what to thin (`?fogend=40960`), not the dust.
+
+Pictures: s2009, look `fulldust`.
+
+**What to do (before that).** First look; it needs no code: `sea-ashwind` (s2009's scene) as it is, with `?eyefade=0`, and with `?nosoft=1`, which is nearest to the original's rule. The near fade must stay: without it a puff fills the screen and vanishes in one frame.
 If it should be thicker, raise the alpha of the storm's systems only. Whether alpha above 1 survives to the shader has not been checked. Engine rebake. **A look decision, so it is not made here.** The same 0.845 dims every soft flame and smoke by 15% on every tier.
 
 **Added in pass 341:** the fog of a storm is also thicker than by the original's rule ([`distant-land-and-horizon.md`](distant-land-and-horizon.md), section 3), so judge both together: add `?fogend=40960` to the three pictures.

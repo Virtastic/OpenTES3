@@ -88,9 +88,24 @@ test('OT3-2417: the mirror ends in haze: its fog is complete at the distance lim
     float start = f.first, end = f.second; mirrorFog(start, end, 8192.f); std::printf("%g %g ", start, end); }`);
   assert.equal(out[0]!.trim(), '4915.2 8192 -300 1180');
   const cpp = readFileSync(join(MW, 'water.cpp'), 'utf8');
-  srcMatch(cpp, /if \(\*mMaxDistance > 0\.f\)[^\n]*\n\s+cv->getProjectionCullingStack\(\)\.back\(\)\.getFrustum\(\)\.add\(osg::Plane\(0\.0, 0\.0, 1\.0, \*mMaxDistance\)\);/);
+  srcMatch(cpp, /if \(maxDistance > 0\.f\)[^\n]*\n\s+cv->getProjectionCullingStack\(\)\.back\(\)\.getFrustum\(\)\.add\(osg::Plane\(0\.0, 0\.0, 1\.0, maxDistance\)\);/);
   srcMatch(cpp, /mClipCullNode->setMaxDistance\(mInterior \? 0\.f : mDistance\);/, 'rooms keep their whole reflection');
   srcMatch(readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8'), /setFogColor\(fogColor\);\n\s+mWater->setSceneFog\(fogStart, fogEnd, fogColor\);/);
+});
+
+test('OT3-1529: the picture under the water ends at the limit, further from a height; from under water, in rooms and without the switch it does not end', host, () => {
+  const out = runHost(`
+  for (const float height : { 250.f, 512.f, 700.f, 2000.f, 0.f, -300.f }) std::printf("%g ", waterPictureDistance(8192.f, kRefractionPerHeight, height));
+  std::printf("\\n%g %g\\n", waterPictureDistance(0.f, kRefractionPerHeight, 700.f), waterPictureDistance(0.f, 0.f, 700.f));
+  std::printf("%g %g\\n", waterPictureDistance(8192.f, 0.f, 700.f), waterPictureDistance(8192.f, 0.f, -700.f));`);
+  assert.deepEqual(out.map((l) => l.trim()), ['8192 8192 11200 32000 0 0', '0 0', '8192 8192'], 'by height; off; the mirror has the limit alone');
+  const cpp = readFileSync(join(MW, 'water.cpp'), 'utf8');
+  // the refraction's plane looks down, so the eye above the water is at a negative distance from it
+  srcMatch(cpp, /waterPictureDistance\(\s*\*mMaxDistance, \*mDistancePerHeight, static_cast<float>\(-mCullPlane->distance\(eyePoint\)\)\);/);
+  srcMatch(cpp, /osg::Plane\(osg::Vec3d\(0, 0, -1\), osg::Vec3d\(0, 0, waterLevel\)\)/);
+  srcMatch(cpp, /setMaxDistance\(\s*isInterior \? 0\.f : Settings::water\(\)\.mWebRefractionDistance\.get\(\), WaterLook::kRefractionPerHeight\);/, 'rooms keep their whole floor');
+  srcMatch(cpp, /if \(mInterior != wasInterior && mRefraction\)\s*mRefraction->setInterior\(mInterior\);/, 'and the switch follows the door');
+  srcMatch(readFileSync(join(ROOT, 'openmw', 'files', 'settings-default.cfg'), 'utf8'), /\nweb refraction distance = 0\n/);
 });
 
 test('OT3-1335: the underwater light -- noon 1, midnight at the floor (>= 2x darker), less as the day fades, interiors untouched', host, () => {
@@ -198,7 +213,7 @@ test('finding 2076 (OT3-3301): the light under water goes by the hour: the origi
 
 test('finding 2076: the view from above keeps its colours: the tint reaches the fog of the diver alone', eng, () => {
   const rm = readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8'), frag = readFileSync(FRAG[0]!, 'utf8');
-  srcMatch(rm, /look\.mDeep = osg::Vec3f\(mWaterDeep\[0\], mWaterDeep\[1\], mWaterDeep\[2\]\);/, 'from above: the deep colour, untinted');
+  srcMatch(rm, /now\.deep\[i\] = mWaterDeep\[i\];[\s\S]*look\.mDeep = osg::Vec3f\(now\.deep\[0\], now\.deep\[1\], now\.deep\[2\]\);/, 'from above: the deep colour, untinted');
   assert.equal(rm.match(/regionTint\(/g)?.length, 3, 'one use, three channels');
   assert.equal(frag.match(/underwaterColour/g)?.length, 2, 'declared, and read once');
   srcMatch(frag, /if \(cameraPos\.z < 0\.0\)\s*reflection = underwaterColour;/, 'only with the camera below the surface');
@@ -265,7 +280,7 @@ test('OT3-1306/1335: the engine wiring -- define, uniforms, the fog colour and t
   const i = rm.indexOf('updateWaterLook(paused ? 0.f : dt, mCamera->getPosition());');
   assert.ok(i > 0 && i < rm.indexOf('osg::Vec4f fogColor = mFog->getFogColor(isUnderwater);'), 'the look is set before the frame reads the fog colour');
   srcMatch(rm, /if \(colour >= 1\)\s*mFog->setUnderwaterLook\(WaterLook::underwaterLightScale/);
-  srcMatch(rm, /look\.mAbsorb = osg::Vec3f\(mWaterK\[0\], mWaterK\[1\], mWaterK\[2\]\) \/ WaterLook::sUnitsPerMetre;/);
+  srcMatch(rm, /now\.k\[i\] = mWaterK\[i\];[\s\S]*look\.mAbsorb = osg::Vec3f\(now\.k\[0\], now\.k\[1\], now\.k\[2\]\) \/ WaterLook::sUnitsPerMetre;/);
   const cfg = readFileSync(join(ROOT, 'openmw', 'files', 'settings-default.cfg'), 'utf8');
   srcMatch(cfg, /web caustics = false\n[\s\S]*web water colour = 0\n[\s\S]*web shore foam = false\n/, 'desktop defaults: off');
   const cat = readFileSync(join(ROOT, 'openmw', 'components', 'settings', 'categories', 'water.hpp'), 'utf8');
@@ -289,7 +304,7 @@ test('OT3-1306: WebGPU -- every water program carries webWaterRealism, and the r
   const m = await import(permPath);
   const all = m.permutations().filter((p: [string, Record<string, string>, string]) => p[0] === 'water.frag');
   const water = all.filter((p: [string, Record<string, string>]) => p[1].rainRippleDetail === '2');
-  assert.equal(all.length - water.length, 8, 'low, plain and realistic, with two grids of drop rings (OT3-2503)');
+  assert.equal(all.length - water.length, 16, 'plain and realistic with two grids of drop rings: low (OT3-2503), and medium and high (OT3-3601)');
   // OT3-1692: each of the 8 also exists with the single-tap (sky-only) reflection, reflectionBlurEnabled 0.
   assert.equal(water.length, 16, 'plain and realistic, mid/high at 1024 and low at 512 (OT3-1174, OT3-2489), each blurred and sky-only (OT3-1692)');
   assert.equal(water.filter((p: [string, Record<string, string>]) => p[1].reflectionBlurEnabled === '0').length, 8);

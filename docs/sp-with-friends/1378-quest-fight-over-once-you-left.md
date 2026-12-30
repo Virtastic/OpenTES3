@@ -52,4 +52,4 @@ That should hold for a player who came in by the door as well (read); the scenar
 
 **What helps the player meanwhile:** loading the page again (played: he attacks), or striking him (played: he fights).
 
-**After a death in the same room: decided, January, OT3-3454.** The mend must also not make an endless death behind barred doors; the ticket says how.
+**After a death in the same room:** mended in January, finding [2544](2544-calm-after-a-death-in-his-own-room.md).

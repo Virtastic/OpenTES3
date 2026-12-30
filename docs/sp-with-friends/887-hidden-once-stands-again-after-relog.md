@@ -6,7 +6,7 @@
 | Where | server/src/core/worldstate.ts (`enabled`, `sendCellStateNow`), server/tools/scan-quests.mjs |
 | Who | a player who logs in again in Akulakhan's Chamber after a second visit, or in either ring of Hircine's maze |
 | Severity | low (looks only: the Heart is destroyed, the werewolf has already come out of the statue) |
-| Status | after a relog: fixed in the server and seen right (s2031 on e3469d9b, 24 December, `z0ends-on.out` 124: A logs in again in the chamber, the Heart is gone and stays gone). On the visit itself: open, January |
+| Status | after a relog: fixed in the server and seen right (s2031 on e3469d9b, 24 December, `z0ends-on.out` 124: A logs in again in the chamber, the Heart is gone and stays gone). On the visit itself: mended in January (server; not run, not played). In a new picture of the whole cell: mended after January (OT3-3561; server; not run, not played) |
 
 ## What
 
@@ -39,16 +39,32 @@ Not chosen: accepting the Disable as the character's fact (a party follows its l
 Heart would vanish for the friend beside them), or not keeping the local (each statue would let out a
 second werewolf).
 
-## Not covered: the visit in which the script hides it
+## The visit in which the script hides it
 
 Played in `s2031` on e3469d9b (24 December, 15:14 UTC, WebGPU, script classes on). A had destroyed the Heart and left, and came back into Akulakhan's Chamber while B stood in it. A's
-script hid the Heart at 15:14:15.928; 0.12 s later the server's answer (`ObjectEnabled`) put it back, and it still stood there 60 s later (`rc-e3469d9b/z0ends-on.out` 105,
-`z0ends-on-client-887.log`). The fix works when the cell state is sent anew, so it does not reach this visit. Looks only, after `C3_DestroyDagoth` 20. Decided by the
-coordinator: January, on the list of known problems. The statues of the maze were not looked at.
+script hid the Heart at 15:14:15.928; 0.12 s later an `ObjectEnabled` of the server put it back, and it still stood there 60 s later (`rc-e3469d9b/z0ends-on.out` 105,
+`z0ends-on-client-887.log`).
+
+This page first took that for the server's answer to the refused Disable. It is not: a refusal is silent. The server's log has `phase.fork_restore_paid` for the Heart at
+15:14:15.971. The Heart had been fought in a private copy (it is struck, so a fight forks); the copy went while A was away, and what is owed for that (1453: "stands, enabled")
+was paid as A came back, before the server had heard that the script was done. The statues of the maze are no actors, have no private copy, and nothing puts them back on the visit (read).
+
+**Mend (January, server).** When a character's page says that its script has hidden its object for good, the server says "hidden" once more to that page alone, so the last word is
+the script's (`hideForGood`). And what the end of a private fight would show again is not sent where the character's own locals already say so (`hidForGood`, in `payForkRestore` and
+`sendDelta`). Nothing is filed: a friend's Heart is still to be struck. Server image; not played.
+
+## A new picture of the whole cell while they stand there
+
+Found by reading (OT3-3561, 25 December). Besides the state sent at the door, the server sends a cell whole when it is reset, and when the world a player sees changes by many things
+or by a body: a party joined or left. That frame (`CellSnapshotReplace`) shows again whatever it does not list as hidden, and it did not list what the character's own script hid.
+So the Heart stood there again until the next login or visit. It did not say either who is still hidden until the character's own script shows them (finding
+[1410](1410-azura-never-speaks-after-a-relogin.md)); there the script puts it right by itself on its next frame.
+
+**Mend (after January, server).** One place, `withOwnHides`, adds both to all three frames, from the character's own locals and for that character alone. Server image; not run, not played.
 
 ## Proof
 
-`hiddenonce887.test.ts`, 3 tests: the first two fail before the fix; on the retail masters the scripts are
-found. Of the objects no quest table lists, the fix reaches exactly these ten.
+`hiddenonce887.test.ts`: the first test and the scanner's fail before the first fix; on the retail masters the scripts are
+found. Two more for the visit (the restore first, the script first), and two for the picture of the whole cell (a reset, a changed view): not run yet. Of the objects no quest table lists, the fix reaches exactly these ten.
 
 **With script classes off** this was not cured until [1391](1391-forgotten-with-script-classes-off.md): the page did not file that a statue had been used.

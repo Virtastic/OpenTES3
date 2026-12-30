@@ -23,6 +23,7 @@ test('s1933: the target of the one body A struck, not of its neighbour', { skip 
   assert.deepEqual(lastTarget([...log, l('target: mudcrab ref=1:5 -> pid=2 (21) over pid=3 (40) [pid=3:40.0 pid=2:21.0*]')], 'mudcrab', 2), { ref: '1:5', target: 2 });
   assert.deepEqual(lastTarget([...log, l('reset: mudcrab ref=1:5 fights=0 healed=1')], 'mudcrab', 2).target, null);
   assert.deepEqual(lastTarget(log, 'mudcrab', 8), { ref: null, target: null });
+  assert.deepEqual(lastTarget([l('hit: mudcrab ref=1:5 pid=2 +1 threat=21 target=pid=2'), l('hit: mudcrab ref=1:5 pid=3 +1 threat=73 target=pid=2')], 'mudcrab', 2), { ref: '1:5', target: 2 }, 'chosen before the reading began, and kept');
 });
 
 test('s1933: health that falls, and the longest time it does not', { skip }, async () => {

@@ -18,6 +18,7 @@ namespace SDLUtil
 
         Sint32 zrel;
         Sint32 z;
+        bool mTurnsView = true; // false: a free cursor's motion, which moves the cursor and not the camera
     };
 
     struct TouchEvent

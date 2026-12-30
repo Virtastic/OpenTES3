@@ -15,13 +15,13 @@ const engine = existsSync(join(root, 'openmw')) ? {} : { skip: 'openmw/ is not p
 
 const HARMLESS: Record<string, string> = {
   // the same at every hour and in every weather
-  emissiveMult: 'constant', specStrength: 'constant', skinAmount: 'constant 0, set by skin itself', ghostLook: 'constant (0, 1), set by a ghost itself', distortionStrength: 'constant 0',
-  viewmodelDepth: 'constant 0, set by the first-person arms', clipPlane: 'constant 0, set by the water cameras', isReflection: 'constant false',
+  emissiveMult: 'constant', specStrength: 'constant', skinAmount: 'constant 0, set by skin itself', ghostLook: 'constant (0, 1), set by a ghost itself', flameBreath: 'constant 0, set by a lamp on its flames, and the map draws no particles', distortionStrength: 'constant 0',
+  viewmodelDepth: 'constant 0, set by the first-person arms', viewmodelShade: 'as viewmodelDepth', clipPlane: 'constant 0, set by the water cameras', isReflection: 'constant false',
   matF0: 'default material, set by each texture', matParams: 'default material, set by each texture',
-  webDayCap: 'one value for every exterior', sky: 'a texture unit', near: 'a distance of the view', useTreeAnim: 'constant false',
+  webDayCap: 'one value for every exterior', sky: 'a texture unit', wetCoverMap: 'a texture unit, read while pbrState.w is 1', near: 'a distance of the view', useTreeAnim: 'constant false',
   // no effect once another value is switched off, or from so high up
-  osg_Fog_color: 'no fog: scale 0', osg_Fog_density: 'read by no shader', playerPos: 'read by grass only, which the map does not draw',
-  selfGrain: 'shows on a texture stretched twice or more (grain.glsl); a pixel of the map is 32 units of ground', layerGrain: 'as selfGrain',
+  osg_Fog_color: 'no fog: scale 0', playerPos: 'read by grass only, which the map does not draw',
+  selfGrain: 'shows on a texture stretched twice or more (grain.glsl); a pixel of the map is 32 units of ground', layerGrain: 'as selfGrain', whiteWater: 'constant 0, set by each waterfall',
   windSpeed: 'the sway ends 6500 units from the eye', pbrEnvSky: 'read when pbrState.x is 1', pbrEnvHorizon: 'as pbrEnvSky', pbrEnvGround: 'as pbrEnvSky',
 };
 
@@ -33,7 +33,7 @@ test('OT3-2521: nothing the root says of the hour or the weather reaches the map
   const own = new Map([...map.matchAll(/stateset->addUniform\(\s*new osg::Uniform\("(\w+)", ([^;]+)\);/g)].map((m) => [m[1]!, m[2]!]));
   const missing = [...given].filter((n) => !own.has(n) && !(n in HARMLESS));
   assert.deepEqual(missing, [], 'switch it off in LocalMapRenderToTexture::setDefaults, or say here why it does no harm');
-  for (const [name, value] of [['aerialHaze', 'osg::Vec4f(0.f, 0.f, 1800.f, 0.f)'], ['sunDirectness', '1.f'], ['pbrState', 'osg::Vec4f()']] as const) {
+  for (const [name, value] of [['aerialHaze', 'osg::Vec4f(0.f, 0.f, 1800.f, 0.f)'], ['sunDirectness', '1.f'], ['pbrState', 'osg::Vec4f()'], ['windowGlow', 'osg::Vec3f()']] as const) {
     assert.ok(own.get(name)?.startsWith(`${value})`), `${name} is ${value}`);
     assert.match(own.get(name)!, /StateAttribute::OVERRIDE/, `${name} holds against everything below the camera`);
   }

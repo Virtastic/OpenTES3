@@ -48,6 +48,7 @@ import { exportDataDir, summariseMetrics } from '../net/admin/ops';
 import { passwordReset } from '../net/admin/reset';
 import { WORLD_ID, type WorldSupervisor, type WorldInfo } from './worlds';
 import type { LeaseStore } from '../persist/leasestore';
+import { unsavedWords } from '../core/restart';
 
 interface GatewayAdminDeps {
   worlds: WorldSupervisor;
@@ -196,6 +197,7 @@ export function gatewayAdminRoutes(deps: GatewayAdminDeps): HttpRoute {
     metricsSnapshot: () => summariseMetrics(),
     maintenance: deps.maintenance,
     restart: deps.restart,
+    unsaved: () => unsavedWords(deps.worlds.unsaved()),
     ...(deps.onInviteCode ? { onInviteCode: deps.onInviteCode } : {}),
     exportData: async (res) => exportDataDir(deps.sharedDir, res),
     deleteAccount: async (key) => {

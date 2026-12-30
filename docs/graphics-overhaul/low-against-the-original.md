@@ -47,7 +47,7 @@ The last two rows are row 1 in numbers: in the original the distance is pale and
 **No `wgsl miss` and no `wgsl fallback` line** in any log of `rc-fa9f1157`, nor in the few of `rc-1152f3dc` up to 03:02 UTC. So there is no object to name yet. The later logs must be searched when that run ends.
 The lines "uniform not found" are harmless: the ground takes its colours from its vertices, and the figure in the inventory has no fog.
 
-**Not covered by that search:** `keycheck.json` lists gaps on purpose (OT3-1844), mostly enchanted glows on seldom materials. They draw with the nearest shader and write a `wgsl fallback` line when they are met.
+**Not covered by that search:** `keycheck.json` lists gaps on purpose (OT3-1844), glows and reliefs nobody meets in play (`webgpu-key-checker.md`). They draw with the nearest shader and write a `wgsl fallback` line when they are met.
 Its test was red on the branch because of the new `farPlayers` field: OT3-2743, mended in `ad9997e3d`.
 
 ### At the shore, on WebGPU (pass 339)

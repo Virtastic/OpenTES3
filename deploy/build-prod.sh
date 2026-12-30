@@ -91,6 +91,8 @@ check_memory() {
 
 # The commit, on both images (finding 2036): deploy-compose.sh refuses a pair of two commits. The peer's tables stamp too.
 BID="$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)${dirty:+-dirty}"
+# OT3-3656: no answer from git is also no "uncommitted changes" above, and two images of "unknown" would pass as one release.
+[ "$DRY" = 1 ] || [ "${BID%-dirty}" != unknown ] || die "git does not say which commit $REPO is: no commit would describe this build"
 
 build_engine() {
   check_memory
@@ -100,6 +102,10 @@ build_engine() {
     run bash "$REPO/wasm-build/webgpu/fetch-shader-tools.sh"
     run node "$REPO/wasm-build/webgpu/permutations.mjs"
     run node "$REPO/wasm-build/webgpu/wgsl-bake.mjs"
+    # OT3-2589: the shader copies of the new WebGPU path, from the same bake. Only a page opened with ?wgen=1 fetches the
+    # file, and without it that page draws as every other: a failure here warns and never stops a release.
+    run node "$REPO/wasm-build/webgpu/gen/gen-wgsl.mjs" --pack "$REPO/play/gen-wgsl.txt" \
+      || echo "WARN: no shader copies for ?wgen=1 (gen-wgsl.mjs failed, see above)"
     # Finding 830: how much of the recorded pipeline list (play/gpu-pipelines.txt) is in this bake. A list that is
     # empty or of other shaders warns: players prepare less, nothing breaks. Only a damaged file stops the build.
     run node "$REPO/wasm-build/webgpu/pipeline-list.mjs" check

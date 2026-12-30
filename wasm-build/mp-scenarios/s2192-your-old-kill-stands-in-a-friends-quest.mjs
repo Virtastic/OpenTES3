@@ -1,14 +1,15 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s2192: WHOM YOU KILLED LONG AGO STANDS UP ALIVE WHEN A FRIEND'S QUEST BRINGS THEM IN (finding 1485). Two friends, one writ.
-// Feruren Oran, the first writ of the Morag Tong, stands in his cornerclub only for whoever was given the writ.
+// Feruren Oran, the first writ of the Morag Tong. In retail he stands in his cornerclub for everybody from the start (no line
+// hides him, r-s2192b on 28 December 2026), so A's game hides him first: he is the stand-in for a boss whom a quest brings in.
 //   1. B joins at Eno Hlaalu (the answer itself switches Oran on), goes to him, kills him and stays beside the body.
-//   2. A comes to the cornerclub and invites B. B now sees A's world, where nobody has asked for Oran yet: his body goes from B's screen.
+//   2. A comes to the cornerclub, A's game switches Oran off, and A invites B. B now sees A's world, where nobody has asked for Oran yet: his body goes from B's screen.
 //   3. A gets the writ and A's game switches Oran on. B must see him STANDING AND ALIVE (14851).
 //   4. B strikes him once: his health falls on both screens (14852).
 //   5. B kills him: the death is A's, whose writ it is: A's own MT_WritOran goes on to 80 or 90 (14853).
 // Before the fix B was told "shown", which raises nobody: a corpse on B's screen, while A saw him alive.
-// CONTROLS, else NOT JUDGED (the old code could pass too): the server booked B's own kill as B's (phase.phase_copy_death), B follows
+// CONTROLS, else NOT JUDGED (the old code could pass too): the server booked B's own kill as B's (phase.phase_copy_death, or phase.fork_killed), B follows
 // A's world (phase.party_shift), Oran was on neither screen just before A's game
 // switched him on, and then stood there for A.
 // ONLY LOGGED: B's own MT_WritOran before and after.
@@ -34,7 +35,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 14 * 60_000;
 
 export const ENO = 'eno hlaalu', ORAN = 'feruren oran', QUEST = 'mt_writoran', JOIN = 'join the morag tong', JOINED = '205646955323927419';
-export const HALL = 'Vivec, Arena Hidden Area', CLUB = 'Vivec, Elven Nations Cornerclub', VIA = 'brethas deras', ENABLE = '"Feruren Oran"->Enable';
+export const HALL = 'Vivec, Arena Hidden Area', CLUB = 'Vivec, Elven Nations Cornerclub', VIA = 'brethas deras', ENABLE = '"Feruren Oran"->Enable', DISABLE = '"Feruren Oran"->Disable';
 /** Beside Oran: B, and A on the other side of B. */
 export const AT_B = { x: -374, y: -160, z: -506 }, AT_A = { x: -330, y: -170, z: -506 };
 export const BLOW = 30, HOLD_MS = 5_000;
@@ -73,8 +74,10 @@ export default async function run(ctx) {
   if (!ctx.startSimPeer(SEYDA)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const v = verdicts(ctx, CLAIMS), stops = [];
   const none = (why) => { for (const n of Object.keys(CLAIMS)) v.skip(n, why); };
+  // His death is booked at once, or as the end of a private fight (phase.fork_killed): only one player fights him at a time here.
   const booked = (name, at) => srvEvents(ctx, 'phase.phase_copy_death', 1e9).find((e) => Date.parse(e.ts) >= at
-    && String(e.recordId).toLowerCase() === ORAN && (e.names ?? []).includes(name));
+    && String(e.recordId).toLowerCase() === ORAN && (e.names ?? []).includes(name))
+    ?? srvEvents(ctx, 'phase.fork_killed', 1e9).find((e) => Date.parse(e.ts) >= at && e.refId === ORAN && !e.held);
   const enter = async (label) => {
     const c = await ctx.launchClient(label, '', { ...BOOT, startCell: HALL });
     await c.waitFor('window.omw.state.journalSynced === "true"', 60_000, `${label}: the journal is there`);
@@ -117,6 +120,13 @@ export default async function run(ctx) {
         await scriptMove(ctx, c, ENO, lineTo(AT_A, CLUB), isCell(CLUB), 'beside B');
         await c.waitFor(standingExpr(VIA), 120_000, `A sees ${VIA}`);
         return c;
+      });
+      await v.need("Oran is not in A's world yet", async () => {
+        await a.waitFor(standingExpr(ORAN), 60_000, `${ORAN} stands there for A, as for everybody`);
+        ctx.log(`SEAM (${a.name}): ${DISABLE}`);
+        await a.cmd(`mwscript:${VIA}:${DISABLE}`);
+        await a.waitFor(goneExpr(ORAN), 30_000, `${ORAN} is gone for A`);
+        await ctx.sleep(2_000);
       });
       const mine = await stageOf(b, QUEST);
       ctx.log(`  B's own kill: ${JSON.stringify(b.oldKill ?? null)}; B's ${QUEST} reads ${mine}`);

@@ -15,6 +15,9 @@ The *cost* ranking (draw calls, triangles, blending, texture memory, placements 
 
 ## How the fixes are applied
 
+**With the asset pack** (OT3-3309): 262 fixes are for a model of which the pack has its own copy, and a fix goes by the original's hash, so it is skipped there. 24 models whose fault can still be seen in the pack come from the
+original's archive instead (`openmw/components/vfs/assetpack.hpp`, the same list in `play/streamfs.js`). A new repair of a model that the pack has needs a line in both.
+
 The ticket asks for a table keyed by mesh path, applied at load, never replacement NIFs. That
 loader is on branch `ot3-meshes` (commit 4c224fa4, `Nif::MeshFixList`, `meshfixes/meshfixes.yaml`
 shipped empty), merged as 120c6691; the rows below become entries.

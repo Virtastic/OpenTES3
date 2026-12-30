@@ -57,10 +57,20 @@ case "$1" in
   tag) id="$(resolve "$2")" || exit 1; printf '%s' "$id" > "$S/tags/$(key "$3")" ;;
   inspect) p="$(cp_of "\${@: -1}")"; im="$(cat "$S/run/$p" 2>/dev/null)" || exit 1
     case "$3" in *Health*) if [ ! -f "$S/up/$p" ] || sick "$im"; then echo unhealthy; else echo healthy; fi ;; *Image*) echo "$im" ;; *ExitCode*) echo "\${FAKE_ENDED:-0 false}" ;; *Running*) [ -f "$S/up/$p" ] && echo true || echo false ;; esac ;;
-  exec) p="$(cp_of "$2")"; [ -f "$S/up/$p" ] || exit 1; sick "$(cat "$S/run/$p")" && exit 1; exit 0 ;;
+  exec) p="$(cp_of "$2")"; [ -f "$S/up/$p" ] || exit 1; sick "$(cat "$S/run/$p")" && exit 1
+    case "$*" in */status*) if [ "$(cat "$S/run/$p")" = "$FAKE_NO_SIM" ]; then echo '{"sim":{"state":"starting","unsimulatedSec":9}}'; else echo '{"sim":{"state":"up","unsimulatedSec":0}}'; fi; echo "$FAKE_UNSAVED" ;; esac; exit 0 ;;
   image) id="$(resolve "$5")" || exit 1
     case "$4" in *Size*) echo 1048576 ;; *RootFS*) echo "[\\"$id\\"]" ;; *opentes3.commit*) cat "$FAKE_STATE/rev/$(key "$id")" 2>/dev/null || echo '' ;; *Id*) echo "$id" ;; *RepoTags*) grep -lx "$id" "$S"/tags/* 2>/dev/null | wc -l ;; esac ;;
-  logs) fails logs; echo '{"event":"gateway.shutdown"}'; [ -z "$FAKE_WORLD_KILLED" ] || echo '{"event":"world.sigkill_escalated","id":"vvardenfell"}' ;;
+  # deploy/lib/unsaved-host.sh asks for three minutes. FAKE_SAVES: what it is told each time (ok, bad, dumb, gone, or the name of an event), the last one from then on.
+  logs) case "$*" in *"--since 3m"*)
+      n="$(cat "$FAKE_STATE/asked" 2>/dev/null || echo 0)"; echo $((n + 1)) > "$FAKE_STATE/asked"; set -- \${FAKE_SAVES:-ok}; [ "$n" -lt $# ] || n=$(($# - 1)); shift "$n"
+      [ "$1" != gone ] || { echo "Error response from daemon: configured logging driver does not support reading" >&2; exit 1; }
+      [ "$1" = dumb ] || echo '{"ts":"2026-12-25T20:00:00.000Z","level":"info","event":"world.minute","players":0}'
+      echo '{"ts":"2026-12-25T20:00:01.000Z","level":"info","event":"chat.say","text":"\\"event\\":\\"players.flush_failed\\""}'
+      [ "$1" != bad ] || echo '{"ts":"2026-12-25T20:00:44.000Z","level":"error","event":"players.flush_failed","players":["Nerevar"],"error":"Error: database or disk is full"}'
+      case "$1" in *.*) echo "{\\"ts\\":\\"2026-12-25T20:00:44.000Z\\",\\"level\\":\\"error\\",\\"event\\":\\"$1\\"}" ;; esac
+      exit 0 ;; esac
+    fails logs; echo '{"event":"simpeer.ready_to_spawn"}'; [ -z "$FAKE_SIM_LOST" ] || echo '{"event":"simpeer.spawn_failed","key":"world"}'; echo '{"event":"gateway.shutdown"}'; [ -z "$FAKE_WORLD_KILLED" ] || echo '{"event":"world.sigkill_escalated","id":"vvardenfell"}' ;;
   info) echo "$FAKE_STATE" ;;
   save) echo "$2=$(resolve "$2")" ;;
   load) fails load; while IFS='=' read -r t id; do [ -n "$t" ] && printf '%s' "$id" > "$S/tags/$(key "$t")"; done ;;
@@ -102,12 +112,12 @@ export class FakeHost {
   deploy(args: string[] = [], env: Record<string, string> = {}, flags = ['--config-path', this.cfg, '--set-pin']) {
     writeFileSync(join(this.tree, 'ci', 'jenkins', 'host-gate.sh'), `echo "host-gate" >> "$FAKE_LOG"; exit ${this.gate}\n`);
     writeFileSync(join(this.tree, 'deploy', 'mp-health.py'), `import sys\nsys.exit(${this.probe})\n`);
-    writeFileSync(join(this.state, 'calls'), '0'); writeFileSync(this.log, '');
+    writeFileSync(join(this.state, 'asked'), '0'); writeFileSync(join(this.state, 'calls'), '0'); writeFileSync(this.log, '');
     const r = spawnSync('bash', [join(this.tree, 'deploy', 'deploy-compose.sh'), '--host', 'vps', '--engine-dir', this.engineDir, '--peer-dir', this.peerDir,
       '--engine-tag', 'opentes3:prod', '--peer-tag', 'opentes3-mp:prod', '--public-host', 'play.example.org', '--skip-smoke', '--no-cdn-purge', '--no-sudo', ...flags, ...args], {
       encoding: 'utf8', timeout: 60_000,
       env: { ...process.env, PATH: `${join(this.dir, 'bin')}:${process.env.PATH}`, HOME: this.dir, FAKE_LOG: this.log, FAKE_STATE: this.state, FAKE_ENGINE_DIR: this.engineDir,
-        FAKE_UNHEALTHY: '', FAKE_FAIL: '', FAKE_DIE_AT: '', FAKE_DEAF: '', FAKE_ENDED: '', FAKE_WORLD_KILLED: '', HEALTH_TIMEOUT: '1', LINE_WAIT: '1', ENGINE_TAG: '', PEER_TAG: '', ...env } });
+        FAKE_UNHEALTHY: '', FAKE_FAIL: '', FAKE_DIE_AT: '', FAKE_DEAF: '', FAKE_ENDED: '', FAKE_WORLD_KILLED: '', FAKE_NO_SIM: '', FAKE_SIM_LOST: '', FAKE_SAVES: '', FAKE_UNSAVED: '', HEALTH_TIMEOUT: '1', LINE_WAIT: '1', ENGINE_TAG: '', PEER_TAG: '', ...env } });
     return { status: r.status, out: r.stdout + r.stderr, calls: readFileSync(this.log, 'utf8'), ssh: Number(readFileSync(join(this.state, 'calls'), 'utf8')) };
   }
   private get(p: string) { const f = join(this.state, 'host', p); return existsSync(f) ? readFileSync(f, 'utf8').trim() : ''; }

@@ -9,7 +9,7 @@
   Finding 187 left this script alone because it hides something, which it took for a lasting effect.
 - **Live:** not looked for.
 - **Reproduce:** `server/test/menuwaits.test.ts` on the retail script (failed before: the memory was filed).
-- **Who:** everybody who comes back to a crank they have used. **Severity:** medium. There is a way out on both sides of the wall.
+- **Who:** everybody who comes back to a crank they have used. **Severity:** medium. (Wrong here until 25 December: "there is a way out on both sides of the wall". There is none behind it: [2761](2761-one-wall-for-everybody.md), which also keeps the crank's memory again.)
 - **Fix:** a block that only hides what the script itself has moved is no lasting effect, so the memory is not kept, old ones
   included. The crank then works again.
 - **Kept:** compared over every script of the three masters: no other one changes.

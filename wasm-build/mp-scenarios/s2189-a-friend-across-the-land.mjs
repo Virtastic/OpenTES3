@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s2189: YOU SEE YOUR FRIEND ACROSS OPEN LAND ON THE LOW SETTING (finding 1512, OT3-2725). Past "actors processing range"
 // (3,584 units on low: the page asks for 3,072 and the engine takes its own lowest) other players vanished while the land
-// around them was drawn. Now a few are drawn as far as the land is, 8 on low, the own party first ([Game] far players).
+// around them was drawn. Now a few are drawn as far as the land is, 5 on low (OT3-3529; 8 before), the own party first ([Game] far players).
 //   1. A (?tier=low) looks from the rise north-west of Seyda Neen at B, 4,600 units off, over open ground: three pictures
 //      without B, three with B, three without. What changed where B stands is B (15121).
 //   2. Eight bots join B's side of the view. Frame time and draws over 30 s: a NOTE, no verdict.
@@ -11,14 +11,20 @@
 // The view distance is pinned at low's 8,192: a slow machine lowers it, and a friend past it is rightly not drawn.
 // THE FREEZE of finding 1511 for a friend who is NOT drawn is s2188's; for one who is drawn, 7,400 units off, s131's.
 // THE NUMBERS are this machine's, and only when nothing else runs on it; bodies in the note are counted, not assumed.
+// S2189_PRICE=5,24,24,5: no pictures and no B, only the price (OT3-3529). One start for each number of places, 28 bots out there, the
+// medium quality (S2189_TIER) with low's range, because nobody could be put 7,200 units off on open land that is known: 30 s of frames
+// each. 15123 judges only that more people were drawn with more places. About 14 minutes; WebGPU (the draws come from there).
+// S2189_FILM=1 (OT3-3725): no pictures and no B, only two films of 12 s, before.webm and after.webm (?farleave=1): A runs across the view of 28
+// bots on low, so the five nearest are never long the same. For the eye; judged only is that places changed hands. About 9 minutes.
 // Pictures: harness-out/s2189/. RETAIL DATA + managed peer + TEST_HOOKS; engine and page with dda0db947. Unrun at commit.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodePng } from '../image-diff.mjs';
 import { REGIONS, SERVER_RULES, WEATHER } from '../look-ab.mjs';
+import { clipScript } from '../outdoor-looks.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
 import { forceWeather, pinHour, pinViewDistance, poseNow, setupCamera, settleScene } from './_fixedpose.mjs';
 import { BOOT, STEP, partyUp } from './_phase.mjs';
@@ -30,9 +36,12 @@ import { verdicts } from './_verdicts.mjs';
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url)))), OUT = join(ROOT, 'wasm-build', 'harness-out', 's2189');
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 14 * 60_000;
+export const PRICE = (process.env.S2189_PRICE ?? '').split(',').filter((n) => /^\d+$/.test(n)).map(Number);
+export const FILM = process.env.S2189_FILM === '1' && !PRICE.length, FILM_S = 12;
+export const timeoutMs = (PRICE.length ? 6 + 4 * PRICE.length : 14) * 60_000;
 export const windowSize = '1920,1080';
-export const BOTS = 8, BOT_CELL = '-2,-9';
+export const PLACES = 5; // what the page gives low
+export const BOTS = 8, PRICE_BOTS = 28, BOT_CELL = '-2,-9';
 export const serverRules = `${SERVER_RULES}\n[server]\nmaxPlayers = 40\n\n[content]\nenforce = "off"\n`;
 
 export const RANGE = 3_584, LAND = 8_192; // low: where bodies end, and the land
@@ -71,23 +80,43 @@ export function judge({ there, still }, wanted) {
   return null;
 }
 
+/** The starts of a price run, { places, p50, draws, far }: what they say, or why they say nothing. `far`: people past the range, drawn or not. */
+export function priceOf(runs) {
+  const by = [...new Set(runs.map((r) => r.places))].sort((a, b) => a - b), few = by[0], many = by[by.length - 1];
+  const mean = (n, k) => { const l = runs.filter((r) => r.places === n).map((r) => r[k]); return l.reduce((a, b) => a + b, 0) / l.length; };
+  if (by.length < 2) return { not: 'one number of places only' };
+  const short = runs.find((r) => !(r.far >= many));
+  if (short) return { not: `${short.far} people stood out there, not ${many}` };
+  const people = many - few, draws = mean(many, 'draws') - mean(few, 'draws'), ms = mean(many, 'p50') - mean(few, 'p50');
+  if (!(draws >= people * 3)) return { not: `${people} places more and only ${Math.round(draws)} draws more: they were not drawn, or not counted` };
+  return { people, draws, ms, each: ms / people };
+}
+
+/** Who of `far` ([id, distance] of each player past the range) has a place at each look, and how often one of them has lost it by the next. */
+export function lost(looks, places = PLACES) {
+  const near = looks.map((l) => [...l].sort((a, b) => a[1] - b[1]).slice(0, places).map(([id]) => id));
+  return near.slice(1).reduce((n, now, i) => n + near[i].filter((id) => !now.includes(id) && looks[i + 1].some(([other]) => other === id)).length, 0);
+}
+
 const FRAMES = (ms) => `new Promise(function(r){var d=[],last=null,end=performance.now()+${ms};requestAnimationFrame(function f(t){if(last!==null)d.push(t-last);last=t;if(t<end)requestAnimationFrame(f);else r(JSON.stringify(d));});})`;
 
 export default async function run(ctx) {
   mkdirSync(OUT, { recursive: true });
-  const v = verdicts(ctx, {
+  const price0 = PRICE.length > 0, tier = price0 && /^(low|mid)$/.test(process.env.S2189_TIER ?? 'mid') ? process.env.S2189_TIER ?? 'mid' : 'low';
+  const v = verdicts(ctx, price0 ? { 15123: 'more places, more people drawn in the distance: the price is one' } : FILM ? {
+    15126: 'two films of a crowd in which far places change hands' } : {
     15121: 'a friend past the range is drawn on the low setting',
     15122: 'the control: without far places the same picture shows nobody',
   });
   await v.play(async () => {
     let bots, gone;
     const said = [];
-    const viewer = (name, places) => v.need(`A with ${places} far places`, async () => {
-      const c = await ctx.launchClient(name, '&tier=low', { ...BOOT, chromeArgs: ['--disable-gpu-vsync', '--disable-frame-rate-limit'],
-        ...(places === 8 ? {} : { newDocScript: settingsScript([['Game', 'far players', String(places)]]) }) });
+    const viewer = (name, places, look = '') => v.need(`A with ${places} far places`, async () => {
+      const c = await ctx.launchClient(name, `&tier=${tier}${look}`, { ...BOOT, chromeArgs: ['--disable-gpu-vsync', '--disable-frame-rate-limit'],
+        ...(places === PLACES && !price0 ? {} : { newDocScript: settingsScript([['Game', 'far players', String(places)], ...(price0 ? [['Game', 'actors processing range', '3072']] : [])]) }) });
       await c.dismissTour().catch(() => {});
       assert.equal(await settingOf(c, 'far players'), String(places), 'what the engine was given (none: a page without finding 1512)');
-      assert.equal(await settingOf(c, 'actors processing range'), '3072', 'the low setting');
+      assert.equal(await settingOf(c, 'actors processing range'), '3072', 'the low setting\'s range');
       const clock = await pinHour(ctx, c, 12);
       assert.ok(!clock.problem, clock.problem);
       assert.equal((await forceWeather(ctx, c, REGIONS.slice(0, 1), WEATHER.clear)).length, 1, 'clear weather');
@@ -134,24 +163,69 @@ export default async function run(ctx) {
       if (not) v.skip(n, not); else v.ok(n);
     };
     /** 30 s of frames, and how many players stand out there. */
-    const price = async (c, name) => {
+    const price = async (c, name, want = BOTS) => {
       const far = async () => { const me = await poseNow(c); return Object.values(JSON.parse(await c.eval('window.omw.state.puppets||"{}"'))).map((p) => Math.hypot(p.x - me.x, p.y - me.y)).filter((d) => d > RANGE && d < LAND).length; };
-      for (const until = Date.now() + 60_000; await far() < BOTS && Date.now() < until && gone === undefined;) await ctx.sleep(1_000);
+      for (const until = Date.now() + 60_000; await far() < want && Date.now() < until && gone === undefined;) await ctx.sleep(1_000);
       const n0 = await far(), f = frameSummary(JSON.parse(await c.evalAsync(FRAMES(30_000)))), n1 = await far();
       const perf = JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf||null)')) || 'null');
       ctx.log(`NOTE ${name}: ${n0} to ${n1} players between ${RANGE} and ${LAND} units; p50 ${f.p50} ms, p95 ${f.p95} ms, ${f.frames} frames, draws ${Math.round(perf?.draws ?? NaN)}, GPU ${perf?.gpuMs ?? '?'} ms${gone === undefined ? '' : `; THE BOTS HAD LEFT (${gone}): ${said.join('').slice(-300)}`}`);
+      return { p50: f.p50, draws: perf?.draws ?? NaN, far: Math.min(n0, n1) };
     };
 
-    try {
-      const [a, b] = await Promise.all([viewer('across-a', 8), v.need('B', () => ctx.launchClient('across-b', '&tier=low', BOOT))]);
-      await v.need('a party of two', () => partyUp(ctx, a, [[b, 'across-b']]));
-      await aim(a);
-      verdict(15121, await v.need('the pictures', () => look(a, b, 'on')), true);
-      bots = spawn('npx', ['tsx', 'bots/soak.ts', '--attach', String(ctx.serverPort), '--onecell', '--cellkey', BOT_CELL, '--layout', 'cluster', '--bots', String(BOTS), '--minutes', '7', '--no-join-probe', '--prefix', 'across_'],
+    const crowd = (n, minutes) => {
+      bots = spawn('npx', ['tsx', 'bots/soak.ts', '--attach', String(ctx.serverPort), '--onecell', '--cellkey', BOT_CELL, '--layout', 'cluster', '--bots', String(n), '--minutes', String(minutes), '--no-join-probe', '--prefix', 'across_'],
         { cwd: join(ROOT, 'server'), stdio: ['ignore', 'pipe', 'pipe'] });
       for (const s of [bots.stdout, bots.stderr]) s.on('data', (d) => said.push(String(d)));
       bots.on('exit', (code) => { gone = code ?? -1; });
-      await price(a, '8 far places');
+    };
+
+    try {
+      if (price0) {
+        const runs = [], most = Math.max(...PRICE);
+        crowd(PRICE_BOTS, 4 + 4 * PRICE.length);
+        for (const [i, places] of PRICE.entries()) {
+          const c = await viewer(`across-p${i}`, places);
+          await aim(c);
+          runs.push({ places, ...await price(c, `${places} far places, ${tier}`, most) });
+          await c.close();
+        }
+        const said1 = priceOf(runs);
+        if (said1.not) v.skip(15123, said1.not);
+        else v.ok(15123, `PRICE on ${tier}: ${said1.people} people more in the distance cost ${said1.ms.toFixed(2)} ms a frame and ${Math.round(said1.draws)} draws, ${said1.each.toFixed(3)} ms each`);
+        return;
+      }
+      if (FILM) {
+        crowd(PRICE_BOTS, 12);
+        const n = [];
+        for (const [side, look] of [['before', '&farleave=0'], ['after', '&farleave=1']]) {
+          const c = await viewer(`across-${side}`, PLACES, look);
+          await aim(c);
+          await price(c, `before the film "${side}"`, PLACES * 3);
+          await c.cmd(`walk:1,0,${(FILM_S + 3) * 1000}:run`); // sideways, so that all stay in view
+          await ctx.sleep(1_000);
+          const looks = [], until = Date.now() + FILM_S * 1000, film = c.evalAsync(clipScript(FILM_S));
+          while (Date.now() < until) {
+            const me = await poseNow(c);
+            looks.push(Object.entries(JSON.parse(await c.eval('window.omw.state.puppets||"{}"'))).map(([id, p]) => [id, Math.hypot(p.x - me.x, p.y - me.y)]).filter(([, d]) => d > RANGE && d < LAND));
+            await ctx.sleep(500);
+          }
+          const webm = Buffer.from(await film, 'base64');
+          assert.ok(webm.length > 20_000, `the film "${side}" has only ${webm.length} bytes`);
+          writeFileSync(join(OUT, `${side}.webm`), webm);
+          n.push(lost(looks));
+          ctx.log(`${side}.webm: a far place was lost ${n.at(-1)} times by somebody who was still out there`);
+          await c.close();
+        }
+        if (Math.min(...n) < 2) v.skip(15126, `far places were lost ${n.join(' and ')} times: these films show nothing`);
+        else v.ok(15126, `lost ${n.join(' and ')} times`);
+        return;
+      }
+      const [a, b] = await Promise.all([viewer('across-a', PLACES), v.need('B', () => ctx.launchClient('across-b', '&tier=low', BOOT))]);
+      await v.need('a party of two', () => partyUp(ctx, a, [[b, 'across-b']]));
+      await aim(a);
+      verdict(15121, await v.need('the pictures', () => look(a, b, 'on')), true);
+      crowd(BOTS, 7);
+      await price(a, `${PLACES} far places`);
       await a.close();
 
       const c = await viewer('across-c', 0);

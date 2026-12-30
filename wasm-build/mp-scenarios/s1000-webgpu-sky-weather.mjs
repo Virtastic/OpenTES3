@@ -60,7 +60,9 @@
 // The contact sheet (harness-out/webgpu-sky/index.html, written by the pass that ends second when
 // both are on record for one engine) is for a person; that pass FAILS a pair shot at two view
 // distances, or under two skies once settled (_webgpuab.mjs acceptPairVerdict: not the same picture): sun, moons, clouds, lightning, the
-// transitions, rain and ash, matched by eye. Its ssim numbers are not a verdict.
+// transitions, rain and ash, matched by eye. Its ssim numbers are not a verdict, but for one kind of view: rain and
+// thunder are shot with drops, clouds and lightning held (OT3-1193, SKY_STATES still, _webgpuab.mjs holdStill) and
+// whoever walks there hidden, and a pair of those under 0.97 FAILS that pass (stillPairVerdict).
 //
 // Run it (after an OMW_WEBGPU=1 TEST_HOOKS=1 engine bake tagged morrowind:webgpu-<tag>, and the
 // tier2 peer; the WEBGPU=1 harness image is built by run-harness.sh for HARNESS_RENDERER=both):
@@ -95,6 +97,8 @@ const FLASH_SHOTS = envNum('S1000_FLASH_SHOTS', 10);
 const FLASH_GAP_MS = envNum('S1000_FLASH_GAP_MS', 800);
 const CHARGEN_ON = process.env.S1000_CHARGEN !== '0';
 const UNCAPPED = process.env.S1000_UNCAPPED !== '0';
+/** S1000_TIER=high: the page on that quality step (a pair of pictures for the eye, PICTURES section 11). Without it what this card gets by itself. */
+const TIER = /^(low|mid|high)$/.test(process.env.S1000_TIER ?? '') ? `&tier=${process.env.S1000_TIER}` : '';
 const OUTDOORS = /^-?\d+,-?\d+$/;
 
 let PLAN = null, PLAN_ERROR = null;
@@ -140,7 +144,7 @@ export default async function run(ctx) {
   };
 
   try {
-    const a = await ctx.launchClient('sky', '&shaderlog=1' + profileQuery(), { ...BOOT, chromeArgs });
+    const a = await ctx.launchClient('sky', '&shaderlog=1' + TIER + profileQuery(), { ...BOOT, chromeArgs });
     try {
       await a.dismissTour().catch(() => {});
       pass.client(a);
@@ -192,7 +196,7 @@ export default async function run(ctx) {
             failures.push(`${skyShot(st.name, v)}: pose: ${errMsg(e)}`);
             continue;
           }
-          await pass.shot(a, skyShot(st.name, v), { night: st.night, dim: st.dim });
+          await pass.shot(a, skyShot(st.name, v), { night: st.night, dim: st.dim, still: st.still });
         }
         if (st.flashes) {
           await reachPose(ctx, a, pose(st.flashes), { snap: false }).catch((e) => ctx.log(`  flashes: pose ${errMsg(e)}`));

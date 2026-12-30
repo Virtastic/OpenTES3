@@ -127,3 +127,24 @@ pending the counter; prewarm list P3.
   (~30 a session) and one pname compare per `getProgramParameter` call. Release-safe (no test hook).
 - Limit: if the engine ever runs GL on a pthread (OffscreenCanvas proxy), the page wrap would see nothing; the
   same holds for draws=/progs= today, so the counters would go to zero together and be noticed.
+
+## Measured, and the counter that says when (OT3-3688, 25 December 2026)
+
+The counter above has been in the page for some time (`programsNew= linkMs= linkMaxMs=`). The only kept log with it is Firefox on
+WebGL2 on the fast laptop, two first starts of the release candidate 98b03052 (each under a minute of play):
+
+| when | programs | ms together | longest program |
+|---|---|---|---|
+| first step from the ship to the land, start 1 | 12 | 1,130 | 358 |
+| the same, start 2 | 12 | 1,057 | 327 |
+| on the ship, start 2 | 2 | 199 | 101 |
+
+So one program can take over twice the 10 to 150 ms estimated above. Both large ones fall into the frame of the door (5.6 s; start 2: a load of 4.4 s).
+Links before the first five-second window are in no line, and nothing says what happens in a longer walk.
+
+New: `glWait=start:3/410/300,door:1/1130/1130,play:2/95/61` in the telemetry line (example numbers): frames that waited 10 ms or more for new shaders,
+ms together, the longest frame; totals since the page was opened, so the last line before the tenth minute has the first ten. `start` is before any place was
+loaded (what was built before the first frame counts as one), `door` the frame that loaded a place or a frame behind the page's loading screen, `play` the
+rest. Waits for a compile count as well. A wait the browser puts off to the first draw is not seen. Page only; the cure waits for `play`.
+`door` is an upper limit for "behind a loading screen": a border crossed on foot in one piece counts there too, and the player sees that stop. So a small
+`play` alone does not say "no stops while walking"; look at the `[cell] load` lines of the same run.

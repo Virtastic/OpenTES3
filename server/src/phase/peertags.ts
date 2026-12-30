@@ -85,6 +85,6 @@ export function peerPhaseView(base: { enabled: string[]; disabled: string[] },
  *  PlayerCellChange (WorldState.avatarPhaseKey).
  *  OT3-801 (s723 on 31b30b2e): a player in the base phase is tagged BASE_PHASE, never sent '' (which
  *  CLEARED the tag: an untagged avatar meets every phase, so A's phase-tagged wolves fought B). */
-export function avatarPhaseEvent(playerId: number, phase: string | undefined): [string, { id: number; phase: string }] {
-  return ['AvatarPhase', { id: playerId, phase: phase ?? BASE_PHASE }];
+export function avatarPhaseEvent(playerId: number, phase: string | undefined, beside: { beside?: string[] } = {}): [string, { id: number; phase: string; beside?: string[] }] {
+  return ['AvatarPhase', { id: playerId, phase: phase ?? BASE_PHASE, ...beside }]; // `beside`: finding 2533 (WorldState.besideField)
 }

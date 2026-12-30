@@ -29,7 +29,15 @@ namespace MWGui
 
         WindowBase* getProgressBar() { return &mProgressBar; }
 
-        void clear() override { resetReference(); }
+        void clear() override
+        {
+            resetReference();
+            mTimeAdvancer.stop();
+        }
+
+        /// Finding 2503: somebody spoke up, or a guard arrested the player, while the bar ran: the window is closed over
+        /// exit()'s no, and it gets no more frames. The lesson is paid and learned: its two hours pass now.
+        void finishIfClosed(bool open);
 
         std::string_view getWindowIdForLua() const override { return "Training"; }
 
@@ -41,6 +49,7 @@ namespace MWGui
 
         void onTrainingProgressChanged(int cur, int total);
         void onTrainingFinished();
+        void passHours();
 
         // Retrieve the base skill value if the setting 'training skills based on base skill' is set;
         // otherwise returns the modified skill

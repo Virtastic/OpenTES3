@@ -36,14 +36,15 @@ async function world(t: test.TestContext, names: string[], pack: Record<string, 
     who.push({ c, name, charId: server.roster.inWorld().find((p) => p.name === name)!.charId });
   }
   /** The tab goes, and the same character logs in again: the record their game is given. */
-  const relog = async (w: { c: TestClient; name: string }): Promise<Body> => {
+  const relog = async (w: { c: TestClient; name: string; charId: string }): Promise<Body> => {
     w.c.close(); await w.c.closed;
     const again = await TestClient.connect(server.port);
     t.after(() => again.close());
     again.hello();
     await again.waitJson('SessionHelloOk');
     again.login(w.name, 'hunter22');
-    return ((await again.waitJson('SessionWelcome'))['playerRecord'] ?? {}) as Body;
+    const rec = ((await again.waitJson('SessionWelcome'))['playerRecord'] ?? {}) as Body;
+    return { ...rec, journal: (await doc(w.charId))['journal'] }; // finding 2672: the stages are not in it, JournalSync brings them from the record
   };
   const doc = async (charId: string): Promise<Body> => { await server.flush(); const d = readPlayerDoc(dataDir, charId); assert.ok(d, charId); return d; };
   return { who, fence, relog, doc };

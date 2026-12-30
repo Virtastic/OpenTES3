@@ -22,6 +22,19 @@ namespace MWRender
     {
         std::string mGroupname;
         std::string mStartKey;
+        // OT3-2571: begun at its end (AnimState::mPutThere): the body is there at once. Eased, somebody who was dead before
+        // anybody looked (mp.layDead) stood there and fell in a quarter of a second.
+        bool mPutThere = false;
+    };
+
+    /// What the picture takes off the root's place after its keyframes (Animation's ResetAccumRootCallback).
+    class RootOutOfPicture
+    {
+    public:
+        virtual osg::Vec3f getTakenOff() const = 0;
+
+    protected:
+        ~RootOutOfPicture() = default;
     };
 
     class AnimBlendController : public SceneUtil::Controller

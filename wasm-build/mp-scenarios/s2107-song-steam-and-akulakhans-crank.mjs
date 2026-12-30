@@ -19,6 +19,7 @@ import { stageOf } from './_journey.mjs';
 import { ARRIVAL, CELL, PREP_CELL, QUEST } from './_heart.mjs';
 import { jump, runLine } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
+import { settledAfterRespawn } from './_probe.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -143,6 +144,7 @@ export default async function run(ctx) {
       await a.cmd(`snapto:${LAVA.x},${LAVA.y},${LAVA.z}`);
       await a.waitFor('JSON.parse(window.omw.state.deathWait||"{}").waiting === true', 90_000, 'A dies in the lava');
       await a.waitFor(`String(window.omw.state.cell||"") !== ${JSON.stringify(CELL)} && Number(window.omw.state.hp||"0") > 0`, 60_000, 'A stands up outside the chamber');
+      await settledAfterRespawn(ctx, a);
       const here = String(await a.eval('window.omw.state.cell||""'));
       ctx.log(`  A stands up in "${here}"`);
       // The harness's respawn place is Seyda Neen (-2,-9): PositionCell needs a ref there to run on.

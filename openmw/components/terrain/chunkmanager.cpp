@@ -217,13 +217,15 @@ namespace Terrain
             for (std::vector<LayerInfo>::const_iterator it = layerList.begin(); it != layerList.end(); ++it)
             {
                 TextureLayer textureLayer;
-                textureLayer.mParallax = it->mParallax;
                 textureLayer.mSpecular = it->mSpecular;
 
                 textureLayer.mDiffuseMap = mTextureManager->getTexture(it->mDiffuseMap);
 
-                if (!forCompositeMap && !it->mNormalMap.empty())
+                // OT3-3724: a piece of one cell or more is 8,192 units away at the least, and there terrain.frag has faded the
+                // relief to nothing (OT3-1157). Without the map its textures are drawn four at a time (groupedLayersApply).
+                if (!forCompositeMap && chunkSize < 1.f && !it->mNormalMap.empty())
                     textureLayer.mNormalMap = mTextureManager->getTexture(it->mNormalMap);
+                textureLayer.mParallax = it->mParallax && textureLayer.mNormalMap;
 
                 layers.push_back(textureLayer);
             }

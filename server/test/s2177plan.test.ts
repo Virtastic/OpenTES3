@@ -15,7 +15,7 @@ interface Plan { staysDown: (k: object) => void; staysThere: (k: object) => void
   ENO: string; ORAN: string; JOIN: string; JOINED: string; HALL: string; CLUB: string; VIA: string; RING: string; AT_ENO: At; AT_ORAN: At;
   COW: string; BULL: string; COW_REF: string; COW_QUEST: string; BORDER_Y: number; COW_HOME: string; COW_FELL: string; AT_OVER: At; AT_COW: At;
   deadAtHomeToo: (k: { fell: string[]; b: (object | null)[]; a: (object | null)[] }) => { skip?: string }; BULL_REF: string;
-  drawnOffHome: (k: { left: number; sent: boolean; ys: number[] }) => { skip?: string } }
+  drawnOffHome: (k: { left: number; sent: boolean; ys: number[]; walked?: boolean }) => { skip?: string } }
 const plan = async () => await import(FILE) as Plan;
 
 test('s2177: passes on a good run, fails on each fault', opts, async () => {
@@ -53,6 +53,7 @@ test('s2177, finding 1472: judged only when he crossed and the server sent him h
   assert.throws(() => p.drawnOffHome({ left: 32400, sent: true, ys: [] }), /nobody is there/);
   assert.match(p.drawnOffHome({ left: 32400, sent: false, ys: [33500] }).skip!, /did not put him there/);
   for (const left of [33000, NaN]) assert.match(p.drawnOffHome({ left, sent: false, ys: [] }).skip!, /never ran after A/);
+  assert.match(p.drawnOffHome({ left: 32400, sent: false, ys: [32757], walked: true }).skip!, /walked home by himself/);
 });
 
 const LUA = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'actors.lua');

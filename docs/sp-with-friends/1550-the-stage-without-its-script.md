@@ -21,6 +21,7 @@
 
 - **Left out,** because the script also stops by itself and the record then looks the same: DA_Boethiah 60 (the shrine after 20 days), IL_ProtectEntius 100,
   MS_JobHunt 1 and 20, Merc_Calvus, CO_10 100, B2_AhemmusaSafe, and all that act once and stop. For these see docs/PLAYTEST-OPS.md.
+- **The number of the same line** was still missing where the script waits for one: [2547](2547-the-script-came-back-without-its-number.md).
 - **A timer begins anew:** the days that had passed are not in the record.
 - **Proof:** `server/test/lostscript1550.test.ts`. On the retail files, for every row: each line that writes the stage starts the script, and in 150 random lives of
   the script it never stops while the rule still holds. That test threw out my first rule for the assassins and for Mehra Milo. Read and tested, not played.

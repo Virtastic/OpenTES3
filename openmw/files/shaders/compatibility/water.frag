@@ -106,6 +106,7 @@ uniform vec2 screenRes;
 // ---- OT3 realistic water (OT3-1306, OT3-1315, OT3-1147, OT3-1356): uniforms ----
 #if @webWaterRealism
 #include "lib/water/caustics.glsl"
+#include "lib/water/fallfoam.glsl"
 // x caustic strength (setting x the water class's share; 0 = off), y colour (1 = absorption, region
 // colour, Snell's ring), z shore foam (0 = off), w shore tint (OT3-2067, 0 = off). Set each frame by
 // water.cpp (RainSettingsUpdater).
@@ -201,7 +202,8 @@ void main(void)
     float blendClose = smoothstep(0.001, 0.02, distToCenter);
     float blendFar = 1.0 - smoothstep(0.3, 0.4, distToCenter);
     float distortionLevel = 2.0;
-    rippleAdd += distortionLevel * vec3(texture2D(rippleMap, rippleMapUV).ba * blendFar * blendClose, 0.0);
+    vec4 rippleTexel = texture2D(rippleMap, rippleMapUV); // height now, height before, slope
+    rippleAdd += distortionLevel * vec3(rippleTexel.ba * blendFar * blendClose, 0.0);
 
     vec2 bigWaves = BIG_WAVES * (1.0 + 1.5 * waterSea.x);
     vec2 midWaves = mix(MID_WAVES, MID_WAVES_RAIN, rainIntensity) * (1.0 + waterSea.x);
@@ -418,6 +420,20 @@ void main(void)
         vec3 foamLight = sun.diffuse.rgb * max(sunWorldDir.z, 0.0) * shadow + sun.ambient.rgb;
         gl_FragData[0].rgb = mix(gl_FragData[0].rgb, 0.85 * foamLight, clamp(foam * 0.7, 0.0, 1.0));
     }
+    // OT3-1257: white churn where a waterfall lands. None near: one false branch.
+    if (fallFoamCount > 0 && cameraPos.z >= 0.0)
+    {
+        float fallStep = max(fwidth(worldPos.x), fwidth(worldPos.y));
+        vec3 plunge = omw_fallFoamAt(worldPos.xy);
+        if (plunge.z > 0.0)
+        {
+            float crest = smoothstep(0.1, 0.5, abs(rippleTexel.r)) * blendFar * blendClose;
+            vec2 seed = fract((worldPos.xy - plunge.xy) * 0.0137); // each fall has a froth of its own
+            float froth = omw_fallFroth(normalMap, plunge, seed, fallStep, waterTimer, crest);
+            vec3 frothLight = sun.diffuse.rgb * max(sunWorldDir.z, 0.0) * shadow + sun.ambient.rgb;
+            gl_FragData[0].rgb = mix(gl_FragData[0].rgb, 0.85 * frothLight, froth);
+        }
+    }
 #endif
     // ---- end OT3 realistic water ----
 
@@ -427,6 +443,7 @@ void main(void)
     float radialDepth = 0.0;
 #endif
 
+    fogLook = lampViewPos;
     gl_FragData[0] = applyFogAtDistZ(gl_FragData[0], radialDepth, linearDepth, far, 0.0); // OT3-1186: the sea surface
 
 #if @sceneDither

@@ -119,22 +119,25 @@ test('s2000: only shaders that nothing else needs are taken out, and the index f
   if (existsSync(real)) assert.ok(s.withoutNormalMaps(readFileSync(real, 'utf8')).drop.length > 10);
 
   // In the page: nothing without the flag; with it, once the runtime is up, the files and the index change.
-  const files = new Map<string, string>([['fallback.idx', idx], ...['aa.vert.wgsl', 'cc.vert.wgsl', 'cc.vert.wgsl.reflect', 'cc.vert.clip.wgsl', 'dd.frag.wgsl', 'ff.frag.wgsl'].map((n) => [n, 'x'] as [string, string])]);
+  const { packModules, unpackModules } = await import(join(ROOT, 'wasm-build', 'webgpu', 'wgsl-pack.mjs'));
+  const modules = ['aa.vert.wgsl', 'cc.vert.wgsl', 'cc.vert.wgsl.reflect', 'cc.vert.clip.wgsl', 'dd.frag.wgsl', 'ff.frag.wgsl'];
+  const files = new Map<string, string | Uint8Array>([['fallback.idx', idx], ['modules.pack', new Uint8Array(packModules(modules.map((n) => [n, Buffer.from(n)])))]]);
+  const left = () => { const p: Map<string, Buffer | null> = unpackModules(Buffer.from(files.get('modules.pack') as Uint8Array)); return modules.filter((n) => p.get(n)?.toString() === n); };
   const name = (p: string) => p.slice(s.WGSL_DIR.length + 1);
   let tick: (() => void) | null = null;
   const box: Any = { sessionStorage: storage(), setInterval: (f: () => void) => { tick = f; return 1; }, clearInterval: () => { tick = null; }, Module: {},
-    FS: { readFile: (p: string) => files.get(name(p)), readdir: () => ['.', '..', ...files.keys()], unlink: (p: string) => files.delete(name(p)), writeFile: (p: string, t: string) => files.set(name(p), t) } };
+    FS: { readFile: (p: string) => files.get(name(p)), writeFile: (p: string, t: string | Uint8Array) => files.set(name(p), t) } };
   box.window = box;
   runInNewContext(s.DROP_SCRIPT, box);
   assert.equal(tick, null);
   box.sessionStorage.setItem(s.DROP_FLAG, '1');
   runInNewContext(s.DROP_SCRIPT, box);
   tick!();
-  assert.equal(files.size, 7, 'waits for the engine to have its files');
+  assert.equal(left().length, 6, 'waits for the engine to have its files');
   box.Module.__omwRuntimeUp = true;
   tick!();
   assert.deepEqual({ ...box.__omwDropped }, { dropped: 2, files: 4, error: '' });
-  assert.deepEqual([...files.keys()], ['fallback.idx', 'aa.vert.wgsl', 'ff.frag.wgsl']);
+  assert.deepEqual(left(), ['aa.vert.wgsl', 'ff.frag.wgsl'], 'the pack is whole, and has these no more');
   assert.equal(files.get('fallback.idx'), cut.index);
   srcMatch(read('wasm-build', 'link-openmw.sh'), /dst=\/resources\/shaders\/wgsl;/);
   srcMatch(read('wasm-build', 'webgpu', 'wgsl-bake.mjs'), /`\$\{s\}\\t\$\{h\}\\t\$\{k\}`/);

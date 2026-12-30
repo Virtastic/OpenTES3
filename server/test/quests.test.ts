@@ -639,7 +639,8 @@ test('dialogue park: never over another player\'s fight or escort, capped, and a
   const mk = (id: number, charId: string) => ({ id, charId, name: `p${id}`, cellKey: '0,0', inWorld: true, system: false,
     peer: { sendEvent: (name: string, body: Record<string, unknown>) => sent.push({ to: id, name, body }) } });
   const alice = mk(1, 'ca'), holder = mk(9, 'peer');
-  const players = new Map<number, unknown>([[1, alice], [9, holder]]);
+  // Finding 2931: the cap is for the others' sake, so somebody else is in the room.
+  const players = new Map<number, unknown>([[1, alice], [2, mk(2, 'cb')], [9, holder]]);
   let busy: 'combat' | 'fighting' | 'follow' | undefined;
   const CAP = 120_000;
   const q = new Quests({
@@ -647,6 +648,7 @@ test('dialogue park: never over another player\'s fight or escort, capped, and a
     holderOf: () => 9,
     npcBusyFor: () => busy,
     dialogueParkMs: () => CAP,
+    players: { getCached: () => undefined, update: () => undefined }, // finding 2530: a talk is noted on the record
   } as unknown as ConstructorParameters<typeof Quests>[0]);
   const lock = (want: boolean, index = 1) => q.handleEvent(alice as never, 'DialogueLock',
     new Map<string, unknown>([['ref', { __refnum: { index, contentFile: 0 } }], ['cellKey', '0,0'], ['want', want]]) as never);

@@ -66,7 +66,7 @@ The fog glides, so it is no jump, but the land comes closer while one looks at i
 Relief and shine are made from the game's textures while one plays, at most one texture a frame and only when there is time. They are **used the next time a place is loaded** (`generatedmaps.hpp`). So nothing sharpens before one's eyes. But every room is flat on the first visit, and the first hour consists of first visits. A place loaded later can show relief on a stone that lies flat in the place next to it.
 
 - Making them during the load: 3 ms a texture on mid, 11 on high (measured on the host; slower in the browser). A room with 30 textures would load 0.1 to 0.3 s longer, more in the browser. Not proposed.
-- **Kept on the player's disk (OT3-2514)** they are there from the second session on, made on their own thread (OT3-2513) sooner in the first. Both are written, on `ot3-fan-b6-relief`.
+- **Kept on the player's disk (OT3-2514)** they are there from the second session on, made on their own thread (OT3-2513) sooner in the first. Both are merged for January, not run in a browser yet.
 - Putting them on what already stands would be a visible change of the wall in front of one. Not proposed.
 - **For whoever judges pictures:** relief can only be seen in a place entered twice.
 
@@ -94,6 +94,11 @@ Computed from the shader's rates (light 2 a second, dark 0.5 a second), worst ca
 - **Weather, fog, wet ground:** right at arrival (mended: OT3-2850).
 
 ## 8. Recall, the Interventions and Follow: why not with the strider's few lines
+
+**Written in January (OT3-3272), not seen in a game, engine bake.** The spell asks `mwmp/teleportwait.hpp` every frame before anything of it is
+done, and goes in the third; whatever takes the spell away takes the wait with it. Follow and an accepted invite wait two updates in
+`kit.travelBeside` (`global.lua`), at once when the game is paused; a respawn in between wins. A staff move and a respawn still raise no
+screen. Tests: `spellscreen3272.test.ts`, Lua runner (OT3-3272, findings 800 and 803). The table below is what it had to look out for.
 
 Read on 23 December at `ef63f75fd`, nothing run. **The page needs nothing new**: its watcher takes any changed `cellLoad` value. What is
 missing is somebody who raises it two frames before the move, and there the trip's code does not fit: it hangs on the Travel window.

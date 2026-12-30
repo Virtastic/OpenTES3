@@ -168,6 +168,12 @@ local avatarCalms = {}
 local function applyCalms(id, obj)
     if mp.setAvatarCalms then pcall(mp.setAvatarCalms, obj, avatarCalms[string.format('%.0f', id)]) end
 end
+-- Finding 2556: player id (string) -> { objects }: whom a quest has set on each player, or on a friend beside them (the server's
+-- QuestFoes, the whole table each time). He may stand calm until his fight goes on; a blow at him is no assault.
+local questFoes = {}
+local function applyFoes(id, obj)
+    if mp.setAvatarFoes then pcall(mp.setAvatarFoes, obj, questFoes[string.format('%.0f', id)]) end
+end
 -- THE MARKS THE ENGINE KEEPS FOR A REGISTERED BODY ONLY (mwmp/puppets.cpp looks each one up in the
 -- avatar registry). Laid by applyAvatarDoc, and again when the body registers (mpAvatarActive, finding 676).
 local function layMarks(id, obj, doc)
@@ -178,6 +184,7 @@ local function layMarks(id, obj, doc)
     -- doc is applied a frame after it arrived, and a CrimeUpdate in between is newer.
     pcall(function() mp.setAvatarBounty(obj, quests.avatarBountyFor(id, doc.bounty or 0)) end)
     applyCalms(id, obj) -- finding 620
+    applyFoes(id, obj) -- finding 2556
     -- OT3-348: a known werewolf is one to the NPCs here too (their PCKnownWerewolf, never ours).
     if mp.setAvatarKnownWerewolf then pcall(mp.setAvatarKnownWerewolf, obj, doc.kw == 1) end
     -- Finding 596: the claws of its werewolf form (nil = the game's own).
@@ -849,6 +856,26 @@ local avatarStatsAnnounced = false
 M.statsHoldUntil = {} -- OT3-294: id -> realtime; downedRevive sets it
 local AVATAR_STATS_REFRESH_S = 3.0
 
+-- Finding 2675: THE CRY OF A STRUCK PLAYER. The blow lands on the body here, and its engine rolls the odds and picks the line as for
+-- anybody (npc.cpp onHit), to a headless engine. The file goes out with the bars that fell, to the player and to who stands near.
+M.cries = {} -- id -> the file, until the next report
+function M.noteCry(d)
+    if not (mp.isSystem() and type(d) == 'table' and d.rec == 'hit' and d.actor and type(d.file) == 'string') then return false end
+    for id, p in pairs(puppets) do
+        if p.obj and p.obj.id == d.actor.id then M.cries[id] = d.file return true end
+    end
+    return false
+end
+-- Finding 2781: and the armour the blow met, by the engine's own roll here (omw/combat/local.lua applyArmor), as finding 2100 has it for
+-- everybody else.
+M.rings = {} -- id -> the sound, until the next report
+function M.noteArmour(obj, sound)
+    for id, p in pairs(puppets) do
+        if p.obj and p.obj.id == obj.id then M.rings[id] = sound return true end
+    end
+    return false
+end
+
 local function avatarStatsTick(now)
     if not (mp.isSystem()) then return end
     if now - avatarStatsAt < AVATAR_STATS_EVERY then return end
@@ -898,9 +925,12 @@ local function avatarStatsTick(now)
                     end)(),
                     -- Backlog 312: a block since the last report; the owner plays its sound.
                     blk = (function() local s = mp.takeBlock(p.obj); return s ~= '' and s or nil end)(),
+                    cry = hp.current >= 1 and M.cries[id] or nil, -- finding 2675
+                    arm = M.rings[id], -- finding 2781: with the killing blow too
                     -- Finding 1373: a spell fully resisted since the last report; the owner is told.
                     rs = (function() local s = mp.takeResisted and mp.takeResisted(p.obj) or ''; return s ~= '' and s or nil end)() }
             end)
+            M.cries[id], M.rings[id] = nil, nil
             if ok and entry then
                 local key = string.format('%d:%.1f/%.1f %.1f/%.1f %.1f/%.1f %s', entry.id,
                     entry.hp.c, entry.hp.b, entry.mp.c, entry.mp.b, entry.ft.c, entry.ft.b, tostring(entry.kd)) .. ':' .. tostring(entry.wk) .. ':' .. tostring(entry.kdb)
@@ -909,7 +939,7 @@ local function avatarStatsTick(now)
                 -- report the diff never retries is a player whose bars freeze forever.
                 -- A block is an event, not a state: it always goes out. So is a resisted spell.
                 -- Finding 1925: so is "held down": the owner takes silence for "up again" after half a second.
-                if entry.blk or entry.rs or entry.kd or avatarStatsLast[id] ~= key
+                if entry.blk or entry.rs or entry.kd or avatarStatsLast[id] ~= key or entry.cry or entry.arm
                     or now - (avatarStatsSentAt[id] or 0) >= AVATAR_STATS_REFRESH_S then
                     avatarStatsLast[id] = key
                     avatarStatsSentAt[id] = now
@@ -1318,47 +1348,43 @@ local function avatarEffectsTick(now)
     if #entries > 0 then mp.sendEvent('AvatarEffectsBatch', { entries = entries }) end
 end
 
--- SUMMONS SPAWN WHERE THEY FIGHT. Our Summon effect reaches the avatar, and the peer's
--- creature is the one that engages and is relayed to everyone -- so while a holder simulates
--- our cell the engine must not spawn a local copy too (mwmp/puppets.hpp setLocalSpawns).
--- Re-evaluated as the holder comes and goes; degraded mode (no peer) keeps local summons.
--- Mirrors the engine's own default (mwmp/puppets.cpp): a human multiplayer client starts
--- with local spawns OFF, before the first cell loads; only a confirmed degraded world (joined,
--- nobody simulating) turns them on.
-local localSummonsOn = not (mp.isEnabled() and not (mp.isSystem()))
+-- WHO RULES THE PLAYER'S OWN BODY: the simulator (falls, breath, bars; mwmp/puppets.hpp peerRulesBody), or this page
+-- while the simulator is away. Mirrors the engine's own default (mwmp/puppets.cpp): a page starts under the simulator's rule,
+-- before the first cell loads; only a confirmed outage (joined, nobody simulating) hands the body to us.
+-- Finding 2138: THE BODY ONLY. The same switch used to let the page make creatures of its own in an outage (levelled lists, a
+-- script's PlaceAt, a summon). When the simulator was back each stood there as a statue nobody else saw, beside the real one, and a
+-- hunter a quest counts could no longer be killed. A page makes none now, ever: a script's ask waits at the server (finding 889), a
+-- summon comes with the magic said again (MP_ResyncActive), and the lists are the simulator's to roll.
+local peerRules = mp.isEnabled() and not (mp.isSystem())
 -- The LAST SimReady the server sent (nil until one arrives), not the join-time flag
 -- (backlog 325): the join flag was true for the whole session, so a peer outage never
 -- turned the peer rules off -- no fall damage, no drowning, for as long as it lasted.
 M.lastSimReady = nil
 local localSpawnsDbgAt = 0
 local localSpawnsGuardSaid = false
-local function localSummonsTick()
+local function peerRulesTick()
     if not localSpawnsGuardSaid then
         localSpawnsGuardSaid = true
-        pcall(function() mp.set('localSpawns', localSummonsOn and 'on' or 'off') end) -- scenario mirror
+        pcall(function() mp.set('localSpawns', mp.isEnabled() and not mp.isSystem() and 'off' or 'on') end) -- scenario mirror
     end
     if mp.isSystem() then return end
-    -- STICKY on "this world is simulated": levelled lists roll at cell load, before the new
-    -- cell's ActorAuthorityInfo arrives, so gating on our own cell alone would roll a local
-    -- creature in every cell we enter and then learn better. Once any holder has been seen the
-    -- peer is the one spawning; only a peer outage (every holder gone) hands it back to us.
+    -- STICKY on "this world is simulated": a new cell's ActorAuthorityInfo comes after we stand in it. Once any
+    -- holder has been seen the peer rules; only a peer outage (every holder gone) hands our body back to us.
     local simulated = net.state == 'Joined' and net.flags and net.flags.simulated == true
     if M.lastSimReady ~= nil then simulated = M.lastSimReady end
-    -- Not joined yet is not "degraded": the socket is still connecting while the starting
-    -- cells load, and a creature rolled in that window is a ghost only this screen can see.
-    local want = net.state == 'Joined'
-        and not (simulated or actors.hasHolder(deps.ownCellKey()) or actors.anyHolder())
-    -- Diagnostic mirror (s107): why local spawns are on or off, once a second.
+    -- Not joined is not an outage: nobody judges a fight on a dead line (finding 1904).
+    local want = not (net.state == 'Joined'
+        and not (simulated or actors.hasHolder(deps.ownCellKey()) or actors.anyHolder()))
+    -- Diagnostic mirror (s107): who rules our body and why, once a second.
     local nowD = core.getRealTime()
     if nowD - (localSpawnsDbgAt or 0) >= 1 then
         localSpawnsDbgAt = nowD
-        pcall(function() mp.set('localSpawnsDbg', string.format('sim=%s holder=%s any=%s',
-            tostring(simulated), tostring(actors.hasHolder(deps.ownCellKey())), tostring(actors.anyHolder()))) end)
+        pcall(function() mp.set('localSpawnsDbg', string.format('peerRules=%s sim=%s holder=%s any=%s',
+            tostring(want), tostring(simulated), tostring(actors.hasHolder(deps.ownCellKey())), tostring(actors.anyHolder()))) end)
     end
-    if want ~= localSummonsOn then
-        localSummonsOn = want
-        pcall(mp.setLocalSpawns, want)
-        pcall(function() mp.set('localSpawns', want and 'on' or 'off') end) -- scenario mirror
+    if want ~= peerRules then
+        peerRules = want
+        pcall(mp.setPeerRulesBody, want)
     end
 end
 
@@ -1727,6 +1753,20 @@ local function avatarMurderTick()
     end
 end
 
+-- Finding 2660: whoever an avatar struck thinks less of it from then on, fine paid or not. A private copy is told
+-- as its original, as a murder is.
+function M.resentTick(id, body)
+    if not mp.takeResentments then return end
+    local ok, list = pcall(mp.takeResentments, body)
+    for _, r in ipairs(ok and list or {}) do
+        pcall(function()
+            local v, cellKey = variants.originalOf(r.victim)
+            if not v and r.victim:isValid() and r.victim.contentFile then v, cellKey = r.victim, actors.cellKeyOfObj(r.victim) end
+            if v and cellKey then mp.sendEvent('PeerResentment', { ref = v, cellKey = cellKey, by = id, change = r.change }) end
+        end)
+    end
+end
+
 -- ARREST. A guard that reaches a wanted avatar on the peer cannot open a dialogue nobody is
 -- there to see; the engine records the reach (mwmp/puppets.hpp recordArrest) and this hands
 -- it to the server for the owner's client, which opens the dialogue with ITS copy of the
@@ -1746,6 +1786,7 @@ local function avatarCrimeTick()
                     mp.sendEvent('PlayerCrime', { id = id, bounty = c.bounty, kind = c.kind, faction = c.faction })
                 end
             end
+            M.resentTick(id, p.obj)
         end
     end
 end
@@ -1852,6 +1893,17 @@ function M.applyPvpPairs(data)
     if mp.setPlayerParties then pcall(mp.setPlayerParties, parties) end
 end
 
+-- Finding 1919: {l = {[player id] = seconds there and back}}, as the server measured it (server/src/core/lines.ts), only
+-- for slow lines and only while [rules] forgivenLineMs is set: the engine then also lets a blow land where the enemy stood
+-- when that player saw it (mwmp/lagrewind.hpp).
+function M.applyLines(data)
+    local lines = {}
+    for id, s in pairs(type(data) == 'table' and type(data.l) == 'table' and data.l or {}) do
+        if tonumber(id) and type(s) == 'number' then lines[string.format('%.0f', tonumber(id))] = s end
+    end
+    if mp.setPlayerLines then pcall(mp.setPlayerLines, lines) end
+end
+
 -- Finding 977: on a player's own client the server names only whom that player may hurt now (mostly nobody). Their
 -- shots fly past everybody else (mwworld/projectilemanager.cpp passedByOwnShot).
 M.ownMay = {}
@@ -1889,6 +1941,13 @@ local DOWNED_SLACK_S = 10
 local PROTECT_MAX_S = 60
 local RESPAWN_GRACE_S = 5 -- OT3-788: a respawned body is out of new fights this long
 local respawnGrace = {} -- id -> realtime the respawn grace ends
+-- Finding 2430: [rules] respawnGraceSeconds, said to the simulator when it is not the 5 above. Longer than that it is also over at the player's
+-- own first blow or hostile spell (the engine, mwmp/avatarbusy.hpp), at one of what they summoned, and when they take something (the server).
+M.graceBlow = {} -- id -> true: it ends like that
+function M.graceS()
+    local n = tonumber(net.flags and net.flags.respawnGrace)
+    return n and math.max(0, math.min(PROTECT_MAX_S, n)) or RESPAWN_GRACE_S
+end
 local downedTickAt = 0
 local function downedSafetyS(bleedMs)
     local f = (net.flags and net.flags.downed) or {}
@@ -1928,11 +1987,28 @@ local function followersPassive(id)
         if f.obj and f.obj:isValid() then pcall(function() f.obj:sendEvent('RemoveAIPackages', 'Combat') end) end
     end
 end
+function M.graceOver(id, why)
+    if not respawnGrace[id] then return end
+    respawnGrace[id], M.graceBlow[id] = nil, nil
+    local o = bodyOf(id)
+    if o and not protectSet[id] then pcall(mp.setAvatarBusy, o, false) end
+    if why then print(string.format('[mp] respawn: #%s is no longer left alone (%s)', tostring(id), why)) end
+end
+-- Finding 2430: what a player summons strikes for them (a companion does not: whoever is attacked beside them may defend themselves).
+function M.graceSummonStruck(attacker)
+    if next(M.graceBlow) == nil or not attacker then return end
+    local ok, master = pcall(mp.summonerOf, attacker)
+    if not (ok and master) then return end
+    for id in pairs(M.graceBlow) do
+        local o = bodyOf(id)
+        if o and o.id == master.id then M.graceOver(id, 'their summons') return end
+    end
+end
 local function endProtect(id, why)
     if not protectSet[id] then return end
     protectSet[id] = nil
     local o = bodyOf(id)
-    if o then pcall(mp.setAvatarBusy, o, false) end -- OT3-535 decision 4: a menu never spares a player from NPCs
+    if o then pcall(mp.setAvatarBusy, o, respawnGrace[id] ~= nil, M.graceBlow[id]) end -- OT3-535 decision 4: a menu never spares a player from NPCs
     setUnharmed(id, downedSet[id] ~= nil)
     print(string.format('[mp] downed: #%s protection over (%s)', tostring(id), why))
 end
@@ -1972,6 +2048,10 @@ end
 function M.downedRevive(id, data)
     M.resurrectAt[id] = core.getRealTime()
     M.downedClear(id, 'resurrect')
+    -- Finding 2430: whoever still fights them is done with them, with no time limit ([rules] deathEndsAggro, mwmp/donewith.hpp). Before
+    -- the sweeps below, which end those fights: a knocked out one never saw them lie there. After a friend's revive as well.
+    local fell = mp.avatarFell and bodyOf(id)
+    if fell then pcall(mp.avatarFell, fell) end
     local ms = tonumber(data.protectMs) or 0
     -- OT3-175: a repeat death's respawn comes back at half. The resurrect above refilled the
     -- body to base, and this peer rules the player's bars, so its next report would have
@@ -1998,10 +2078,12 @@ function M.downedRevive(id, data)
         -- the protection uses, ended by the same tick.
         local o = bodyOf(id)
         if o then
-            respawnGrace[id] = core.getRealTime() + RESPAWN_GRACE_S -- not protectSet: hits still land
-            pcall(mp.setAvatarBusy, o, true)
+            local s = M.graceS()
+            respawnGrace[id] = core.getRealTime() + s -- not protectSet: hits still land
+            M.graceBlow[id] = s > RESPAWN_GRACE_S or nil
+            pcall(mp.setAvatarBusy, o, true, M.graceBlow[id])
             sweepFoes(o)
-            print(string.format('[mp] respawn: #%s foes stood down, %.0f s out of new fights', tostring(id), RESPAWN_GRACE_S))
+            print(string.format('[mp] respawn: #%s foes stood down, %.0f s out of new fights', tostring(id), s))
         end
         return
     end
@@ -2056,7 +2138,7 @@ end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.
 function M.downedForget(id)
     M.statsHoldUntil[id] = nil
-    respawnGrace[id] = nil
+    respawnGrace[id], M.graceBlow[id] = nil, nil
     downedSet[id] = nil
     protectSet[id] = nil
 end
@@ -2084,9 +2166,11 @@ local function downedTick(now)
     end
     for id, untilT in pairs(respawnGrace) do -- OT3-788
         if now >= untilT then
-            respawnGrace[id] = nil
+            M.graceOver(id)
+        elseif M.graceBlow[id] and mp.avatarStruck then
             local o = bodyOf(id)
-            if o and not protectSet[id] then pcall(mp.setAvatarBusy, o, false) end
+            local ok, struck = pcall(mp.avatarStruck, o)
+            if o and ok and struck == true then M.graceOver(id, 'their own blow') end
         end
     end
     for id, pr in pairs(protectSet) do
@@ -2104,9 +2188,13 @@ end
 M.downedTick = downedTick
 M.handlers = {
     MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) else M.applyOwnPairs(data) end end,
+    MP_PlayerLines = function(data) if mp.isSystem() then M.applyLines(data) end end, -- finding 1919
     MP_AvatarProtect = function(data) -- finding 1306
         if not mp.isSystem() or type(data) ~= 'table' or type(data.id) ~= 'number' then return end
         M.movieProtect(data.id, tonumber(data.ms) or 0)
+    end,
+    MP_AvatarGraceOver = function(data) -- finding 2430: they took something
+        if mp.isSystem() and type(data) == 'table' and M.graceBlow[data.id] then M.graceOver(data.id, 'they took something') end
     end,
     MP_AvatarCalms = function(data) -- finding 620
         if type(data) ~= 'table' then return end
@@ -2127,6 +2215,18 @@ M.handlers = {
             if p.obj and p.obj:isValid() then applyCalms(id, p.obj) end
         end
     end,
+    MP_QuestFoes = function(data) -- finding 2556
+        if type(data) ~= 'table' or not mp.isSystem() then return end
+        questFoes = {}
+        for _, row in pairs(type(data.foes) == 'table' and data.foes or {}) do
+            if type(row) == 'table' and type(row.id) == 'number' and type(row.refs) == 'table' then
+                questFoes[string.format('%.0f', row.id)] = row.refs
+            end
+        end
+        for id, p in pairs(puppets) do
+            if p.obj and p.obj:isValid() then applyFoes(id, p.obj) end
+        end
+    end,
     -- Finding 676: avatar.lua, right after it registered its body (its cell is loaded now). Everything said
     -- about the body before that was dropped by the engine; the "last sent" rows would never say it again.
     mpAvatarActive = function(d)
@@ -2136,7 +2236,7 @@ M.handlers = {
                 layMarks(id, p.obj, avatarDocs[id] or {})
                 avatarDryObj[id], avatarWaterSent[id] = nil, nil -- said again by their next tick
                 if downedSet[id] or protectSet[id] then setUnharmed(id, true) end
-                if protectSet[id] or respawnGrace[id] then pcall(mp.setAvatarBusy, p.obj, true) end
+                if protectSet[id] or respawnGrace[id] then pcall(mp.setAvatarBusy, p.obj, true, not protectSet[id] and M.graceBlow[id] or nil) end
                 if protectSet[id] and protectSet[id].movie then -- finding 1306: a new body knows nothing of the movie
                     toBody(id, { kind = 'protect', protectMs = (protectSet[id].untilT - core.getRealTime()) * 1000 })
                 end
@@ -2260,7 +2360,7 @@ M.avatarSpellsReported = avatarSpellsReported
 M.avatarEffectsReported = avatarEffectsReported
 M.avatarOwnerEffectsSeen = avatarOwnerEffectsSeen
 M.avatarEffectsTick = avatarEffectsTick
-M.localSummonsTick = localSummonsTick
+M.peerRulesTick = peerRulesTick
 M.scriptNotesTick = scriptNotesTick
 M.avatarCrimeTick = avatarCrimeTick
 M.avatarArrestTick = avatarArrestTick

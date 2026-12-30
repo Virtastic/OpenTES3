@@ -63,21 +63,20 @@ test('OT3-1157: the auto-use lookups take a generated map only where no real one
   srcMatch(st, /if \(generatedPending\)\s*return info;\s*mLayerInfoMap\.emplace_hint\(it, texture, info\);/);
   // The atlas keeps a generatable diffuse out (the visitor finds its map by the file name).
   srcMatch(read(...RES, 'scenemanager.cpp'), /\|\| \(mAutoUseNormalMaps && generated != nullptr && generated->mayGenerate\(fileName\)\)/);
-  srcMatch(read('openmw', 'components', 'CMakeLists.txt'), / s3tcdecode normalgen normalgenold generatedmaps( materials materialsvfs)?\n/);
+  srcMatch(read('openmw', 'components', 'CMakeLists.txt'), / s3tcdecode normalgen normalgenold mapworker generatedmaps( mappack)?( materials materialsvfs)?\n/);
 });
 
-test('OT3-1157: the store generates one map a frame at most, on frames under the target, within a memory cap', engine, () => {
+test('OT3-1157: the store hands over one diffuse a frame at most, rests after a costly read, within a memory cap (the thread: mapworker.test.ts)', engine, () => {
   const g = read(...RES, 'generatedmaps.cpp');
-  const upd = g.slice(g.indexOf('bool GeneratedMaps::update('), g.indexOf('bool GeneratedMaps::generateOne('));
-  srcMatch(upd, /if \(mQueue\.empty\(\) \|\| frameMs > mConfig\.mFrameMsTarget\)\s*return false;/);
-  assert.equal((upd.match(/generateOne\(/g) ?? []).length, 1, 'one map per update');
-  srcMatch(upd, /mCooldown = cooldownFrames\(ms\);/, 'rests after a costly map: the average added frame time stays under kAverageMs');
+  const upd = g.slice(g.indexOf('bool GeneratedMaps::update('), g.indexOf('GeneratedMaps::prepare('));
+  assert.equal((upd.match(/prepare\(/g) ?? []).length, 1, 'one diffuse per update');
+  srcMatch(upd, /mCooldown = cooldownFrames\(ms\);/, 'rests after a costly read: the average added frame time stays under kAverageMs');
   srcMatch(read(...RES, 'generatedmaps.hpp'), /static constexpr double kAverageMs = 2\.0;/);
   srcMatch(g, /options\.mDownscale = mConfig\.mLevel >= 2 \? 1 : 2;\s*options\.mMaxSize = mConfig\.mLevel >= 2 \? 256 : 128;\s*options\.mGloss = mConfig\.mLevel >= 2;/);
   // OT3-2512: in PBR-lite the gloss map's shininess replaces the roughness uniform, so both come from one number.
   srcMatch(g, /options\.mRoughness = effectiveRoughness\(material, mConfig\.mPainted\);\s*options\.mLightIsLow = material\.mLightJoints;/);
   srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /config\.mPainted = Settings::shaders\(\)\.mPbrPainted;/);
-  srcMatch(g, /if \(mBytes \+ bytes > mConfig\.mBudgetBytes\)\s*evictTo\(/);
+  srcMatch(g, /if \(!fromStore && mBytes \+ bytes > mConfig\.mBudgetBytes\)\s*evictTo\(/);
   srcMatch(g, /e\.mNormal->referenceCount\(\) <= 1/, 'only maps no texture holds are dropped');
   srcMatch(g, /makeImage\(result\.mNormal, GL_RG8, GL_RG,/, 'RG8: the visitor sets reconstructNormalZ');
   // OT3-1181: the class comes from materials.yaml's normal: field, else the name heuristic.
@@ -86,11 +85,11 @@ test('OT3-1157: the store generates one map a frame at most, on frames under the
 
 test('OT3-2511: ?relief=old is one boot with the generator and the material table before: both are in the engine, and one setting picks both', engine, () => {
   const g = read(...RES, 'generatedmaps.cpp');
-  srcMatch(g, /generate = mConfig\.mOldRelief \? &NormalGen::Old::generate : &NormalGen::generate;/);
+  srcMatch(read(...RES, 'mapworker.cpp'), /generate = job\.mOldRelief \? &NormalGen::Old::generate : &NormalGen::generate;/);
+  srcMatch(g, /job\.mOldRelief = mConfig\.mOldRelief;/);
   srcMatch(g, /if \(mConfig\.mOldRelief\)\s*options\.mRoughness = material\.mMatched \? std::optional\(material\.mRoughness\) : std::nullopt;/);
-  srcMatch(g, /\|\| !generate\(rgba\.data\(\)/);
   srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /config\.mOldRelief = !Settings::shaders\(\)\.mWebNewRelief;/);
-  srcMatch(read('openmw', 'apps', 'openmw', 'engine.cpp'), /sharedMaterials\(mVFS\.get\(\),\s*Settings::shaders\(\)\.mWebNewRelief \? "materials\/materials\.yaml" : "materials\/materials-old\.yaml"\);/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'engine.cpp'), /sharedMaterials\(mVFS\.get\(\),\s*Settings::shaders\(\)\.mWebNewRelief \? "materials\/materials\.yaml" : "materials\/materials-old\.yaml",\s*Settings::shaders\(\)\.mWebAgedIron\);/);
   srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb new relief = true\n/);
   // the web build packs only what the link script copies
   srcMatch(read('wasm-build', 'link-openmw.sh'), /cp "\$ROOT\/openmw\/files\/data\/materials\/materials-old\.yaml" "\$ROOT\/fsroot\/resources\/vfs\/materials\/materials-old\.yaml"/);

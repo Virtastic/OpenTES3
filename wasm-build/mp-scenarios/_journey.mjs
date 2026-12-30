@@ -97,25 +97,28 @@ export async function give(ctx, c, id, n = 1, cmd = `give:${id}`) {
   return now;
 }
 
-/** `n` exclusive potions of Levitation, really drunk: 20 points each for 60 s, and they add up. Not mintspell: since finding 1690 the server
- *  refuses a spell below its price, and at its price a long Levitate is beyond anybody's skill and magicka. */
-export const LEVITATION = { id: 'p_levitation_e', points: 20, seconds: 60 };
-export async function drinkLevitation(ctx, c, n = 2) {
-  const running = async () => {
-    await c.eval("window.omw.state.actives = null; 1");
-    await c.cmd('actives');
-    await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
-    return String(await c.eval('window.omw.state.actives')).split(',').filter((x) => x === LEVITATION.id).length;
-  };
-  await give(ctx, c, LEVITATION.id, n);
+/** How often `id` runs on `c`'s own engine (actives: hook). */
+export async function runningOf(c, id) {
+  await c.eval("window.omw.state.actives = null; 1");
+  await c.cmd('actives');
+  await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
+  return String(await c.eval('window.omw.state.actives')).split(',').filter((x) => x === id).length;
+}
+/** `n` of the potion `id`, given and really drunk one after the other: equal ones add up. Not mintspell:, for since finding 1690 a spell has
+ *  its price (that hook pays it), and at its price a long Levitate, Chameleon or Invisibility is beyond anybody's skill and magicka. */
+export async function drink(ctx, c, id, n = 1) {
+  await give(ctx, c, id, n);
   for (let i = 0; i < n; i++) {
-    const had = await running();
-    await c.cmd(`use:${LEVITATION.id}`);
+    const had = await runningOf(c, id);
+    await c.cmd(`use:${id}`);
     let now = had;
-    for (const end = Date.now() + 10_000; now <= had && Date.now() < end;) { await ctx.sleep(400); now = await running(); }
-    assert.ok(now > had, `${c.name}: potion ${i + 1} of ${n} (${LEVITATION.id}) did not take`);
+    for (const end = Date.now() + 10_000; now <= had && Date.now() < end;) { await ctx.sleep(400); now = await runningOf(c, id); }
+    assert.ok(now > had, `${c.name}: potion ${i + 1} of ${n} (${id}) did not take`);
   }
 }
+/** Exclusive potions of Levitation: 20 points each for 60 s. */
+export const LEVITATION = { id: 'p_levitation_e', points: 20, seconds: 60 };
+export const drinkLevitation = (ctx, c, n = 2) => drink(ctx, c, LEVITATION.id, n);
 
 // ---------------------------------------------------------------- the server
 export const NL = String.fromCharCode(10);
@@ -384,7 +387,15 @@ export async function storedDocs(ctx) {
   const { DatabaseSync } = await import('node:sqlite');
   const { join } = await import('node:path');
   const db = new DatabaseSync(join(ctx.serverDataDir, 'players.db'), { readOnly: true });
-  try { return db.prepare('SELECT doc FROM players').all().map((r) => JSON.parse(r.doc)); }
+  try {
+    // The facts of a character (who is moved, dead, hidden for them) are rows of their own (playerstore.ts); a record is read with them, as the server puts it together.
+    const own = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'player_facts'").get() ? db.prepare('SELECT cell, facts FROM player_facts WHERE key = ?') : null;
+    return db.prepare('SELECT key, doc FROM players').all().map((r) => {
+      const doc = JSON.parse(r.doc), rows = own && !('facts' in doc) ? own.all(r.key) : [];
+      if (rows.length) doc.facts = Object.fromEntries(rows.map((f) => [f.cell, JSON.parse(f.facts)]));
+      return doc;
+    });
+  }
   finally { db.close(); }
 }
 /** The one stored character whose story global `name` equals `value` (a marker a scenario set). */

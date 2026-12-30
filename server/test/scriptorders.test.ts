@@ -4,7 +4,7 @@
 // SetFight, SetHealth ...) reaches the holder as ScriptOrder {kind, ref, cellKey, args, by},
 // validated, deduped and rate-bounded; "player" is always the reporter.
 
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { metrics } from '../src/metrics';
@@ -18,7 +18,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ContentTable } from '../src/core/content-table';
 import { GreetOwners } from '../src/core/greetowners';
-import { scriptEffectArgsOk } from '../src/core/worldstate';
+import { SCRIPT_EFFECT_KINDS, scriptEffectArgsOk } from '../src/core/worldstate';
 
 // ------------------------------------------------------------------ unit: the rules
 
@@ -384,6 +384,17 @@ test('finding 2062: a sneaking walk is another order than an upright one to the 
   assert.deepEqual(r.toPeer().map((s) => (s.body.args as { sneak?: boolean }).sneak), [undefined, true]);
 });
 
+test('finding 2680: a running walk is another order than a walk to the same spot, and says so', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const leg = { package: 'travel', x: 100, y: 200, z: 0 };
+  assert.equal(await r.orders.handle(a, o('ai', leg)), 'forwarded');
+  assert.equal(await r.orders.handle(a, o('ai', { ...leg, run: true })), 'forwarded');
+  assert.equal(scriptEffectArgsOk('ai', { ...leg, run: true }), true);
+  assert.equal(scriptEffectArgsOk('ai', { ...leg, run: 'yes' }), false);
+  assert.deepEqual(r.toPeer().map((s) => (s.body.args as { run?: boolean }).run), [undefined, true]);
+});
+
 test('ScriptOrders: two copies sending one NPC to the same spot -> one walk', async () => {
   const r = rig();
   const a = r.add(7, 'Avis'), b = r.add(8, 'Brannoc');
@@ -503,6 +514,122 @@ test('ScriptOrders: finding 2536: a second character\'s same walk out of the cel
   assert.equal(r.toPeer().length, 2);
 });
 
+test('ScriptOrders: OT3-2504 a walk that finds the minute full is sent when there is room, unless something newer was said', async (t) => {
+  const was = ScriptOrders.RETURN_SETTLE_MS;
+  ScriptOrders.RETURN_SETTLE_MS = 5;
+  const wait = (): Promise<void> => new Promise((ok) => setTimeout(ok, 40));
+  const go = (x: number): OrderInput => o('ai', { package: 'travel', x, y: 100, z: 0 });
+  /** Avis has used up her minute with this NPC and has just ordered the walk to 500. */
+  const full = async (extra: Partial<ScriptOrderDeps> = {}) => {
+    const r = rig({ extra });
+    t.after(() => r.orders.close());
+    const a = r.add(7, 'Avis'), b = r.add(8, 'Bo');
+    for (let i = 1; i <= ScriptOrders.MAX_AI_PER_REF_PER_MIN; i++) assert.equal(await r.orders.handle(a, go(i)), 'forwarded');
+    assert.equal(await r.orders.handle(a, go(500)), 'rate');
+    const sent = () => r.toPeer().slice(ScriptOrders.MAX_AI_PER_REF_PER_MIN).map((e) => (e.body.args as Record<string, JsLike>).x ?? e.body.kind);
+    return { r, a, b, sent };
+  };
+  t.after(() => { ScriptOrders.RETURN_SETTLE_MS = was; });
+
+  const one = await full();
+  await wait();
+  assert.deepEqual(one.sent(), [], 'the minute is full: the limit holds');
+  one.r.tick(61_000);
+  await wait();
+  assert.deepEqual(one.sent(), [500], 'said once, and he walks');
+  await wait();
+  assert.deepEqual(one.sent(), [500], 'once');
+
+  const newer = await full();
+  assert.equal(await newer.r.orders.handle(newer.a, go(501)), 'rate');
+  newer.r.tick(61_000);
+  await wait();
+  assert.deepEqual(newer.sent(), [501], 'the last word counts');
+
+  const friend = await full();
+  assert.equal(await friend.r.orders.handle(friend.b, go(502)), 'forwarded');
+  friend.r.tick(61_000);
+  await wait();
+  assert.deepEqual(friend.sent(), [502], 'a friend one step further has sent the same body on: it is not called back');
+
+  const fight = await full();
+  assert.equal(await fight.r.orders.handle(fight.a, o('combat', { on: true, target: 'player' })), 'forwarded');
+  fight.r.tick(61_000);
+  await wait();
+  assert.deepEqual(fight.sent(), ['combat'], 'a walk given now would end the fight');
+
+  // He strikes him himself, no script said so: the walk waits for the end of the fight, and not for ever.
+  let fighting = true;
+  const struck = await full({ inFight: () => fighting });
+  struck.r.tick(61_000);
+  await wait();
+  assert.deepEqual(struck.sent(), [], 'a walk given now would end a fight nobody ordered');
+  fighting = false;
+  await wait();
+  assert.deepEqual(struck.sent(), [500], 'the fight is over, and he walks');
+  fighting = true;
+  const long = await full({ inFight: () => fighting });
+  long.r.tick(ScriptOrders.ORDER_DEFER_MAX_MS + 1000);
+  await wait();
+  fighting = false;
+  await wait();
+  assert.deepEqual(long.sent(), [], 'too long ago: the walk is given up, not sent into the fight');
+
+  let copy: string | undefined; // the blow gave the player a copy of their own: the fight is on that one, the shared one stands in peace
+  fighting = true;
+  const forked = await full({ variantRoute: () => copy, inFight: (_p, _k, c) => fighting && c?.vphase === 'K' });
+  copy = 'K';
+  forked.r.tick(61_000);
+  await wait();
+  assert.deepEqual(forked.sent(), [], 'the walk would go to the copy that fights');
+  fighting = false;
+  await wait();
+  assert.deepEqual(forked.sent(), [500]);
+
+  const both = await full(); // the same body, two characters, the minute full for both
+  for (let i = 1; i <= ScriptOrders.MAX_AI_PER_REF_PER_MIN; i++) assert.equal(await both.r.orders.handle(both.b, go(100 + i)), 'forwarded');
+  assert.equal(await both.r.orders.handle(both.a, go(504)), 'rate');
+  assert.equal(await both.r.orders.handle(both.b, go(503)), 'rate');
+  both.r.tick(61_000);
+  await wait();
+  assert.deepEqual(both.sent().slice(ScriptOrders.MAX_AI_PER_REF_PER_MIN), [503], 'the newer word, and only that');
+
+  const left = await full();
+  left.r.players.delete(7);
+  await wait();
+  assert.equal((left.r.orders as unknown as { fullWalks: Map<string, unknown> }).fullWalks.size, 0, 'whoever has gone keeps no walk');
+
+  const gone = await full();
+  gone.r.orders.forgetActor(REF.key);
+  gone.r.tick(61_000);
+  await wait();
+  assert.deepEqual(gone.sent(), [], 'his next life has nothing to do with it');
+
+  let along = false; // "Come along", said in a talk: no order of a script
+  const goes = await full({ walkGone: () => along });
+  along = true;
+  await wait();
+  along = false; // and "wait here" a moment later
+  goes.r.tick(61_000);
+  await wait();
+  assert.deepEqual(goes.sent(), [], 'whoever goes with them is not sent away from them');
+
+  const parts = await full({ walkGone: () => true }); // he went with them when his script said it: this walk is the end of their way together
+  await wait();
+  parts.r.tick(61_000);
+  await wait();
+  assert.deepEqual(parts.sent(), [500], 'and goes where his script sends him');
+
+  let held = true;
+  const alone = await full({ holderOf: () => (held ? 1 : undefined) });
+  held = false;
+  alone.r.tick(61_000);
+  await wait();
+  held = true;
+  await wait();
+  assert.deepEqual(alone.sent(), [500], 'the simulator was away for a moment');
+});
+
 test('ScriptOrders: OT3-357 travel to another cell relocates a phase-listed NPC for the character; the shared one stays', async () => {
   const moved: { charId: string; dest: string }[] = [];
   const r = rig({ extra: {
@@ -518,9 +645,203 @@ test('ScriptOrders: OT3-357 travel to another cell relocates a phase-listed NPC 
   assert.equal(await r.orders.handle(a, o('ai', { package: 'travel', x: 500, y: 600, z: 0 })), 'forwarded');
   // Not phase-listed: as before, whatever the destination.
   assert.equal(await r.orders.handle(a, o('ai', { package: 'travel', x: 9000, y: 100, z: 0 }, REF2)), 'forwarded');
-  // A fact that could not be written falls back to the shared order.
-  const f = rig({ extra: { phaseRelevant: () => true, relocateForOrder: () => false } });
-  assert.equal(await f.orders.handle(f.add(8, 'Bo'), o('ai', { package: 'travel', x: 9000, y: 100, z: 0 })), 'forwarded');
+  // Finding 2461: a fact that could not be written (the stage tables refuse the claim) does not move the shared one instead.
+  const over: string[] = [];
+  const f = rig({ extra: { phaseRelevant: () => true, relocateForOrder: () => false, walkRefused: (p, ref, cellKey) => { over.push(`${p.name} ${ref.key} ${cellKey}`); } } });
+  assert.equal(await f.orders.handle(f.add(8, 'Bo'), o('ai', { package: 'travel', x: 9000, y: 100, z: 0 })), 'relocate_refused');
+  assert.equal(f.toPeer().length, 0, 'the one everybody shares stays');
+  assert.deepEqual(over, [`Bo ${REF.key} 0,0`], 'and their script does not wait for good');
+});
+
+const walk = (x: number): OrderInput => o('ai', { package: 'travel', x, y: 100, z: 0 });
+const later = (): Promise<void> => new Promise((ok) => setTimeout(ok, 120));
+/** Avis has used up her minute with this NPC; Brannoc has not. `RATE_OVER_MS` is 60. */
+async function spent(t: TestContext, extra: Partial<ScriptOrderDeps> = {}) {
+  const was = ScriptOrders.RATE_OVER_MS;
+  ScriptOrders.RATE_OVER_MS = 60;
+  t.after(() => { ScriptOrders.RATE_OVER_MS = was; });
+  const over: string[] = [], noted: string[] = [];
+  const r = rig({ extra: { walkRefused: (p) => { over.push(p.name); }, walkUnsent: (p, x) => { noted.push(`${p.name} ${String(x.args['x'])}`); }, ...extra } });
+  t.after(() => r.orders.close());
+  const a = r.add(7, 'Avis'), b = r.add(8, 'Bo');
+  for (let i = 1; i <= ScriptOrders.MAX_AI_PER_REF_PER_MIN; i++) assert.equal(await r.orders.handle(a, walk(i)), 'forwarded');
+  return { r, a, b, over, noted };
+}
+
+test('ScriptOrders: finding 2461 a walk dropped for the rate limit: its script hears that it is over, later, and not once it has given another order', async (t) => {
+  let along = false; // OT3-3637: one that is still kept is not over; this one is given up, they have asked him along
+  const { r, a, over } = await keeps(t, { walkGone: () => along });
+  assert.equal(await r.orders.handle(a, walk(500)), 'rate');
+  assert.deepEqual(over, [], 'not at once: a script that goes to and fro would never come under the limit again');
+  along = true;
+  await later();
+  along = false;
+  assert.deepEqual(over, ['Avis']);
+  assert.equal(await r.orders.handle(a, walk(501)), 'rate');
+  r.tick(61_000);
+  assert.equal(await r.orders.handle(a, walk(502)), 'forwarded');
+  await later();
+  assert.deepEqual(over, ['Avis'], 'the walk that goes out is waited for, not the one before it');
+});
+
+/** As `spent`, with the kept walk looked at every 20 ms. */
+async function keeps(t: TestContext, extra: Partial<ScriptOrderDeps> = {}) {
+  const was = ScriptOrders.RETURN_SETTLE_MS;
+  ScriptOrders.RETURN_SETTLE_MS = 20;
+  t.after(() => { ScriptOrders.RETURN_SETTLE_MS = was; });
+  const s = await spent(t, extra);
+  return { ...s, sent: () => s.r.toPeer().slice(ScriptOrders.MAX_AI_PER_REF_PER_MIN).map((e) => (e.body.args as Record<string, JsLike>).x) };
+}
+
+test('ScriptOrders: OT3-3637 a walk that is still to go out is not over: its script does not say the next leg, which would take its place', async (t) => {
+  const { r, a, over, sent } = await keeps(t);
+  assert.equal(await r.orders.handle(a, walk(500)), 'rate');
+  await later();
+  assert.deepEqual([sent(), over], [[], []], 'the minute is full, and he will be sent');
+  r.tick(61_000);
+  await later();
+  assert.deepEqual([sent(), over], [[500], []], 'he walks the leg, and the arrival is the simulator\'s to say');
+  assert.equal(await r.orders.handle(a, walk(501)), 'forwarded');
+});
+
+test('ScriptOrders: OT3-3637 a kept walk that is given up in the end is over then: a fight without an end, a companion', async (t) => {
+  let fighting = true;
+  const f = await keeps(t, { inFight: () => fighting });
+  assert.equal(await f.r.orders.handle(f.a, walk(500)), 'rate');
+  await later();
+  assert.deepEqual(f.over, []);
+  f.r.tick(ScriptOrders.ORDER_DEFER_MAX_MS + 1000);
+  await later();
+  assert.deepEqual([f.sent(), f.over], [[], ['Avis']]);
+  let along = false;
+  const g = await keeps(t, { walkGone: () => along });
+  assert.equal(await g.r.orders.handle(g.a, walk(500)), 'rate');
+  along = true;
+  await later();
+  assert.deepEqual([g.sent(), g.over], [[], ['Avis']]);
+});
+
+test('ScriptOrders: OT3-3637 the next walk waits in the line for a body of its own: the older kept one does not come after it; a friend\'s stays', async (t) => {
+  let line = false;
+  const { r, a, b, sent } = await keeps(t, { phaseRelevant: (p) => line && p.id === 7, walk: () => 'full', walkWaits: () => line });
+  assert.equal(await r.orders.handle(a, walk(500)), 'rate');
+  line = true;
+  assert.equal(await r.orders.handle(a, walk(501)), 'deferred');
+  line = false; // it has its turn there, and is the line's to give
+  r.tick(61_000);
+  await later();
+  assert.deepEqual(sent(), [], '501 is the last word');
+  for (let i = 1; i <= ScriptOrders.MAX_AI_PER_REF_PER_MIN; i++) assert.equal(await r.orders.handle(b, walk(600 + i)), 'forwarded');
+  assert.equal(await r.orders.handle(b, walk(700)), 'rate');
+  line = true;
+  assert.equal(await r.orders.handle(a, walk(502)), 'deferred');
+  r.tick(61_000);
+  await later();
+  assert.equal(sent().at(-1), 700, 'one person\'s own body is no word about the one everybody shares');
+});
+
+test('ScriptOrders: OT3-3435 a friend\'s same walk goes out after all: the one whose order was dropped waits for it', async (t) => {
+  const { r, a, b, over, noted } = await spent(t);
+  assert.equal(await r.orders.handle(a, walk(500)), 'rate');
+  assert.equal(await r.orders.handle(b, walk(500)), 'forwarded', 'a friend at the same step: nobody has been sent yet');
+  await later();
+  assert.deepEqual([noted, over], [['Avis 500'], []], 'the NPC walks: it is not over');
+  assert.equal(await r.orders.handle(a, walk(501)), 'rate');
+  assert.equal(await r.orders.handle(b, walk(502)), 'forwarded');
+  await later();
+  assert.deepEqual([noted, over], [['Avis 500', 'Avis 501'], ['Avis']], 'another walk is not theirs');
+});
+
+test('ScriptOrders: OT3-3435 dropped for the limit of repeats while the NPC is on this very walk: they wait for it', async (t) => {
+  const most = ScriptOrders.MAX_SAME_PER_CHAR_PER_MIN, again: string[] = [];
+  t.after(() => { ScriptOrders.MAX_SAME_PER_CHAR_PER_MIN = most; });
+  const { r, a, over } = await spent(t, { aiRepeated: (p, _ref, _v, _c, sig) => { again.push(`${p.name} ${sig}`); } });
+  r.tick(11_000);
+  ScriptOrders.MAX_SAME_PER_CHAR_PER_MIN = 0;
+  const last = ScriptOrders.MAX_AI_PER_REF_PER_MIN;
+  assert.equal(await r.orders.handle(a, walk(last)), 'rate');
+  await later();
+  assert.deepEqual([again, over], [[`Avis ${argSig(walk(last).args).replace('order=true,', '')}`], []]);
+});
+
+test('ScriptOrders: OT3-3435 the word is for the character: a new login does not lose it', async (t) => {
+  const { r, a, over } = await spent(t);
+  assert.equal(await r.orders.handle(a, walk(500)), 'rate');
+  r.players.delete(7);
+  await later();
+  assert.deepEqual(over, ['Avis']);
+});
+
+test('ScriptOrders: OT3-3435 a newer order that is kept for later ends the wait: no simulator holds the cell, or no body is free', async (t) => {
+  let held = true, full = false;
+  const kept: string[] = [];
+  const { r, a, over } = await spent(t, { holderOf: () => (held ? 1 : undefined), unheard: (_p, x) => { kept.push(String(x.args['x'])); }, phaseRelevant: () => full, walk: () => 'full' });
+  assert.equal(await r.orders.handle(a, walk(500)), 'rate');
+  held = false;
+  assert.equal(await r.orders.handle(a, walk(501)), 'no_holder');
+  await later();
+  assert.deepEqual([kept, over], [['501'], []], 'it is told to the next simulator');
+  held = true;
+  assert.equal(await r.orders.handle(a, walk(502)), 'rate');
+  full = true;
+  assert.equal(await r.orders.handle(a, walk(503)), 'deferred');
+  await later();
+  assert.deepEqual(over, [], 'it waits in line');
+});
+
+test('ScriptOrders: OT3-3435 the newer order is dropped as well, for want of a copy: the script hears that it is over, after the ten seconds', async (t) => {
+  let none = false;
+  const { r, a, over, noted } = await spent(t, { comingCopy: () => (none ? null : undefined), phaseRefused: () => false });
+  assert.equal(await r.orders.handle(a, walk(500)), 'rate');
+  none = true;
+  assert.equal(await r.orders.handle(a, walk(501)), 'absent_in_phase');
+  assert.equal(await r.orders.handle(a, walk(501)), 'absent_in_phase');
+  assert.deepEqual([noted, over], [['Avis 500', 'Avis 501'], []], 'not at once: the limit has not been asked');
+  await later();
+  assert.deepEqual(over, ['Avis'], 'once');
+});
+
+test('ScriptOrders: OT3-3435 a walk that waits in the line for a free body, said again: only the line says when it is over', async (t) => {
+  let line = false;
+  const { r, a, over } = await spent(t, { comingCopy: () => (line ? null : undefined), phaseRelevant: () => line, walk: () => 'full', walkWaits: () => line });
+  line = true;
+  assert.equal(await r.orders.handle(a, walk(500)), 'deferred');
+  assert.equal(await r.orders.handle(a, walk(500)), 'absent_in_phase');
+  await later();
+  assert.deepEqual(over, []);
+});
+
+test('ScriptOrders: OT3-3435 a newer order that is no walk, dropped by the same limit, still goes on the record', async (t) => {
+  const kept: string[] = [];
+  const { r, a, over } = await spent(t, { aiKept: (_p, x) => { kept.push(String(x.args['package'])); } });
+  assert.equal(await r.orders.handle(a, walk(500)), 'rate');
+  kept.length = 0;
+  assert.equal(await r.orders.handle(a, o('ai', { package: 'wander', range: 0, duration: 0 })), 'rate');
+  assert.deepEqual(kept, ['wander'], 'or a restart of the server gives the walk again');
+  await later();
+  assert.deepEqual(over, [], 'nobody waits for the walk any more');
+});
+
+test('ScriptOrders: OT3-3435 a walk out of the cell by somebody of whom no copy comes: its script hears that it is over', async (t) => {
+  let none = false;
+  const { r, a, over } = await spent(t, { comingCopy: () => (none ? null : undefined) });
+  none = true;
+  assert.equal(await r.orders.handle(a, walk(9000)), 'absent_in_phase');
+  assert.deepEqual(over, []);
+  await later();
+  assert.deepEqual(over, ['Avis']);
+});
+
+test('ScriptOrders: OT3-3435 the copy comes within the ten seconds and the same walk goes out: it is not over', async (t) => {
+  let none = false, copy: string | undefined;
+  const { r, a, over } = await spent(t, { comingCopy: () => (none ? null : undefined), variantRoute: () => copy });
+  r.tick(61_000);
+  none = true;
+  assert.equal(await r.orders.handle(a, walk(500)), 'absent_in_phase');
+  copy = 'theirs';
+  assert.equal(await r.orders.handle(a, walk(500)), 'forwarded');
+  await later();
+  assert.deepEqual(over, []);
 });
 
 test('ScriptOrders: OT3-357 travel / wander waits while another character talks to the NPC', async () => {
@@ -839,6 +1160,19 @@ test('ScriptOrders: OT3-1665 (finding 183) SadriFight arming Golena Sadri on a p
   assert.deepEqual(sent[0]!.body.args, { item: 'ebony arrow_sadri', count: 50 });
 });
 
+test('finding 2681: KarrodMovement turning the court to the duel reaches the holder, and is no walk of theirs', async () => {
+  assert.equal(orderArgsOk('face', { x: 0, y: 0 }), true);
+  assert.equal(orderArgsOk('face', { x: 0 }), false);
+  assert.equal(orderArgsOk('face', { x: 0, y: 5_000_000 }), false);
+  assert.ok(SCRIPT_EFFECT_KINDS.has('face'));
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  assert.equal(await r.orders.handle(a, o('ai', { package: 'travel', x: 100, y: 580, z: -116 }, REF, 'KarrodMovement')), 'forwarded');
+  assert.equal(await r.orders.handle(a, o('face', { x: 0, y: 0 }, REF, 'KarrodMovement')), 'forwarded');
+  assert.deepEqual(r.toPeer().map((s) => s.body.kind), ['ai', 'face']);
+  assert.deepEqual(r.toPeer()[1]!.body.args, { x: 0, y: 0 });
+});
+
 // Finding 188 (OT3-1063): Tribunal's karrodfightstopScript (on the King's guards) and helsethScript
 // calm the throne room for the duellist (SetAlarm 0 / SetFight 0, gated on karrodFightStart, a story
 // global). With scriptClasses on, the order reached the SHARED guard: a friend stealing in the room
@@ -1077,4 +1411,48 @@ test('the orders of a minute are counted by kind and result, the kinds without a
   assert.equal(t['combat.forwarded'], 1);
   assert.equal(Object.entries(t).filter(([k]) => k.startsWith('unknown.')).reduce((n, [, v]) => n + v, 0), 1);
   assert.deepEqual(r.orders.takeTally(), {});
+});
+
+test('ScriptOrders: finding 2270 the leader\'s story has him gone: a walk out of the cell is written down for the friend and is over, a stand leaves the walk, anything else ends it', async (t) => {
+  const was = ScriptOrders.RATE_OVER_MS;
+  ScriptOrders.RATE_OVER_MS = 60;
+  t.after(() => { ScriptOrders.RATE_OVER_MS = was; });
+  const did: string[] = [];
+  let theirs = true, ended = 0, puts = true;
+  let lined = false, at = '0,0';
+  const r = rig({ extra: { phaseRefused: () => true, walkAway: (_p, _r, _c, later) => { if (theirs && later(at, 'his hut')) did.push('waits'); return theirs; }, walkLined: () => lined,
+    escortOrderEnd: () => { ended++; return false; },
+    walkDrop: () => { did.push('dropped'); }, relocateForOrder: (_p, _r, _c, dest, _s, home) => { did.push(`${home} ${dest.cellKey}`); return puts; }, walkUnwalked: () => { did.push('off the record'); }, walkRefused: () => { did.push('over'); } } });
+  t.after(() => r.orders.close());
+  const b = r.add(8, 'Bo');
+  assert.equal(await r.orders.handle(b, walk(500)), 'deferred');
+  lined = true;
+  assert.equal(await r.orders.handle(b, walk(500)), 'duplicate', 'said in every frame it is one walk');
+  lined = false; // their script has been told: the same walk is a new one
+  assert.equal(await r.orders.handle(b, o('ai', { package: 'wander', range: 0, duration: 0 })), 'absent_in_phase');
+  assert.deepEqual(did.splice(0), ['waits']);
+  assert.equal(ended, 3, 'whatever is no following ends one that rests');
+  assert.equal(await r.orders.handle(b, o('ai', { package: 'follow', target: 'player' })), 'absent_in_phase');
+  assert.equal(ended, 3, 'a following does not');
+  assert.deepEqual(did.splice(0), ['dropped']);
+  assert.equal(await r.orders.handle(b, o('ai', { package: 'wander', range: 512, duration: 0 })), 'absent_in_phase');
+  assert.deepEqual(did.splice(0), ['dropped']);
+  assert.equal(await r.orders.handle(b, walk(9000)), 'absent_in_phase');
+  await later();
+  assert.deepEqual(did.splice(0), ['dropped', 'his hut 1,0', 'over']);
+  puts = false;
+  assert.equal(await r.orders.handle(b, walk(9200)), 'absent_in_phase');
+  await later();
+  assert.deepEqual(did.splice(0), ['dropped', 'his hut 1,0', 'over', 'off the record'], 'nothing was written: the login may put him right');
+  assert.equal(await r.orders.handle(b, walk(900_000)), 'absent_in_phase');
+  await later();
+  assert.deepEqual(did.splice(0), ['dropped', 'over', 'off the record'], 'nobody is put so far away');
+  at = '1,0'; // let go on the other side of the edge: from there it is a walk inside the cell
+  assert.equal(await r.orders.handle(b, walk(9100)), 'deferred');
+  assert.deepEqual(did.splice(0), ['waits']);
+  theirs = false;
+  assert.equal(await r.orders.handle(b, walk(500)), 'absent_in_phase');
+  await later();
+  assert.deepEqual(did, [], 'gone in their own story too');
+  assert.equal(r.toPeer().length, 0);
 });

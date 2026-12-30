@@ -46,12 +46,17 @@ local function remapToWalkRun(actor, inputMovement)
     end
 end
 
+local noMovement = util.vector2(0, 0)
+
 local function computeSmoothMovement()
-    local controllerInput = util.vector2(
-        input.getAxisValue(input.CONTROLLER_AXIS.MoveForwardBackward),
-        input.getAxisValue(input.CONTROLLER_AXIS.MoveLeftRight)
-    )
-    return remapToWalkRun(self, controllerInput)
+    local forward = input.getAxisValue(input.CONTROLLER_AXIS.MoveForwardBackward)
+    local side = input.getAxisValue(input.CONTROLLER_AXIS.MoveLeftRight)
+    -- OpenTES3 (OT3-3487): a stick at rest, or none at all. This is asked five times a frame, and what follows asks the
+    -- engine where the player stands and how fast they walk and run, to end at no movement as well.
+    if forward == 0 and side == 0 then
+        return false, noMovement
+    end
+    return remapToWalkRun(self, util.vector2(forward, side))
 end
 
 local function bindSmoothMove(key, axis, direction)

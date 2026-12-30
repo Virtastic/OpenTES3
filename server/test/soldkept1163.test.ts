@@ -41,6 +41,21 @@ test('finding 1163: sold to a merchant, it is there to be bought back weeks late
   assert.deepEqual((await open('Third')).stock, ['arrow:10', 'writ_test:1']);
 });
 
+// Finding 2593: the pylons' scripts ask for an index and write no journal. Not what only its own script knows, not what a list has, not what
+// there are many of, and not what nobody can have.
+test('finding 2593: what a script asks for is kept too, where there are few of it', () => {
+  const st = newState() as { placedRefs: Map<string, number>; asking: Map<string, Set<string>>; itemScript: Map<string, string>; levelled: Set<string> };
+  for (const [id, n, by] of [['index_test', 1, 'warp_test'], ['lamp', 1, 'lampscript'], ['on_a_list', 1, 'door'], ['bread', 13, 'door'], ['twelve', 12, 'door'], ['nowhere', 0, 'door']] as const) {
+    if (n) st.placedRefs.set(id, n);
+    st.asking.set(id, new Set([by]));
+  }
+  st.itemScript.set('lamp', 'lampscript');
+  st.levelled.add('on_a_list');
+  const out = finish(st) as { soldKept: string[]; questItems: string[] };
+  assert.deepEqual(out.soldKept, ['index_test', 'twelve']);
+  assert.ok(!out.questItems.includes('index_test'), 'and it is bound to nobody');
+});
+
 test('finding 1163: the three games: which items those are, and that none of them became bound', { skip: MW === undefined || !existsSync(join(MW, 'Bloodmoon.esm')) }, async () => {
   const { readRecords } = await import('../tools/esm-reader.mjs' as string) as { readRecords(f: string): Iterable<never> };
   const st = newState();
@@ -48,6 +63,7 @@ test('finding 1163: the three games: which items those are, and that none of the
   const out = finish(st) as { soldKept: string[]; questItems: string[] };
   for (const id of ['bk_a1_1_caiuspackage', 'bk_a1_2_antabolistocosades', 'bk_a1_4_sharnsnotes', 'bk_a1_7_huleeyainformant', 'writ_varro', 'bladepiece_03', 'nerevarblade_01', 'key_ministry_ext', 'bk_treasuryorders',
     'dart_uniq_judgement', 'bk_letterfromllaalam2', 'devil_tanto_tgamg', 'ingred_innocent_heart', 'redoran_master_helm',
+    'index_andra', 'index_beran', 'index_falas', 'index_falen', 'index_hlor', 'index_indo', 'index_maran', 'index_roth', 'index_telas', 'index_valen', // finding 2593
     'misc_uniq_egg_of_gold', 'ingred_guar_hide_girith', 'ingred_guar_hide_marsus', 'exquisite_shirt_01_rasha', 'ingred_gold_kanet_unique'])
     assert.ok(out.soldKept.includes(id), id);
   assert.ok(out.soldKept.length > 50 && out.soldKept.length < 200, `${out.soldKept.length}`);

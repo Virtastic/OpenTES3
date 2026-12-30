@@ -47,6 +47,42 @@ namespace MWRender::WebFog
         return fraction <= 0.f || early >= land.mStart ? land.mStart : land.mStart + share * (early - land.mStart);
     }
 
+    // OT3-1197 (?stormfog=1, only without the aerial haze): Foggy, Ashstorm, Blight and Blizzard (an end of 4096 or nearer) thicken
+    // from near by. The reference pair left an ash storm clear to 1229 units and closed it at 2458; the original's starts at the eye
+    // (depths of 1.0 to 2.8). Not by those depths: the original's end is 7168, and 2.8 on ours would hide 0.8 at 512 units.
+    // Fog and blizzard start at the eye. Ash and blight, whose haze stands higher (`hazeHeight`, webaerial.hpp heightForWeather: 3000, the
+    // others 2500 at most), at a quarter of their end: from the eye, low was thicker than medium (ash at 13 m 0.38 against 0.21).
+    // The end stays, and with it what fog hides. From 7168 (Snow and lighter) nothing changes; between, only a change of weather.
+    inline float stormFogStart(Range land, float weatherEnd, float hazeHeight)
+    {
+        const float dust = hazeHeight <= 2500.f ? 0.f : hazeHeight >= 3000.f ? 1.f : (hazeHeight - 2500.f) / 500.f;
+        const float storm = 0.25f * land.mEnd * dust;
+        const float share = weatherEnd <= 4096.f ? 1.f : weatherEnd >= 7168.f ? 0.f : (7168.f - weatherEnd) / 3072.f;
+        return storm >= land.mStart ? land.mStart : land.mStart + share * (storm - land.mStart);
+    }
+
+    // OT3-3696 (?stormsight=1): the four weathers whose fog stands nearer than the original's, by weather.cpp's order: fog, ash, blight,
+    // blizzard. One cause: the table of factors that comes with distant fog (0.16 to 0.2 of the reference, less 30 to 70 percent) ends
+    // them at 1180 to 3441 units, where the original ends every weather at its view of 7168. The haze of medium and high adds to it.
+    // Every other weather is seen farther than there, snow too.
+    inline float nearerThanOriginal(int weather)
+    {
+        return weather == 2 || weather == 6 || weather == 7 || weather == 9 ? 1.f : 0.f;
+    }
+    // The land fog depth the original's rule is given. Fog by night has 1.9: half of a tree 15 m away gone, what OT3-958 was
+    // about; it keeps the day's (1.0). The others keep the hour's.
+    inline float originalDepth(int weather, float hour, float day) { return weather == 2 && day > 0.f ? day : hour; }
+    // The original's rule: from view * (1 - depth) to its longest view, 7168. Half the land goes at 51 m in fog, 46 in ash and blight. A
+    // blizzard (2.8) lies on everything: two thirds white at one's feet, nine tenths at 74 m, where ours let one see 12 m and then
+    // nothing. Red Mountain has blight all the time. `share`: how much of such a weather it is, between 0 and 1 in a change.
+    inline Range originalFog(Range land, float fogDepth, float viewDistance, float share)
+    {
+        const float view = viewDistance > 0.f && viewDistance < 7168.f ? viewDistance : 7168.f;
+        return { land.mStart + share * (view * (1.f - fogDepth) - land.mStart), land.mEnd + share * (view - land.mEnd) };
+    }
+    // What is left of the haze. By the square: it goes sooner than the storm comes, so a change of weather does not close and open again.
+    inline float hazeLeft(float share) { return (1.f - share) * (1.f - share); }
+
     // OT3-2729: how much nearer a room's fog has to stand, as a factor on its start and end. A room's fog ends at 7168 (OT3-1194)
     // whatever is drawn, but the far plane may stand nearer: the dynamic view distance halves itself on a slow machine (4096 on
     // low), and the slider goes lower still. Everything from `fadeStart` (0.9) of the view distance on is blended into the fog

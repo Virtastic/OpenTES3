@@ -186,11 +186,23 @@ function undo(e: Effect): void {
     if (doc) (world.server.world as unknown as { cells: { markDirty(c: string): void } }).cells.markDirty(c); // else the view prepared before is sent on
   }
 }
+/** What somebody did there of their own: whom they spoke to is on their record (finding 2530), and what they were refused is the server's
+ *  to count until their next pack (finding 2168). Nothing else of the two may change. */
+const did = new Map<Soul, { spoke?: string; refused: Set<string> }>();
+const deeds = (u: Soul) => { const d = did.get(u) ?? { refused: new Set<string>() }; did.set(u, d); return d; };
+function theirOwn(u: Soul, k: string, was: Record<string, string>): boolean {
+  const doc = world.server.playerStore.getCached(u.charId) as unknown as { lastTalk?: { ref: string }; invSrv?: string[] }, d = deeds(u);
+  if (k === 'lastTalk') return d.spoke !== undefined && doc.lastTalk?.ref === d.spoke;
+  if (k !== 'invSrv') return false;
+  const before = was[k] === undefined ? [] : JSON.parse(was[k]!) as string[], now = doc.invSrv ?? [];
+  return before.every((id) => now.includes(id)) && now.every((id) => before.includes(id) || d.refused.has(id));
+}
 let op = 0;
 const askedAt = new Map<Soul, number>();
 const talk = async (u: Soul, e: Effect, cell: string): Promise<boolean> => {
   await nap(Math.max(0, (askedAt.get(u) ?? 0) + 520 - Date.now())); // two talks a second at most (quests.ts EVENT_RATES)
   askedAt.set(u, Date.now());
+  deeds(u).spoke = e.key;
   const had = evs(u.c, 'DialogueLockResult').length;
   u.c.sendEvent('DialogueLock', { ref: wire(e), cellKey: cell, want: true });
   await until(() => evs(u.c, 'DialogueLockResult').length > had, 3000);
@@ -215,7 +227,9 @@ async function take(u: Soul, e: Effect, cell: string, id: string, n: number): Pr
   const opId = ++op;
   u.c.sendEvent('ContainerOpRequest', { ref: wire(e), cellKey: cell, opId, op: 'take', itemId: id, n });
   await until(() => evs(u.c, 'ContainerOpResult').some((r) => r['opId'] === opId), 3000);
-  return evs(u.c, 'ContainerOpResult').find((r) => r['opId'] === opId);
+  const said = evs(u.c, 'ContainerOpResult').find((r) => r['opId'] === opId);
+  if (said?.['ok'] === false) deeds(u).refused.add(lc(id));
+  return said;
 }
 const countIn = (i: Items | undefined, id: string): number => (i ?? []).filter((x) => lc(x.id) === id).reduce((n, x) => n + x.n, 0);
 const name = (e: Effect): string => `${e.op} ${e.id} (${e.cell}${e.to && e.to !== e.cell ? ` -> ${e.to}` : ''})${e.item ? ` ${e.item} ${e.n}` : ''} [${e.stages[0] ?? e.script}]`;
@@ -240,6 +254,7 @@ async function watch(e: Effect, act: () => Promise<void> | void, out: Told, betw
   if (B2.cell !== to) await enter(B2, to);
   const was = [canonical(await enter(L, e.cell)), to === e.cell ? '' : canonical(await enter(L, to))];
   const who = [B, B2, L], had = who.map(record);
+  did.clear();
   await enter(L, HALL);
   for (const u of who) { await fence(u.c); u.c.inbox.events.length = 0; }
   await act();
@@ -250,7 +265,7 @@ async function watch(e: Effect, act: () => Promise<void> | void, out: Told, betw
   await between?.();
   await Promise.all(who.map((u) => fence(u.c)));
   for (const u of [B, B2]) { const m = mail(u, e); if (m.length) out.leaks.push(`${name(e)}: ${u === B ? 'who stood there' : 'who stood in the new place'} was told ${[...new Set(m)].join(', ')}`); }
-  for (const [i, u] of who.entries()) { const c = changed(had[i]!, record(u)); if (c.length) out.leaks.push(`${name(e)}: the record of ${u.name} changed: ${c.join(', ')}`); }
+  for (const [i, u] of who.entries()) { const c = changed(had[i]!, record(u)).filter((k) => !theirOwn(u, k, had[i]!)); if (c.length) out.leaks.push(`${name(e)}: the record of ${u.name} changed: ${c.join(', ')}`); }
 }
 const first = (a: string, b: string): string => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return `...${a.slice(Math.max(0, i - 40), i + 60)}  /  ...${b.slice(Math.max(0, i - 40), i + 60)}`; };
 const report = (n: string, out: Told, all: Effect[], extra = ''): void => {

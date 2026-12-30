@@ -17,6 +17,7 @@
 #include <components/myguiplatform/myguitexture.hpp>
 
 #include <components/settings/values.hpp>
+#include <components/widgets/box.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
@@ -114,6 +115,7 @@ namespace MWGui
         getWidget(mFilterMisc, "MiscButton");
         getWidget(mLeftPane, "LeftPane");
         getWidget(mRightPane, "RightPane");
+        getWidget(mCategories, "Categories");
         getWidget(mArmorRating, "ArmorRating");
         getWidget(mFilterEdit, "FilterEdit");
 
@@ -166,6 +168,17 @@ namespace MWGui
         mLeftPane->setSize(leftPaneWidth, mMainWidget->getSize().height - 44);
         mRightPane->setCoord(mLeftPane->getPosition().left + leftPaneWidth + 4, mRightPane->getPosition().top,
             mMainWidget->getSize().width - 12 - leftPaneWidth - 15, mMainWidget->getSize().height - 44);
+
+        // OT3-3737: in a narrow window the kinds of things and the field to search did not fit side by side, and the
+        // last of them were cut away. They take a second or third row, as long as one of things stays in view.
+        const int width = mRightPane->getWidth();
+        const int things = mRightPane->getHeight() - 10; // six above the buttons, four below them
+        int rows = mCategories->getRowCount(width);
+        if (things - rows * Gui::HBox::sRowHeight < 42 + 18 + 7) // a thing, the bar to scroll, the frame
+            rows = 1;
+        const int height = rows * Gui::HBox::sRowHeight;
+        mCategories->setCoord(MyGUI::IntCoord(0, 6, width, height));
+        mItemView->setCoord(MyGUI::IntCoord(0, 10 + height, width, things - height));
     }
 
     void InventoryWindow::updatePlayer()

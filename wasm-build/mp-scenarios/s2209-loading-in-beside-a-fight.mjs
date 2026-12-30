@@ -22,7 +22,7 @@
 // NOT JUDGED (red as well): she is dead or does not fight A, B ran too fast or never drew her, the first bars came with a blow of that moment
 // in every try, or no such line at all (an engine older than this scenario).
 // SEAMS (logged): netdrop with new sockets sent to a closed port, hitn:, snapto:, door:enter, more health for both, sethp: all through.
-// IMAGES: engine with this commit, TEST_HOOKS=1. Retail data, managed peer. 10 to 12 minutes. WRITTEN, NOT RUN.
+// IMAGES: engine with this commit, TEST_HOOKS=1. Retail data, managed peer. 10 to 12 minutes. Played 28 December 2026: 6 of 7, the seventh (580) silent in all 33 samples of three loads, 11 each, too few by the old count.
 import assert from 'node:assert/strict';
 import { CAVE, enterCave, toughen } from './_journey.mjs';
 import { keepFull, maxHp } from './_bm2.mjs';
@@ -34,6 +34,9 @@ import { METER, SILENT, judge } from './s1831-silent-load-in.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
+// Whom she fights is not under test, and it has to be A: with B in the cave she went for B at 10 threat to 9.8, though A had struck her twice
+// (r-s2209, 28 December 2026). As in s1310 and s1933 a health point is worth ten.
+export const serverRules = '\n[aggro]\ndamage = 10.0\nmagic = 10.0\n';
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 export const ENEMY = 'tanisie verethi', TRIES = 3, FPS_WANTED = 4, FPS_MAX = 8, LOOK_MS = 20_000, AWAY_MS = 15_000;
@@ -158,7 +161,7 @@ export default async function run(ctx) {
 
       // --- 2. the reload.
       const open = new Set([580, 1900, 1901, 1902]);
-      let fps = 0;
+      let fps = 0, under = 0; // under: at one frame a second a load gives 11 samples, so the loads count together (r-s2209b)
       for (let i = 1; i <= TRIES && open.size; i++) {
         const last = i === TRIES;
         if (!await fights()) { if (last) for (const n of open) v.skip(n, `${ENEMY} did not fight A before B came`); await beside().catch(() => {}); continue; }
@@ -176,8 +179,9 @@ export default async function run(ctx) {
         ctx.log(`reload ${i}: B at ${fps.toFixed(1)} fps, ${JSON.stringify(j)}; sounds started in the first second after the screen: ${loud.all}, at most ${loud.most} within 100 ms; second by second ${perSecond(await starts(b), j.lifted ?? Infinity).join(' ')}`);
         for (const l of said.filter((x) => FIGHT.test(x) || WEAPON.test(x) || BARS.test(x)).slice(0, 12)) ctx.log(`    ${l.trim()}`);
         if (!(fps <= FPS_MAX)) { ctx.log('  B was not slow'); if (last) for (const n of open) v.skip(n, `B ran at ${fps.toFixed(1)} fps, not slow`); continue; }
+        under += j.lifted === null ? 0 : j.under;
         const quiet = () => { assert.ok(j.loudUnder <= SILENT, `heard behind the loading screen (peak ${j.loudUnder})`);
-          return j.lifted === null ? 'the loading screen never lifted' : j.under > 25 ? null : `only ${j.under} samples with running audio under the screen`; };
+          return j.lifted === null ? 'the loading screen never lifted' : under > 25 ? null : `only ${under} samples with running audio under the screen, over ${i} load(s)`; };
         for (const [n, fn] of [[580, quiet], [1901, () => judgeFights(said)], [1902, () => judgeWeapon(said)], [1900, () => judgeWound(said)]]) {
           if (open.has(n) && settle(n, fn, last)) open.delete(n);
         }

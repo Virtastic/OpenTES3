@@ -83,7 +83,10 @@ export function writeTables(dir: string, withLoadOrder = true): string {
     rh_qt: { name: 'Rehearsal T', stages: [10, 20] }, rh_qbm: { name: 'Rehearsal BM', stages: [50] },
   });
   w('phase-locks.json', { [SN]: { 'c:102:0': { level: 50 } } });
-  w('phase-cells.json', {}); w('phase-stages.json', {}); w('script-classes.json', {}); w('story-kills.json', {});
+  w('phase-cells.json', {}); w('phase-stages.json', {});
+  // The hunter of NEW_SINCE_LIVE_CELLS is a counted one: else the visit of the untouched world takes him away as his owner leaves, and the other does not.
+  w('script-classes.json', { rh_hunt: { run: 'client', attachedTo: ['rh_assassin'], analysis: { onDeath: true, globalsRead: ['rh_left'], globalsWritten: ['rh_left'] } } });
+  w('story-kills.json', {});
   if (withLoadOrder) w('phase-load-order.json', SCAN_ORDER);
   return dir;
 }
@@ -209,8 +212,12 @@ export function generateOldDataDir(commit = OLD_COMMIT, bulk = 0): OldDataDir {
 // (fixtures/livebuild.mjs) runs under either build, so what a character is told on coming back can be
 // compared between them.
 
-/** What the live server runs until the Christmas release (hotfix 13, 2026-12-04). */
-export const LIVE_COMMIT = process.env.OT3_LIVE_COMMIT ?? '8093645c';
+/** What may lie on the live server when January comes: the Christmas release, or the newest update on it (it holds the one before).
+ *  OT3_LIVE_COMMIT names others, with commas between. */
+export const LIVE_COMMITS = (process.env.OT3_LIVE_COMMIT ?? '40fbfa0f6,927852c2e').split(',').map((c) => c.trim()).filter(Boolean);
+export const LIVE_COMMIT = LIVE_COMMITS[0]!;
+/** What was live before Christmas (hotfix 13). Only tools/after-rollback.mjs is still tried on it: it gives back what its limits took. */
+export const BEFORE_CHRISTMAS = '8093645c';
 export const LIVE_ACCOUNTS = ['ava', 'bram', 'cleo', 'dmitri'] as const;
 
 const gold = (n: number) => [{ id: 'gold_001', n }];
@@ -261,9 +268,8 @@ export const LIVE_PLANT_CELLS: { cellKey: string; doc: Record<string, unknown> }
 ];
 function ref0(index: number): { index: number; contentFile: number } { return { index, contentFile: 1 }; }
 
-/** What this build writes that 8093645c has never heard of: every PlayerDoc and CellDoc field added
- *  since it. A field added later belongs here too (upgraderehearsal.test.ts, the rollback). */
-export const NEW_SINCE_LIVE_PLAYERS = {
+/** State of the Christmas release that 8093645c did not have yet: laid over what was played, through the live build's own stores. */
+export const CHRISTMAS_PLAYERS = {
   ava: {
     scriptTargets: { rh_timer: 'rh_fargoth' }, itemVars: { rh_ring: { state: 2 } },
     openMenus: { rh_fargoth: { topic: 'little secret', info: '123', quest: 'rh_qa', stage: 20, item: 'rh_gem', left: 0 } }, mapShown: ['rh shrine'],
@@ -289,9 +295,9 @@ export const NEW_SINCE_LIVE_PLAYERS = {
   },
   bram: { stats: { attributes: { strength: 125 }, skills: { sneak: 120 } } }, // vampire, Bittercup (finding 360)
 } satisfies Record<string, Partial<PlayerDoc>>;
-/** New parts of a fact the live build knows by its kind: who a script killed lies there (findings 1490, 1491), what an effect left under another
+/** Parts of a fact that came with it: who a script killed lies there (findings 1490, 1491), what an effect left under another
  *  (760), a move within the cell (763), an actor lent by a friend's world (762). */
-export const NEW_SINCE_LIVE_FACTS = { [SN]: {
+export const CHRISTMAS_FACTS = { [SN]: {
   [K(9420, 1)]: { t: 'dead', lies: { cell: EMPTY_CELL, pos: [1, 2, 3], rot: [0, 0, 1], items: { rh_gem: 1, rh_ring: -1 } } },
   [K(9421, 1)]: { t: 'dead', lies: {} },
   [K(9422, 1)]: { t: 'disabled', under: { t: 'enabled' } },
@@ -299,11 +305,11 @@ export const NEW_SINCE_LIVE_FACTS = { [SN]: {
   [K(9424, 1)]: { t: 'enabled', lent: true },
   [K(9425, 1)]: { t: 'dead' }, [K(9426, 1)]: { t: 'dead' },
 } } satisfies PlayerDoc['facts'];
-/** Finding 1840: a killer's body with what there is one of, ten days old. The live build gives such a row six hours. */
+/** Finding 1840: a killer's body with what there is one of, ten days old. */
 function oldBody(): Record<string, unknown> {
   return { items: [{ id: 'rh_only', n: 1 }], stateSeq: 2, origin: [{ id: 'rh_only', n: 1 }], chars: ['@ava'], at: Date.now() - 10 * 24 * 3600_000 };
 }
-export const NEW_SINCE_LIVE_CELLS: { cellKey: string; doc: Record<string, unknown> }[] = [
+export const CHRISTMAS_CELLS: { cellKey: string; doc: Record<string, unknown> }[] = [
   { cellKey: SN, doc: {
     placed: { 'n:5003': { netId: 5003, recordId: 'iron boots', cellKey: SN, x: 1, y: 2, z: 3, rotZ: 0, count: 1, byId: 2, byAccount: 'cleo', stolen: { from: '@cleo', marks: [{ item: 'iron boots', owner: 'arrille', count: 1 }] } } },
     stuckArrows: { [K(9407, 1)]: { '@bram': { 'iron arrow': 2 } } },
@@ -315,7 +321,72 @@ export const NEW_SINCE_LIVE_CELLS: { cellKey: string; doc: Record<string, unknow
   } },
 ];
 
-/** What the release lets a player make and the live build refuses (findings 907, 1120), and one both take. */
+/** What this build writes and the Christmas release (40fbfa0f6) has never heard of, and what a rollback does with it (docs/OPS-RECOVERY.md section 9). By type and
+ *  by place in it; a part of a new part goes with it. A part added later belongs here and, laid down, below (upgraderehearsal.test.ts finds what is missing). */
+export const NEW_PARTS: Record<string, Record<string, string>> = {
+  PlayerDoc: {
+    spawnAsks: 'finding 2528: the hunter comes when this build is back',
+    lastTalk: 'OT3-3517: forgotten meanwhile',
+    undoneTakes: 'finding 1559: only forgotten meanwhile',
+    clockSeenH: 'finding 748: the days away count again', awayHours: 'the same',
+    corprusSeenH: 'finding 2678: kept, not read: Corprus worsens for the days away there, as it did before. Back on this build the next worsening may come up to a day late, once',
+    exited: 'finding 2780: kept, and no login takes it off there: back on this build after a crash there, whoever was inside has no place kept once, as nobody had before',
+    barClaims: 'finding 2601: kept, not read: a potion drunk on a dead line is lost there, as before; pages of this build number their changes on from it',
+    carried: 'finding 2685: kept, not read: the money of the errand stays with them there',
+    fell: 'findings 2695, 2696: kept, not read: whoever lost the bride stays without her there, unless her two hours ran already: those end there as well. Forward again an old word may stand beside a newer death, if she stood up there: "other" is written then, so she rises once more, whoever killed her; "own" never stood up',
+    handing: 'finding 2514: kept, not read: a page that lost its line in the second it handed something over may still use it there, as before',
+    'deathScenes.again': 'finding 2595: not laid down: a death opened again is played there as any other, and its row loses the word: with unreadDeaths = "apply" it may be shown once more',
+    'settlement.inside': 'finding 2804: kept until the next town door; the dead stand up outside, as before', 'settlement.before': 'finding 2805: the same, in the room they died in',
+    wolfEnded: 'finding 2501: nobody takes it off meanwhile, so a later night as a wolf may end early once',
+    'gains.srv': 'OT3-2586: the page is not told again', 'owed.behind': 'finding 915: an open pickup may count as missing',
+    'deathWait.untold': 'finding 2600: not laid down: only beside a body at 0 health, and any stored death ends in waiting and standing up again there',
+  },
+  PlacedObject: {
+    'owner.tag': 'OT3-3423: who of a party that has parted sees it', 'owner.k': 'finding 2528: goes with spawnAsks',
+    'owner.reading': 'finding 1555: a hunter that fell as the server stopped; the updates know it',
+  },
+  CellDoc: {
+    fought: 'OT3-3268: a bystander may be greeted for a fight they only watched',
+    soldLeft: 'finding 2622: kept, not read: what was sold to a trader who died waits until this build is back',
+    'actorDeaths.kept': 'finding 2620: not laid down: only beside a summoned body that outlived its simulator',
+    homes: 'finding 2363: everybody sees the thing, as before', homesBy: 'the same',
+    'follows.followTo': 'finding 1064: the walk has no end',
+  },
+  FollowerPack: {
+    laid: 'finding 2558: a friend\'s thing on a dead companion lies on two bodies and can be taken from both', laidWith: 'the same', id: 'the same',
+    at: 'finding 2932: kept, not read: a companion whose emptied body has been cleared away may stand up again there, as before',
+    was: 'finding 2559: LOST FOR GOOD once a companion\'s pack of that character is written there: tools/before-rollback.mjs',
+  },
+  SavedTake: { st: 'OT3-3793: a pickup the killed server had not booked yet comes into the pack without its wear, charge or soul, as every one does there' },
+  RespawnDue: { need: 'finding 2742: not laid down: Krish stands up there also when he is not needed any more' },
+  DeathScene: { again: 'finding 2595: as in PlayerDoc' },
+  EscortWait: { followTo: 'finding 1064: the walk has no end' },
+};
+export const NEW_SINCE_LIVE_PLAYERS = {
+  ava: {
+    spawnAsks: [{ k: 'a.1', rec: 'rh_hunter', cellKey: SN, x: 1, y: 2, z: 3, n: 1 }], lastTalk: { ref: K(100, 1), at: 1 },
+    undoneTakes: [{ c: SN, r: K(9410, 1), id: 'rh_pearl', n: 1, b: 0 }], clockSeenH: 4_000_000, awayHours: 48, corprusSeenH: 40, exited: true, wolfEnded: true, fell: { 'falura llervu': 'own', 'nartise arobar': 'other' },
+    handing: [{ at: Date.now(), items: [{ id: 'rh_pearl', n: 1 }] }],
+    settlement: { before: { cellKey: 'RH Town, Hall', x: 1, y: 2, z: 3 } }, carried: { rh_dues: { n: 100, back: true } }, barClaims: { heard: 7, life: 1 },
+    followerPacks: { [K(9402, 1)]: { laid: { '@bram': { 'iron dagger': 1 } }, id: 'rhpack1' } },
+    escortWaits: { [K(9402, 1)]: { followTo: { x: 1, y: 2, z: 3, duration: 0, follow: true } } },
+  },
+  bram: { followerPacks: { [K(9427, 1)]: { home: SN, dead: SN, at: Date.now(), items: [], stateSeq: 2, origin: [], laidWith: '@ava', id: 'rhpack2',
+    was: { home: SN, items: [{ id: 'rh_keepsake', n: 1 }], stateSeq: 1, origin: [] } } } },
+  dmitri: { openTakes: [{ c: '', r: '', id: 'rh_dropped', n: 1, b: 0, st: { condition: 5, charge: 3, soul: 'rat' } }] }, // finding 1500: a dropped pile. The live build saves only what lies there from the start, so it reads this as that
+} satisfies Record<string, Record<string, unknown>>;
+export const NEW_SINCE_LIVE_CELLS: { cellKey: string; doc: Record<string, unknown> }[] = [
+  { cellKey: SN, doc: {
+    fought: { [K(9406, 1)]: [{ v: 'rh_v', k: 'rh_k', by: { '@ava': Date.now() } }] },
+    soldLeft: { [K(9429, 1)]: { items: [{ id: 'rh_sold', n: 2 }], own: { rh_sold: 1 } } },
+    homes: { 'n:5003': '@ava' }, homesBy: { 'n:5003': '@bram' },
+    follows: { [K(9402, 1)]: { followTo: { x: 1, y: 2, z: 3, duration: 0, follow: true } } },
+    // Whole: this build may have taken the hunter away meanwhile, and half a row is nothing any build writes.
+    placed: { 'n:5001': { netId: 5001, recordId: 'rh_assassin', cellKey: SN, x: 1, y: 2, z: 3, rotZ: 0, count: 1, byId: 1, actor: true, owner: { charId: '@ava', at: 4_000_000_000_000, tag: 'rh_tag', k: 'a.1', reading: { g: 'rh_left', n: 0 } } } },
+  } },
+];
+
+/** What a player can make since Christmas and could not before (findings 907, 1120), and one that always went. */
 export const MADE = {
   long: ['potion', { name: 'Long', weight: 1, value: 100, effects: [{ id: 'levitate', range: 0, area: 0, magnitudeMin: 20, magnitudeMax: 20, duration: 4000 }] }],
   soul: ['enchantment', { type: 1, cost: 10, charge: 1000, isAutocalc: false, effects: [{ id: 'firedamage', range: 1, area: 0, magnitudeMin: 5, magnitudeMax: 10, duration: 1 }] }],

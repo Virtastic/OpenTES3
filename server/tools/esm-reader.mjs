@@ -53,3 +53,13 @@ export const zstr = (buf) => (buf ? decode(buf).replace(/\0.*$/s, '') : '');
 
 /** The first subrecord of that name, or undefined. */
 export const sub = (rec, name) => rec.subs.find(([k]) => k === name)?.[1];
+
+// Where each item record keeps its base value (int32; CTDT's is a u16): [subrecord, offset, u16?].
+const VALUE_AT = { WEAP: ['WPDT', 4], ARMO: ['AODT', 8], CLOT: ['CTDT', 8, true], MISC: ['MCDT', 4], BOOK: ['BKDT', 4],
+  ALCH: ['ALDT', 4], INGR: ['IRDT', 4], APPA: ['AADT', 12], LOCK: ['LKDT', 4], PROB: ['PBDT', 4], REPA: ['RIDT', 4], LIGH: ['LHDT', 4] };
+/** An item record's base value; undefined = no item, or a record without its data. */
+export function recordValue(type, rec) {
+  const [name, at, u16] = VALUE_AT[type] ?? [];
+  const d = name ? sub(rec, name) : undefined;
+  return d && d.length >= at + (u16 ? 2 : 4) ? Math.max(0, u16 ? d.readUInt16LE(at) : d.readInt32LE(at)) : undefined;
+}

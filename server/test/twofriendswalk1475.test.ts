@@ -5,7 +5,8 @@
 // later, is a repeat. Each script must hear of each arrival once: not before he is there (the arrival of the leg before), and always.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { questWorld, CELL, R, evs, settle, type Body } from './questmpworld';
+import { questWorld, CELL, K, R, evs, settle, type Body } from './questmpworld';
+import { AiWaits } from '../src/core/aiwaits';
 
 const URYN = 200, LEGS = 10;
 
@@ -83,4 +84,30 @@ test('finding 1475: one friend goes through a door in the middle and misses an a
   assert.equal(h.told(h.b), before + 1, 'leg 4: he is still on his way');
   await h.there(4, next, [h.a, h.b]);
   for (let n = 5; n < LEGS; n++) await h.there(n, await h.leg(n, h.b, h.a), [h.a, h.b]);
+});
+
+// Finding 2526, found by reading: a friend's page could hear "arrived" for the second walk as soon as its script had
+// ordered it. A page that has an actor not yet as the simulator's says a walk as its own claim, and that wait named no order.
+test('finding 2526: Bo\'s page said the first leg as a claim of its own: its arrival is no answer to the second leg', async (t) => {
+  const h = await colony(t);
+  const o = await h.leg(0, h.a);
+  const walks = () => evs(h.peer, 'ActorAI').filter((e) => e['travel'] !== undefined);
+  h.b.c.sendEvent('ActorAI', { cellKey: CELL, epoch: 0, ref: R(URYN), travel: { x: 1000, y: 2000, z: 100 } });
+  await h.peer.waitUntil(() => walks().length === 1, 'the claim reaches the simulator', 4000);
+  assert.equal(walks()[0]!['vphase'], o['vphase'], 'for the body Ana has sent off');
+  await h.there(0, o, [h.a, h.b]);
+  // The same leg said again, as an order this time: he is there.
+  h.order(h.b, 0);
+  await h.b.c.waitUntil(() => h.told(h.b) === 2, 'leg 0 is over for Bo as well', 4000);
+  for (let n = 1; n < 4; n++) await h.there(n, await h.leg(n, h.a, h.b), [h.a, h.b]); // `leg`: nobody hears that he is there
+});
+
+test('finding 2526: a walk that was over before a restart, or that nobody was sent on, is no answer to the next one', () => {
+  const w = new AiWaits(), ref = { kind: 'refnum', index: URYN, contentFile: 1, key: K(URYN) } as never;
+  w.overBefore('bo', ref, CELL, 'leg 1');
+  assert.equal(w.repeated('bo', ref, undefined, 'leg 1', CELL), true, 'the same one is over');
+  w.ordered('ana', ref, undefined, 'leg 2');
+  assert.equal(w.repeated('bo', ref, undefined, 'leg 2', CELL), false, 'and he is on his way with the next');
+  w.finished(K(URYN), undefined, CELL);
+  assert.equal(w.repeated('bo', ref, undefined, 'leg 2', CELL), true);
 });

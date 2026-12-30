@@ -280,10 +280,10 @@ The runs of the same day before it:
   others), `questinventory.test.ts` and `crowdquests.test.ts` (a quest's gift is the character's own), `guildhouseplans.test.ts`
   (everything a guild or house quest moves, shows or fills is listed as the character's own; it reads the tables and plays nothing).
 
-### Which journal stages are played (2026-12-23, OT3-3418)
+### Which journal stages are played (2026-12-24, OT3-3418)
 
-**In short: 772 quests have a plan to an end. 3,067 of the 3,359 journal stages are in a plan, 235 are written by nothing in the game, 20 cannot be reached in the
-original either.** Counted over the plan lists of 23 December, 19:40 UTC. A stage in a plan is not yet a stage played in a browser: see the sections around this one.
+**In short: 772 quests have a plan to an end. 3,092 of the 3,359 journal stages are in a plan, 25 of these only in plans written by hand on 24 December, which nobody
+has run yet. 235 are written by nothing in the game, 25 cannot be reached.** Counted over the plan lists of 23 December, 19:40 UTC, and the hand-written list. A stage in a plan is not yet a stage played in a browser: see the sections around this one.
 
 | Stages with a journal entry | number |
 |---|---|
@@ -291,13 +291,26 @@ original either.** Counted over the plan lists of 23 December, 19:40 UTC. A stag
 | only in the 405 plans that `--endings` adds (other ways through a quest) | 472 |
 | only in the 72 further plans of `quest-plans.mjs --branches`, which `run-quest-matrix.sh` does not play | 77 |
 | no dialogue line and no script writes them | 235 |
-| cannot be reached in the original either (an earlier line always answers first, or the script stops before it) | 20 |
-| a player can reach them, no plan plays them | 30 |
-| not settled by reading | 7 |
+| only in the 22 plans of `quest-plans.mjs --hand` (`run-quest-matrix.sh --fast --hand`): written, **not run** | 25 |
+| played apart from the plan lists | 2 |
+| a page in the journal only: the line asks for a quest that already stands there or further, so nobody ever stands at the stage and no plan can be judged by it | 5 |
+| cannot be reached (an earlier line always answers first, or the script stops before it) | 25 |
 
-The last three rows were read from the game's lines and scripts, not played. The names are on OT3-3418. Of the 30, six are lines for a woman (the plans always
-play a man); most of the others want a menu answer, a bribe, somebody dead early or a second question. Two of them every player meets, and they were played apart
-from the plan list: Caius' answer from level 3 on (A1_4_MuzgobInformant 30) and Dagoth Ur's last menu (C3_DestroyDagoth 5).
+The last five rows were read from the game's lines and scripts, not played.
+
+- **The 25 of the hand-written plans** (`server/tools/quest-handplans.mjs`): for a woman b7_aryonhort 50, b7_drathahort 5 and 50, hh_disguisedarmor 11,
+  mv_victimromance 100 and 110; b7_baladashort 30, tg_manorkey 50 and 70, town_balmora 30, fg_duniraisupply 50 and 100, town_sadrith 80, 85 and 90, ms_estatesale 40,
+  mv_runawayslave 140, mv_strayedpilgrim 27, il_protectentius 200, eb_invisible 140, tr_shrinedead 116; and four that were open until now: bm_smugglers 50 (a guard
+  of Fort Frostmoth who likes the character), hr_honorchallenge 80 (Ondres Nerano beaten, not killed), hr_calderadisrupt 50 (Dahleena set free), mv_banditvictim 105
+  (the heirlooms brought by somebody Aeta has never spoken to).
+- The browser runner has no command that makes its character a woman or presses a bribe: the five plans for that (7 of the stages) only the model can play. The other 17 it can try.
+- **A page only:** b7_aryonhort 40, tr_mazedband 30, bm_frostgiant1 20, bm_airship 75 (the same line goes on to 100), va_vampcult 70.
+- **New among those that cannot be reached:** cx_backpath 60 (with 200 to 219 health no menu is offered), tg_overduepayments 50 (it asks for 30, which nothing writes),
+  ms_blackdart 35 (the line asks for a variable the speaker's script does not have), mv_thieftrader 90 (the script waits for Ald-ruhn and runs only far from it), and
+  tg_ss_generosity2 30: Velanda Omani's menu has a wrong quotation mark in the game's own files and OpenMW reads none of it, so she asks for the deed and there
+  is no answer to give (OT3-3483; mended when the content is loaded, finding 2581, not baked yet: then it can be reached). The quest itself ends as before. The 20 older names are on OT3-3418.
+
+The two played apart are lines every player meets: Caius' answer from level 3 on (A1_4_MuzgobInformant 30) and Dagoth Ur's last menu (C3_DestroyDagoth 5).
 
 **Those two, inside the main quest** (model, no browser, the state of 19:27 UTC with script classes on): 14 main quest plans in three stretches, A1_4 to A2_2, A2_3 to A2_6, and
 B8 to the end at C3_DestroyDagoth 50. The journal between the stretches was set by the test, so this is not one unbroken run.

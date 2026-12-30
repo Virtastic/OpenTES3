@@ -12,6 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { game, skip, until } from './streamfsgame';
+import { line } from './streamfsline';
 
 const CHUNK = 2048 * 1024;
 
@@ -52,4 +53,25 @@ test('finding 660: a chunk that is nowhere on this device is not downloaded for 
   g.SF.prefetchPaths(['meshes/x/late.nif'], undefined, false);
   await until('the next request runs', () => g.fetched.some((f) => f.startsWith('meshes/x/late.nif')));
   assert.equal(g.fetched.filter((f) => f === `${NIF}@0`).length, 1, 'not fetched again');
+});
+
+test('OT3-1679: a cell is not here to be read ahead when a model of it lies in the page\'s memory alone: nobody knows its textures', { skip, timeout: 20_000 }, async () => {
+  for (const kept of [true, false]) {
+    const g = game({ [NIF]: model(4000, 'Tx_vine_01.tga'), [DDS]: new Uint8Array(500), 'meshes/x/late.nif': model(4000, 'x') });
+    await g.SF.preload([{ path: '/mwdata/' + NIF }]);
+    if (!kept) g.store.clear(); // storage evicted by the browser, the page still holds the bytes
+    const id = g.SF.readAhead([NIF]);
+    g.SF.prefetchPaths(['meshes/x/late.nif'], undefined, false, 'area');
+    await until('the next request runs', () => g.fetched.includes('meshes/x/late.nif@0'));
+    assert.equal(g.SF.aheadHere(id), kept);
+    assert.equal(g.fetched.includes(`${DDS}@0`), kept, 'its texture with it');
+  }
+});
+
+test('OT3-1679: a piece that is stored is read back only for the models in it', { skip, timeout: 20_000 }, async () => {
+  const g = line(50, [0, CHUNK, 2 * CHUNK]);
+  g.post({ prefetch: 1, id: 1, chunk: CHUNK, files: [{ ...g.file, offs: [0, CHUNK, 2 * CHUNK] }], meshes: [[0, CHUNK + 5000, 4000]] });
+  assert.ok(await g.run(() => g.said.some((m) => m.prefetched === 1)));
+  assert.deepEqual(g.reads, [1]);
+  assert.equal(g.requests.length, 0);
 });

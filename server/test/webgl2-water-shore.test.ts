@@ -122,7 +122,7 @@ test('OT3-1014: the web refraction clip plane is the clip node\'s, clipFudge and
   srcMatch(web, /osg::Camera\* camera = cv->getCurrentCamera\(\);/);
   srcMatch(web, /stateset->getUniform\("clipPlane"\)/);
   // The refraction publishes (the reflection does too since OT3-1016: webgl2-water-reflection-clip.test.ts).
-  const refraction = water.slice(water.indexOf('class Refraction : public SceneUtil::RTTNode'), water.indexOf('class Reflection : public SceneUtil::RTTNode'));
+  const refraction = water.slice(water.indexOf('class Refraction : public WaterPicture'), water.indexOf('class Reflection : public WaterPicture'));
   assert.ok(webBlocks(refraction).some((b) => /mClipCullNode->setPublishWebClip\(true\);/.test(b)));
   // The old unfudged per-frame plane (exactly the water level) is gone from the refraction.
   srcNoMatch(refraction, /mClipPlane/);

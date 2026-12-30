@@ -232,7 +232,7 @@ return function(check, stubs, fresh)
       if browser[i] == n then i = i + 1 else skipped[#skipped + 1] = n end
     end
     check('the browser runs the others in the same order', i == #browser + 1 and #sim == #browser + #skipped, #sim .. ' and ' .. #browser)
-    check('twelve steps fewer in every frame', #skipped == 12, table.concat(skipped, ' '))
+    check('thirteen steps fewer in every frame', #skipped == 13, table.concat(skipped, ' '))
     -- Each of them has nothing to do in a browser: its first line says so.
     local sources = { av = rd(MP .. 'avatars.lua'), actors = rd(MP .. 'actors.lua'), combat = rd(MP .. 'combat.lua') }
     local wrong = {}

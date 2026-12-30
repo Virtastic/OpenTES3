@@ -9,6 +9,7 @@
 -- tells the page nothing (window.omw.state is the online client's), and a distance the player picked in
 -- Options stays as picked. Online the setting is the ceiling, picked or not, as it always was.
 local camera = require('openmw.camera')
+local core = require('openmw.core')
 local mp = require('openmw.mp')
 local self = require('openmw.self')
 local ctl = require('scripts.mp.viewdistctl')
@@ -19,6 +20,8 @@ if mp.isSystem() then return {} end
 
 local online = mp.isEnabled()
 local tell = online and mp.set or function() end
+-- OT3-3660: global.lua walks a friend no farther than this page draws.
+local function tellWalk(vd) if online then core.sendGlobalEvent('mpViewDistance', { vd = vd }) end end
 -- Single player: the ceiling the last look at the settings was for, and whether the player picked it.
 local lookedAt, picked = nil, false
 
@@ -26,6 +29,8 @@ local state = nil
 local mirrorT, lastWhy = 0, nil
 -- OT3-1008: a pin asked for before the first frame made the state (false = none asked)
 local pendingPin = false
+-- OT3-1127: whether the graphics card is the limit, asked four times a second (the page says it once a second)
+local cardT = 0
 
 -- OT3-978: what the controller did and why, for the harness and a support answer (window.omw.state):
 -- viewDistanceWhy = "<last decision> <frame estimate ms> c<ceiling> d<steps down> u<steps up>
@@ -73,14 +78,22 @@ return guard.script({
             if not state then
                 state = ctl.new(math.min(camera.getViewDistance(), ceiling))
                 tell('viewDistance', tostring(math.floor(state.vd)))
+                tellWalk(state.vd)
                 if pendingPin ~= false then ctl.pin(state, pendingPin); pendingPin = false end
             end
-            local vd = ctl.place(state, outdoors()) or ctl.update(state, dt, ceiling)
+            local vd = ctl.place(state, outdoors())
+            cardT = cardT + (dt or 0)
+            if cardT >= 0.25 then
+                vd = ctl.card(state, camera.isCardTheLimit and camera.isCardTheLimit(), cardT) or vd
+                cardT = 0
+            end
+            vd = vd or ctl.update(state, dt, ceiling)
             if vd then
                 -- OT3-1047: the culling distance steps; the land fog glides to it over ~1.5 s (webfog.hpp
                 -- ViewGlide). A pin (the A/B shots), a moved ceiling (the settings menu) and a door (OT3-3220) snap.
                 camera.setViewDistance(vd, state.pinned ~= nil or state.why == 'ceiling' or state.why == 'street')
                 tell('viewDistance', tostring(math.floor(vd))) -- the page mirror (window.omw.state)
+                tellWalk(vd)
                 mirror(ceiling)
                 mirrorT = 0
             elseif dt and dt > 0 then

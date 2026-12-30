@@ -75,6 +75,16 @@ const ACTS = {
     }
     await c.cmd('stance:none');
   },
+  // OT3-1177: the flash of a cast goes over a whole body: skin, clothes, hair with holes in it, each a shader of its own with the
+  // glow on it. In first person that is only the hands. In a fight they would all be new in the same picture.
+  glow: async (ctx, c) => {
+    await c.cmd('cam:3p'); await ctx.sleep(1_500);
+    try {
+      await c.cmd('stance:spell'); await c.cmd('setmp:40'); await ctx.sleep(1_500);
+      for (let i = 0; i < 3; i++) { await c.cmd('press:500'); await ctx.sleep(2_500); } // hearth heal, learned in `spell`
+      await c.cmd('stance:none');
+    } finally { await setupCamera(ctx, c, 'fargoth'); }
+  },
   // OT3-2475: ghosts have two states of their own near by (the first 8 in view), another for the ones after them.
   ghosts: async (ctx, c, stop) => {
     const p = await poseNow(c), dump = 'String(window.omw.state.ghostDump||"")';

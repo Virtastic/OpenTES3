@@ -42,6 +42,7 @@ test('a clean exit (not hurt recently) leaves at once', () => {
   const r = rig();
   assert.equal(r.l.begin(r.player(1)), false);
   assert.equal(r.l.begin(r.player(2, 11_000)), false, 'hurt longer ago than the window');
+  assert.equal(r.l.begin({ ...r.player(3, 2_000), resurrectedAt: 1 } as Player), false, 'finding 2600: respawned, and not seen alive since');
 });
 
 test('hurt within the window: the body lingers, then leaves; nothing written if it lived', () => {

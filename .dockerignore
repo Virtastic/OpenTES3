@@ -24,6 +24,7 @@ play/openmw.data.br
 # OT3-1072: the free demo's package (run-harness.sh copies it here from the image)
 play/openmw-demo.*
 play/mwdata
+play/playorder
 play/*.tar
 *.7z
 *.zip
@@ -49,13 +50,18 @@ wasm-build/verify-browser.mjs
 wasm-build/verify-wasm64.mjs
 # OT3-247 (WG5): the host-only WGSL bake tooling. .tools/ holds the pinned glslang, naga and the
 # Rust toolchain naga is built with (over 1 GB): never send it to the daemon. The OMW_WEBGPU=1
-# link reads only wasm-build/webgpu/wgsl/{out,templates} (link-openmw.sh), which stay.
+# link reads only wasm-build/webgpu/wgsl/{pack,templates} and compares pack with out (link-openmw.sh): all stay.
 wasm-build/webgpu/.tools
 wasm-build/webgpu/tools
 wasm-build/webgpu/permutations.mjs
 wasm-build/webgpu/wgsl-prep.mjs
 wasm-build/webgpu/wgsl-bake.mjs
+wasm-build/webgpu/wgsl-pack.mjs
 wasm-build/webgpu/pipeline-list.mjs
+# OT3-2589: the engine compiles gen/*.cpp and osg/*.cpp; these are host tools and host tests of the same folder.
+wasm-build/webgpu/gen/*.mjs
+wasm-build/webgpu/gen/tools
+wasm-build/webgpu/gen/thread-test
 wasm-build/pipeline-tour.mjs
 wasm-build/webgpu/fetch-shader-tools.sh
 wasm-build/webgpu/wgsl/corpus.host.json

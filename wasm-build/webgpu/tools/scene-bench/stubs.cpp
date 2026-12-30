@@ -115,6 +115,7 @@ namespace omw::wg
     bool deviceStarting() { return false; }
     WGPUTextureFormat surfaceFormat() { return WGPUTextureFormat_BGRA8Unorm; }
     bool hasFeature(WGPUFeatureName) { return false; }
+    bool splitFrames() { return false; }
     bool setFrameHooks(const void*, BeforeSubmitHook, AfterSubmitHook) { return true; }
     void sceneOwnsSurface() {}
     bool acquireSurfaceTexture(WGPUTexture& t, int& w, int& h) { static WGPUTexture s = fake<WGPUTexture>(); t = s; w = 1920; h = 1080; return true; }

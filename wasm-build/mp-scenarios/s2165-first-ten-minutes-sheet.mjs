@@ -61,6 +61,9 @@ export const VIEWS = {
   dock: look(SEYDA, ROUTES.toCustoms.pts[1], level(AT.customs), 'On the dock, before the office'),
   yard: look(SEYDA, ROUTES.toBarrel.pts[0], AT.barrel, 'The yard between the two halves of the office'),
   street: look(SEYDA, [ARRIVE.exitDoor[0], ARRIVE.exitDoor[1], ARRIVE.exitDoor[2]], [-12288, -69632, ARRIVE.exitDoor[2] + 60], 'Out of the last door: the first street'),
+  // a player reported that there is no silt strider (25 December): a_siltstrider stands at -8800, -70531 and reaches past the platform
+  strider: look(SEYDA, [-9600, -69700, 110], [-8800, -70531, 500], 'The silt strider and its platform, from the shore of the town'),
+  'strider-deck': look(SEYDA, [-8600, -70110, 840], [-8800, -70531, 940], 'The silt strider, from the platform'),
   office: look(OFFICE, ROUTES.toSocucius.pts[0], [AT.socucius[0], AT.socucius[1], AT.socucius[2] + 100], 'The census office: Socucius Ergalla at his desk'),
   desk: look(OFFICE, [60, -100, 193], AT.papers, 'The desk, close (its papers appear once Socucius has finished)'),
   captain: look(OFFICE, ROUTES.toCaptain.pts[0], [AT.captain[0], AT.captain[1], AT.captain[2] + 100], 'Sellus Gravius, close'),
@@ -181,7 +184,7 @@ export default async function run(ctx) {
           const sky = await awaitSky(ctx, c, CLEAR, { timeoutS: 180 });
           if (sky.mirror && !sky.arrived) throw new Error(`not Clear after ${sky.waitedS} s: ${sky.reason}`);
         });
-        await views(['hatch', 'dock', 'yard', 'street'], 'fargoth');
+        await views(['hatch', 'dock', 'yard', 'street', 'strider', 'strider-deck'], 'fargoth');
       }
       const [x, y, z] = ARRIVE.customs;
       if (await step('into the office', () => jump(ctx, c, ashore ? 'fargoth' : REC.jiub, OFFICE, { x, y, z }, 'the walk there is s1290\'s')))

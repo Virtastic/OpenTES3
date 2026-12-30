@@ -34,5 +34,8 @@ alone came to 28 orders in a minute, by the simulator's log, two short of the li
 `fargothpause1361.test.ts`. **Played** (24 December, 06:54 UTC, s2156 on 65b8c54f with this mend laid over it): both strangers' Fargoths went to all seven places and home,
 no order dropped, VERDICT 1360 and 1361 PASS (`n0watch-on.out` lines 132 and 133). The same on the release head 36aaf16f6 (16:13 UTC, `rc-36aaf16f/z0watch-on.out` 83 and 84).
 
-**Open, for January:** a walk that is said only once and falls into a full minute is still dropped, and its script then waits for good. No run has shown it with the
-second mend. Rolf (`trackerScript`, s2066) lost 38 orders for the rate in the run that passed on 65b8c54f, before this mend; the cause is probably the same, and it was not played with the mend.
+**Third mend** (OT3-2504, server, `scriptorders.test.ts`, written and not run; not played): a walk that finds the minute full is sent as soon as the minute has room, at most two minutes later. It is not sent
+once anybody has given that same body a newer order or sent it into a fight, once the player's script has said something else, or once he has died. Before, it was dropped, and a script that says it only once waited for good.
+In January such a script also hears after ten seconds that the walk is over (OT3-3435, finding [2461](2461-rolf-walks-back-over-the-edge.md)), so it never waits for good; he used to skip that part of the way.
+No run has shown such a walk since the second mend. Rolf (`trackerScript`, s2066) lost 38 orders for the rate in the run that passed on 65b8c54f, before that mend.
+**Left:** an order to stand still that finds the minute full is dropped as before, and so is everything of a player who has logged out meanwhile.

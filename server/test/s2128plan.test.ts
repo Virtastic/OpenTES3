@@ -11,10 +11,10 @@ import { MW, code, dist, infoOf, journeyRow, journeyText, placesOf, retail, reta
 
 const file = scenarioFile('s2128'), gone = skipWithout(file);
 
-test('s2128: on the managed peer, under ten minutes, with a JOURNEY.md row', { skip: gone }, async () => {
+test('s2128: on the managed peer, within sixteen minutes, with a JOURNEY.md row', { skip: gone }, async () => {
   const m = await scenarioExports(file!);
   assert.equal(m['managedPeer'], true);
-  assert.ok(Number(m['timeoutMs']) <= 600_000);
+  assert.ok(Number(m['timeoutMs']) <= 960_000); // four of them are the wait for Merta (finding 2450)
   srcMatch(journeyText(), journeyRow('s2128'), 'JOURNEY.md has the s2128 row');
 });
 

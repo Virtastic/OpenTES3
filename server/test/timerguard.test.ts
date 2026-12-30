@@ -53,7 +53,16 @@ test('finding 568: no timer of the server is without the guard', () => {
   const files = (readdirSync(SRC, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts') && relative('core/beat.ts', f) !== '');
   assert.ok(files.length > 150, `the sources are read (${files.length})`);
   // main.ts: the last save's own deadline.
-  const bad = files.flatMap((f) => unguarded(f, readFileSync(join(SRC, f), 'utf8'))).filter((l) => !l.startsWith('main.ts:'));
+  const all = files.flatMap((f) => unguarded(f, readFileSync(join(SRC, f), 'utf8')));
+  // persist/celltext.ts: one that ends a test run on purpose (OT3-3142: a kept text that is not the room's). No server runs it.
+  const inTests = (l: string): boolean => l.replace(/\\/g, '/').startsWith('persist/celltext.ts:');
+  const text = readFileSync(join(SRC, 'persist', 'celltext.ts'), 'utf8');
+  assert.equal(all.filter(inTests).length, 1, 'one there, and no more');
+  assert.match(text, /const TEST = process\.env\.NODE_TEST_CONTEXT !== undefined;/);
+  assert.match(text, /textSeam = \{[^}]*check: TEST \}/);
+  assert.equal(text.match(/this\.check\(/g)?.length, 1);
+  assert.match(text, /if \(textSeam\.check\) this\.check\(/);
+  const bad = all.filter((l) => !l.startsWith('main.ts:') && !inTests(l));
   assert.deepEqual(bad.slice(0, 10), [], `${bad.length} unguarded`);
 });
 

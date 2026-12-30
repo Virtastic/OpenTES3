@@ -30,8 +30,9 @@ void pointLighting(vec2 screenCoord, vec3 viewDir, vec3 viewPos, vec3 viewNormal
     diffuseLight = vec3(0.0);
     ambientLight = vec3(0.0);
     specularLight = vec3(0.0);
+    float roomShare = 1.0; // OT3-1249: the room's own light is not in this sum, so only the lamps' bounce is less
 
-#if @simpleLighting || (@particle && !@particlePointLighting)
+#if (@simpleLighting || (@particle && !@particlePointLighting)) && !@rainPointLighting
     return;
 #endif
 
@@ -53,7 +54,16 @@ void pointLighting(vec2 screenCoord, vec3 viewDir, vec3 viewPos, vec3 viewNormal
         );
 #endif
 
-        calcPointLighting(light, viewDir, viewPos, viewNormal, shininess, diffuseLight, ambientLight, specularLight);
+#if @rainPointLighting
+        // OT3-1232: a drop has no side that faces the lamp. It throws the light all round, and three times as much onward: rain
+        // shines before a lantern, not beside one who holds it.
+        vec3 toLight = normalize(light.position.xyz - viewPos), drop = vec3(0.0);
+        calcPointLighting(light, viewDir, viewPos, toLight, shininess, drop, ambientLight, specularLight, roomShare);
+        diffuseLight += drop * (1.0 + 2.0 * pow(max(dot(viewDir, toLight), 0.0), 8.0));
+#else
+        calcPointLighting(light, viewDir, viewPos, viewNormal, shininess, diffuseLight, ambientLight, specularLight, roomShare);
+#endif
     }
+    ambientLight *= roomShare;
 }
 #endif

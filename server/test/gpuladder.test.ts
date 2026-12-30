@@ -169,17 +169,18 @@ test('1315: a game reloaded in a hidden tab waits for the graphics card as long 
 
 test('1319: a frame the graphics card never finishes, and no word of a loss: WebGPU anew, then the way down', opts, async () => {
   const play = async (o: Any = {}, from: Any = null) => { // two minutes of play: a new frame is waited for every second
-    let frame = 0, stuck = 0, pipes = 0;
+    let frame = 0, stuck = 0, pipes = 0, told = 0;
     const p = from ? await next(from) : await page(o);
-    p.start(() => 2, { _omw_webgpu_stuck_frame: () => stuck || ++frame, _omw_webgpu_stuck_pipelines: () => pipes });
+    p.start(() => 2, { _omw_webgpu_stuck_frame: () => stuck || ++frame, _omw_webgpu_stuck_pipelines: () => pipes, _omw_webgpu_tell_stuck: () => { told++; throw new Error('gone'); } });
     p.pass(130);
-    return { p, hang: (n = 0) => { stuck = ++frame; pipes = n; }, goOn: () => { stuck = 0; pipes = 0; } };
+    return { p, told: () => told, hang: (n = 0) => { stuck = ++frame; pipes = n; }, goOn: () => { stuck = 0; pipes = 0; } };
   };
   const a = await play();
   assert.equal(a.p.reloaded(), 0, 'a slow card finishes one frame after the other');
   a.hang(); a.p.pass(19);
-  assert.equal(a.p.reloaded(), 0);
+  assert.equal(a.p.reloaded(), 0); assert.equal(a.told(), 0);
   a.p.pass(3);
+  assert.equal(a.told(), 1, 'OT3-2107: the engine says once what the frame held, and whatever comes of that the page goes on');
   assert.equal(a.p.reloaded(), 1); assert.equal(a.p.synced(), 1, 'the saves are written');
   assert.equal(a.p.ss.has('opentes3.gpuFallback'), false);
   assert.ok(a.p.logs.some(([t, c]) => /^\[renderer\] webgpu failed: gpu-stuck \(.*20 s.*-- reloading on webgpu, lighter \(R/.test(t) && c === 'err'));

@@ -55,6 +55,13 @@ namespace MWRender::WebScene
         return setting && floatSceneActive;
     }
 
+    // OT3-3770 (?snoweye=1): the mean brightness above which the eye closes (eyeadapt.omwfx uHigh). Open snow at noon has 0.52 to
+    // 0.79, a clear sky one looks up at 0.69, both by count: at 0.45 they are dimmed by up to a stop, and everything with them.
+    inline float eyeHigh(bool snowEye)
+    {
+        return snowEye ? 0.75f : 0.45f;
+    }
+
     // The scene dither's define: on when the setting asks for it and the target is 8-bit.
     inline bool sceneDither(bool ditherSetting, bool floatSceneActive)
     {
@@ -89,9 +96,13 @@ namespace MWRender::WebScene
             const int probe = EM_ASM_INT({
                 var r = 0;
                 try {
-                    if (typeof GLctx !== 'undefined' && GLctx && GLctx.getExtension('EXT_color_buffer_float')) r |= 1;
                     var w = (typeof window !== 'undefined') ? window.__omwRenderer : null;
                     if (w && w.chosen === 'webgpu') r |= 2;
+                    // OT3-2730: the page's contexts, current or not. GLctx is undefined here: osgViewer's realize()
+                    // releases the context after its operations and the first question comes before the first frame,
+                    // so WebGL2 was told no on every machine.
+                    for (var h in GL.contexts)
+                        if (GL.contexts[h] && GL.contexts[h].GLctx.getExtension('EXT_color_buffer_float')) r |= 1;
                 } catch (e) {}
                 return r;
             });

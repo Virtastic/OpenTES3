@@ -27,6 +27,9 @@
   kill them. Whoever dies wakes up in the last temple town they visited, else at a shrine, else where they fell.
 - **Live (`8093645c`):** has it, and worse: with script classes off the friend kept all seven even beside the leader throughout
   ([631](631-friends-copy-kill-roster-order.md), mended since). The closed page was not reached on live.
-- **Fix:** open, **decided: January** (OT3-3465). Suggested, server only: once a character holds stage 20 or more, each of the seven still alive in their own world counts as dead,
-  without a body, when the stage is credited and again at the login. Only these seven; the pair in the Greathall stays as it is.
-- **Red tests to write first:** the first two deaths missed; the page closed after three deaths, also at the next login; and a friend still at stage 10 keeps their own siege.
+- **Fix (OT3-3465, server only):** whoever holds stage 20 or more holds the seven dead: each `bm_werewolf_skaal1*3` that still stands in their own world is written dead for them, and nothing lies there
+  (`standingPastEnd` in `server/src/phase/stageenable.ts`, `stageOver` in `worldstate.ts`). At every step of the quest, their own or a friend's, and at the login for characters who are in this state already. Only
+  these seven; the pair in the Greathall is another fight and stays as it is. One they are fighting at that moment in a copy of their own is not taken from them; the next step or login looks again.
+  If the 20 ever came in ahead of the last wolf's death, that one would be gone without a body to search. Read: the page counts a death only after the server has told it of it, so the death is written first.
+- **Proof:** `server/test/siegeover2469.test.ts`: the first two deaths missed; the page closed after three; characters at 30 and 50 at their login; a friend still at 10 keeps all seven. Not played.
+- **Needs:** peer image (server).

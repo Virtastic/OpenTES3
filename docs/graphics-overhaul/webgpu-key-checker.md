@@ -15,6 +15,23 @@ holds the scan's reading of blend, alpha test and UV controllers against the loa
 draws with the nearest baked one (`scene_logic.cpp nearestCost`) and logs `[gpu] wgsl fallback: ... (nearest; asked: ...;
 drawn: ...)`, so a gap now shows as that line, not as a page on WebGL2. Look for it in every sweep.
 
+**2026-12-24 (OT3-1844): the allow list read against the retail files.** 42 entries, 8 of them something a player sees; those
+are in the corpus now (`permutations.mjs SEEN_MATERIALS`, unproven until a bake and a run). The glow goes on worn and held
+items, scrolls, doors, chests and objects that cast, never on a creature's body.
+
+| who | what the nearest shader took away |
+|---|---|
+| Hopesfire (Almalexia fights with it) and Trueflame | the glow on the flame, all the time; the blade kept it. The inventory's picture had it, the world's had not |
+| Mace of Aevar Stone-Singer | the glow on the steam and the steam's own bright map |
+| the three gates of the Mortrag Glacier | under Open, Lock or Telekinesis (1 to 1.5 s): the glow, and on mid and high their generated relief for that time |
+| the ice wall in the Halls of Penumbra | its generated relief and gloss, on mid and high |
+
+Cost: 34 modules (24 fragment, 10 vertex) and 10 clip variants, by the sizes of the Christmas bake (1,428 modules and 225
+variants, 828 kB to download): about 1.4 MB of text, 20 kB more to download, 0.2 MB in the page's memory (packed, OT3-1865). An
+estimate, not a bake. The other 34 entries stay, each with its reason in `keycheck.json`: glows on creature bodies, on bolts and
+smoke and on the ice wall, which nothing causes; a relief on particle sheets, which the original has not; and the glow on a
+holly bush or a wolfsbane, for 1.5 s, when somebody casts Open or Lock at the plant.
+
 OT3-1065, notes only. Head `433b19694`, 2026-12-13. Goal: a missing WebGPU permutation key is caught by
 `npm test`, not by a player who sees a blank mesh (or, since OT3-1787, a silent fall back to WebGL2).
 Today the only checks are the hand list itself (`wasm-build/webgpu/permutations.mjs`), browser captures

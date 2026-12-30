@@ -3,6 +3,7 @@
 
 #include <components/esm3/refnum.hpp>
 #include <components/resource/resourcemanager.hpp>
+#include <components/sceneutil/windowglow.hpp>
 #include <components/terrain/quadtreeworld.hpp>
 
 #include <map>
@@ -98,6 +99,13 @@ namespace MWRender
         PagedStates mStates;
         bool mForgotCells = false; // since the last unlockCache
         std::map<ESM::RefId, std::set<ChunkId>> mScriptChunks;
+
+        /// OT3-1245: adds the doors of the exterior cells within reach of a window that lie outside a chunk's own.
+        void addDoorsAround(const osg::Vec3f& window, float size, const osg::Vec2i& startCell, std::set<osg::Vec2i>& known,
+            std::vector<SceneUtil::WindowGlow::Door>& doors);
+
+        std::mutex mCellDoorsMutex; // never held while a cell is read
+        std::map<osg::Vec2i, std::vector<SceneUtil::WindowGlow::Door>> mCellDoors;
 
         std::mutex mSizeCacheMutex;
         typedef std::map<ESM::RefNum, float> SizeCache;

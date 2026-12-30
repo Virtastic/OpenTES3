@@ -8,6 +8,7 @@ import type { TestContext } from 'node:test';
 import { ScriptOrders } from '../src/core/scriptorders';
 import { metrics } from '../src/metrics';
 import { contentRef, eventsOf, groupWorld, GROUP_CELL as CELL, settle, until, type Body, type Friend, type GroupWorld } from './partygroup';
+import type { JsLike } from '../src/proto/lser';
 
 const KRISH = 31053, FAR = 'seyda neen, arrille\'s tradehouse';
 const TABLES = { 'script-classes.json': { krishscript: { run: 'client', why: ['reads-player', 'story-global'], attachedTo: [],
@@ -76,7 +77,7 @@ test('2462: from afar, and no cell follows: dropped as before when the wait is o
 
 test('2462: a "stop fighting" that waited in vain ends no fight begun meanwhile', async (t) => {
   const { w, a } = await outside(t), over: string[] = [];
-  w.server.world.onQuestFight = { begun: () => undefined, over: (_p, refKey) => { over.push(refKey); } };
+  w.server.world.onQuestFight = { begun: () => undefined, over: (_p, refKey) => { over.push(refKey); }, waits: () => undefined };
   say(a, 50, 'combat', { on: false, target: 'player' });
   await until(() => over.length > 0, 'heard on arrival, as before', 1000);
   await settle(300);
@@ -114,4 +115,32 @@ test('2462: who leaves while it waits: nothing goes out, nor after a new login i
   const back = await w.join('Avis', true);
   await settle(ScriptOrders.CELL_WAIT_MS + 300);
   assert.deepEqual([...orders(w, a), ...orders(w, back)], []);
+});
+
+// OT3-3450: mandasGuards calms its seven once. Nobody had loaded their room since the server started, and they are in none of the tables.
+test('2462: a room nobody has loaded, somebody in no table: the calm and the "stop fighting" wait for the cell too, and reach the simulator', async (t) => {
+  const { w, a } = await outside(t), ROOM = 'milk, mandas\' cave', GUARD = 60;
+  w.server.world.simExpected = () => true;
+  const order = (kind: string, args: Body): void => a.c.sendEvent('ScriptEffect', { ref: contentRef(GUARD), cellKey: ROOM, kind, args: { ...args, order: true }, script: 'mandasGuards' });
+  order('aisetting', { op: 'set', setting: 'fight', value: 30 });
+  order('combat', { on: false });
+  await settle(29);
+  await w.walk(a, ROOM);
+  await settle(200);
+  w.peer.sendCellChange(ROOM, 0, 0, 0); // the simulator comes after the player, as it does
+  const got = (): unknown[] => orders(w, a).filter((o) => o['cellKey'] === ROOM).map((o) => o['kind']);
+  for (let i = 0; i < 30 && got().length < 2; i++) { w.server.world.sweepOrders(); await settle(200); }
+  assert.deepEqual(got(), ['aisetting', 'combat']);
+});
+
+test('2462: of a room nobody has loaded, an order whose cell never comes is dropped when the wait is over, and what is no order at once', async (t) => {
+  const { w, a } = await outside(t), ROOM = 'milk, mandas\' cave', before = count('out_of_reach', 'aisetting');
+  const effects = (): number => metrics.scriptEffects.get({ kind: 'additem', result: 'out_of_reach' }) ?? 0, was = effects();
+  const say = (kind: string, args: Body): void => a.c.sendEvent('ScriptEffect', { ref: contentRef(60), cellKey: ROOM, kind, args: args as JsLike, script: 'mandasGuards' });
+  say('additem', { item: 'gold_001', count: 5 });
+  say('aisetting', { op: 'set', setting: 'fight', value: 30, order: true });
+  await until(() => effects() - was === 1, 'the gift', 1000);
+  assert.equal(count('out_of_reach', 'aisetting') - before, 0, 'the order waits');
+  await until(() => count('out_of_reach', 'aisetting') - before === 1, 'dropped', ScriptOrders.CELL_WAIT_MS + 1000);
+  assert.deepEqual(orders(w, a), []);
 });

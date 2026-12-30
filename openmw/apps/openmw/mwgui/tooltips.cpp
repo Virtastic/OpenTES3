@@ -22,6 +22,7 @@
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/spellutil.hpp"
+#include "../mwmp/worldlabel.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
 
@@ -71,6 +72,7 @@ namespace MWGui
 
     void ToolTips::update(float frameDuration)
     {
+        MWMP::worldLabel() = {}; // OT3-3644: none, until getToolTipViaPtr below makes one
 
         while (mDynamicToolTipBox->getChildCount())
         {
@@ -337,6 +339,7 @@ namespace MWGui
 
     void ToolTips::clear()
     {
+        MWMP::worldLabel() = {};
         mFocusObject = MWWorld::Ptr();
 
         while (mDynamicToolTipBox->getChildCount())
@@ -376,6 +379,8 @@ namespace MWGui
             ToolTipInfo info = object.getToolTipInfo(mFocusObject, count);
             if (!image)
                 info.icon.clear();
+            else // a thing of the world, not of a window
+                MWMP::worldLabel() = mFocusObject.getCellRef().getRefNum();
             tooltipSize = createToolTip(info, isOwned);
         }
 

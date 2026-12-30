@@ -23,7 +23,7 @@ const block = (name: string) => {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
 const lib = (): Any => new Function(`${block('GLPERF')}; return { OMW_GL_COUNTED, omwGlPerfInstall, omwGlTimer,
-  omwGlPerfWindow, omwGlPerfTelemetry, omwGlPerf };`)();
+  omwGlPerfWindow, omwGlPerfTelemetry, omwGlPerf, omwGlWaitTelemetry };`)();
 
 const EXT = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
 // A WebGL2 context as the counter sees it: the counted methods log their calls, queries finish
@@ -279,6 +279,39 @@ test('program links: counted, timed across linkProgram + its first LINK_STATUS, 
   assert.equal(w2.programsNew, 0);
   assert.equal(w2.linkMaxMs, 0, 'the max resets each window');
   srcNoMatch(L.omwGlPerfTelemetry(w2, null, 'webgl2'), /programsNew/, 'no links: no fields');
+});
+
+// OT3-3688: WebGL2 waits for a shader where it is first used. Whether that is behind a load or in play was not to be read.
+test('OT3-3688: the frames that waited for new shaders, since the page was opened: at the start, at a door, in play', opts, () => {
+  const L = lib(), ctx = fakeCtx(), g = globalThis as Any;
+  let clock = 0;
+  ctx.linkProgram = () => { clock += 1; };
+  ctx.getProgramParameter = (p: Any) => { clock += p.wait; return true; };
+  ctx.getShaderParameter = (s: Any, pname: number) => { if (pname === 0x8b81) clock += s.wait; return 7; };
+  const P = L.omwGlPerf(5000, () => clock);
+  P.install(ctx);
+  const link = (wait: number) => { const p = { wait }; ctx.linkProgram(p); ctx.getProgramParameter(p, 0x8b82); };
+  const said = () => L.omwGlWaitTelemetry(P.waits, 'webgl2');
+  const had = g.__omwCross;
+  try {
+    delete g.__omwCross;
+    P.frameEnd(0);
+    assert.equal(said(), '', 'nothing yet: no field');
+    assert.equal(ctx.getShaderParameter({ wait: 40 }, 0x8b81), 7);
+    link(59); P.frameEnd(16); // 100 ms, before any place
+    g.__omwCross = { n: 1 };
+    link(200); link(149); P.frameEnd(32); // the frame that loaded one: one stop of 351 ms
+    link(4); P.frameEnd(48); // 5 ms are no stop
+    ctx.getShaderParameter({ wait: 500 }, 0x8b4f); clock += 500; P.frameEnd(64); // another question, and a frame slow for other reasons
+    link(60); P.frameEnd(80); link(19); P.frameEnd(96); // play
+    g.__omwCross = { n: 1, parts: 3 }; link(29); P.frameEnd(112); // a border made ready ahead, on foot (OT3-3253)
+    assert.equal(said(), ' glWait=start:1/100/100,door:1/351/351,play:3/111/61');
+    P.frameEnd(9000);
+    assert.equal(said(), ' glWait=start:1/100/100,door:1/351/351,play:3/111/61', 'totals: a new window does not clear them');
+    assert.equal(L.omwGlWaitTelemetry(P.waits, 'webgpu'), '');
+    assert.equal(L.omwGlWaitTelemetry(undefined, 'webgl2'), '', '?glperf=0');
+  } finally { if (had === undefined) delete g.__omwCross; else g.__omwCross = had; }
+  srcMatch(html, /\+ omwGlWaitTelemetry\(window\.__omwGlCount && window\.__omwGlCount\.waits, window\.__omwRenderer && window\.__omwRenderer\.chosen\)/);
 });
 
 test('OT3-1069 the atlas fields: on/off, packed meshes, merged states, live and peak memory, refusals', opts, () => {

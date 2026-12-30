@@ -10,9 +10,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const repo = join(import.meta.dirname, '..', '..');
 const deploy = join(repo, 'deploy', 'deploy-compose.sh');
@@ -319,6 +319,22 @@ test('OT3-1484: room for the images but not the disk floor refuses before anythi
   srcNoMatch(r.stdout, /1\/8 tag the running images/);
 });
 
+test('OT3-3755: the pre-flight counts what the backup will copy, and refuses while the game still runs', skip, () => {
+  const h = fakeHost(), put = (f: string, mb: number): void => { mkdirSync(dirname(join(h.dataDir, f)), { recursive: true }); writeFileSync(join(h.dataDir, f), ''); truncateSync(join(h.dataDir, f), mb * 1048576); };
+  put('players.db', 300); put('worlds/w/world/world.db', 200);
+  // What the backup leaves out is not counted either.
+  put('navmesh.db', 5000); put('players.db-wal', 5000); put('gamedata/Morrowind.bsa', 5000); put('worlds/w/openmw.log', 5000);
+  const ok = deployRun(h, TAGS);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  srcMatch(ok.stdout, /disk +\d+ KiB free, need 4096 KiB .*\+ 10240\d\d KiB for the backup \(2x the data, 500 MiB\) \+ floor 5 GiB/);
+  put('players.db', 8 * 2 ** 20); // 8 TB on paper, as much as a file may have on ext4
+  const no = deployRun(h, TAGS);
+  assert.equal(no.status, 1);
+  srcMatch(no.stderr, /not enough disk on vps: .*for the backup \(2x the data, /);
+  srcNoMatch(no.stdout, /==> 1\/8/);
+  assert.ok(!no.calls.some((c) => /docker (tag|load|compose (stop|up))/.test(c)), 'nothing changed on the host');
+});
+
 test('OT3-544 G2: the backup dir is made through sudo (700, data owner) and the tarball reads owner-only files', skip, () => {
   const h = fakeHost();
   const r = deployRun(h, TAGS);
@@ -328,7 +344,7 @@ test('OT3-544 G2: the backup dir is made through sudo (700, data owner) and the 
   srcNoMatch(r.stdout, /mkdir -p -m 700/);
   for (const l of lines) srcMatch(l, /sudo -n install -d -m 700 -o "\$\{owner%:\*\}" -g "\$\{owner#\*:\}" \S+\/backups/);
   srcMatch(lines[0]!, /&& sudo -n chmod -R go-rwx /);
-  srcMatch(lines[1]!, /sudo -n tar -C \S+\/data --exclude=\.\/gamedata --exclude=\.\/backups -czf \S+\/backups\/data-\S+\.tar\.gz \. && sudo -n test -s \S+ && sudo -n chmod 600 /);
+  srcMatch(lines[1]!, /sudo -n tar -C \S+\/data --exclude=\.\/gamedata --exclude=\.\/playorder --exclude=\.\/backups -czf \S+\/backups\/data-\S+\.tar\.gz \. && sudo -n test -s \S+ && sudo -n chmod 600 /);
   // Run the printed tarball command on the fake host: the dir appears mode 700, the tarball is
   // 600 and holds the owner-only files, and their modes are what they were.
   // (The fake sudo cannot read a whole tree as root, so the 000 stand-in for "not the ssh

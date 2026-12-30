@@ -11,6 +11,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
+import { MW } from './esmfacts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
@@ -49,6 +50,28 @@ test('s1711-s1716: the probes and lines they read exist in the sources', { skip 
   assert.match(page, /var __userRoot = '\/userdata';/);
   assert.match(lua, /\[mp\] default start released \(/);
   assert.match(lua, /\[mp\] placement done \(/);
+});
+
+test('s1716: the things of January only by name, each in a direction of its own, and they exist in the game', { skip }, async () => {
+  const s = await load(fileOf('s1716')), names = (o: Record<string, string>) => s.viewsOf(o).views.map((v: any) => v.name);
+  assert.deepEqual(names({}), s.VIEWS.map((v: any) => v.name), 'as before without S1716_VIEWS');
+  assert.deepEqual(names({ S1716_VIEWS: 'hopesfire,glass-armour' }), ['glass-armour', 'hopesfire']);
+  assert.deepEqual([s.viewsOf({}).mark, s.viewsOf({ S1716_QUERY: 'pbr=0' })].map((x) => x.query ? [x.query, x.mark] : x), ['', ['&tier=high&pbr=0', '-pbr0']]);
+  assert.throws(() => names({ S1716_VIEWS: 'nope' }), /is none of/);
+  assert.throws(() => s.viewsOf({ S1716_QUERY: 'pbr=0;x' }), /S1716_QUERY/);
+  const at = s.MORE.map((v: any) => v.at);
+  assert.ok(at.every((a: number, i: number) => i === 0 || a - at[i - 1] >= 50), 'what was placed stays, so no two in one direction');
+  assert.deepEqual(s.MORE.filter((v: any) => v.range > 500).map((v: any) => v.at), [240, 340], 'the two large ones do not stand in each other\'s picture');
+  const code = readFileSync(fileOf('s1716'), 'utf8');
+  assert.ok(code.includes('${taken} of ${plan.views.length} views taken'), 'the PASS line counts the pictures of this run');
+  assert.ok(code.includes("if (!taken) failures.push('no picture was taken')"), 'no picture is no PASS');
+  assert.deepEqual([s.viewsOf({}).asked, s.viewsOf({ S1716_VIEWS: 'hopesfire' }).asked], [false, true]);
+  assert.ok(code.includes('plan.asked ? failures.push('), 'a view asked for by name and skipped is no PASS');
+  if (!MW) return;
+  const { readRecords, zstr } = await load(join(ROOT, 'server', 'tools', 'esm-reader.mjs')), have = new Set<string>();
+  for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) if (existsSync(join(MW, f)))
+    for (const r of readRecords(join(MW, f))) if (/^(STAT|ACTI|ARMO|WEAP)$/.test(r.type)) have.add(zstr(r.subs.find((x: any) => x[0] === 'NAME')[1]).toLowerCase());
+  for (const v of s.MORE) if (!v.needs || existsSync(join(MW, v.needs))) assert.ok(have.has(v.place.toLowerCase()), `${v.place} is no record of the game`);
 });
 
 test('s1711: the page sends the fed objects.frag miss to WebGL2 and leaves the sky.frag one', { skip }, async () => {

@@ -44,4 +44,5 @@
 - **Played with the fix:** `s2240` on cafd3f71b, 24 December, 15:24 UTC, PASS: after B's login he stands there for both, one move record per friend, and his lines go on to `BM_SkaalAttack` 100 and
   `BM_Ceremony1` 20 (`rc-cafd3f71/z0korst3-on.out` 166 to 179). New characters only: the healing of old records did not run in it and is proven by tests alone.
 - **Looked for in the live data,** 24 December, 21:15 UTC, on a copy, read only: none of the 54 characters has such a record, for any of the ten people on the list.
+- **From a review, on ot3-january (not run yet):** should the healing itself fail on a record, that is logged (`phase.moves_refile_failed`), the login goes on and the next one tries again.
 - **Needs:** a server (peer image) rebuild; no new table.

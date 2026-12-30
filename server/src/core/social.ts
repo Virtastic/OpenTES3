@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { MENTOR_MIN_LEVEL, NOVICE_MAX_LEVEL, noviceEligible, sanitizeChatText, serverLine } from './chat';
 import { isChargenCell, parseExterior, cellsVisible } from './movement';
 import { guardedTimeout } from './beat';
+import { AskPatience } from './askpatience';
 
 interface SocialTuning {
   requestTtlMs: number;
@@ -160,6 +161,8 @@ export const RIDE_LOOK_MS = 8_000;
 export const FOLLOW_TTL_MS = 60_000;
 /** OT3-579: a PartyTravel is believed only this soon after the leader's accepted cell change. */
 export const PARTY_TRAVEL_WINDOW_MS = 15_000;
+/** Finding 2400: ...but it waits its turn in the page's outbox, up to 600 events at 20 a second: after the move, and after a join. */
+export const PARTY_TRAVEL_TOLD_MS = 30_000;
 /** Finding 2000: how long after the move a trip may still be told, by a session that has just come back. */
 export const TRIP_RETOLD_MS = 120_000;
 const besidePort = (cell: string, from: string): boolean => cell === from
@@ -204,6 +207,8 @@ interface SocialDeps {
   partyJoined?(acct: AccountKey, leader: AccountKey): void;
   // OT3-114: the character's current/base health, magicka and fatigue, for the party frame.
   busyOf?(player: Player): boolean; // OT3-105
+  /** Finding 2862: `player` has just blocked `other`, who is here: a duel or a trade between them ends. */
+  blockedNow?(player: Player, acct: AccountKey, other?: Player): void;
   vitalsOf?(player: Player): { hp: [number, number]; mp: [number, number]; ft: [number, number] } | undefined;
   /** OT3-450: [social] inspect -- who may inspect a character. Absent = 'party'. */
   inspect?: InspectMode;
@@ -224,6 +229,8 @@ interface SocialDeps {
   /** OT3-450: take `gold` from this player's pack on the server (Trades.charge): the group
    *  travel fare. false = they cannot cover it (nothing taken). Absent = the client pays (old). */
   chargeGold?(player: Player, gold: number, reason: string): boolean;
+  /** OT3-3807: a fare back into their pack: the ride it paid for was never made. false = not written, nothing given. */
+  refundGold?(player: Player, gold: number, reason: string): boolean;
   // A4/3.8: file a report into the moderation queue (the same store /report writes).
   /** OT3-650: the public-channel word filter (chat.ts makeChatFilter), applied to fellowship
    *  names: a name every member wears is as public as a world line. Absent = no filtering. */
@@ -358,6 +365,8 @@ export class Social {
   // OT3-278: invite/request spam. In memory per world process: a sender spread across worlds
   // gets a cap per world, which still bounds the toasts any one target sees per window.
   private readonly spamSent = new Map<string, number[]>();
+  /** Finding 2864: what `from` asked of `to` without a yes, over every kind of asking (as trades and duels, finding 1836). */
+  private readonly patience = new AskPatience();
   private spamRefused(kind: 'party' | 'friend' | 'fellowship', from: AccountKey, to: AccountKey): boolean {
     const t = this.tuning;
     const now = this.d.now();
@@ -373,13 +382,16 @@ export class Social {
     const target = recent(`${kind}|t|${to}`);
     const refuse = (pair.length > 0 && now - pair[pair.length - 1]! < (t.pairCooldownMs ?? 30_000))
       || sender.length >= (t.senderCap ?? 10)
-      || (!friends && target.length >= (kind === 'friend' ? t.friendTargetCap ?? 10 : t.targetCap ?? 6));
+      || (!friends && this.patience.spent(from, to, now))
+      || (!friends && pair.length === 0 && target.length >= (kind === 'friend' ? t.friendTargetCap ?? 10 : t.targetCap ?? 6));
     if (refuse) {
       log('info', 'social.spam_refused', { kind, from, to, sent: sender.length, received: target.length });
       return true;
     }
+    // How many DIFFERENT strangers may ask: one who asks again does not use up the others' places (finding 2864).
+    if (!friends && pair.length === 0) target.push(now);
+    if (!friends) this.patience.asked(from, to, now);
     pair.push(now); sender.push(now);
-    if (!friends) target.push(now);
     if (this.spamSent.size > 50_000) this.spamSent.clear(); // bounded; a clear only forgives
     return false;
   }
@@ -817,6 +829,7 @@ export class Social {
     this.sendFriendList(player);
     const other = this.onlinePlayer(target);
     if (other) this.sendFriendList(other);
+    this.d.blockedNow?.(player, target, other); // finding 2862; also when their line is down: a trade is held for them then
     return 'ok';
   }
 
@@ -852,9 +865,10 @@ export class Social {
   /** Finding 806: an offer to follow the leader (or a summon) lasts a minute here, but its card is on the page:
    *  a reload in that minute lost it, and the friend was left behind. */
   private offerAgain(player: Player): void {
-    const offer = this.follows.get(player.accountKey);
+    const offer = this.offerTo(player);
     if (!offer || offer.expires < this.d.now()
-        || !this.d.store.partyOf(player.accountKey)?.members.includes(offer.leader)) return;
+        || !this.d.store.partyOf(player.accountKey)?.members.includes(offer.leader)
+        || this.d.store.blockedEitherWay(player.accountKey, offer.leader)) return; // OT3-3807
     player.peer.sendEvent('PartyFollowPrompt', { leaderAcct: this.wireId(offer.leader),
       leaderName: this.nameOf(offer.leader), fare: offer.fare, ...(offer.summon ? { summon: true } : {}) });
   }
@@ -1061,6 +1075,17 @@ export class Social {
         this.reply(player, 'FriendAccept', r === 'ok', r);
         return true;
       }
+      // Finding 2839: a request or a "come to me" could be accepted, or its sender blocked, and nothing else; left alone
+      // it lay there for seven days. Its sender is not told: "no" is nobody's business but theirs.
+      case 'FriendDecline':
+      case 'InviteDecline': {
+        const who = str('acct');
+        if (name === 'FriendDecline') this.d.store.removeRequest(who, player.accountKey);
+        else this.d.store.removeInvite(who, player.accountKey);
+        this.sendFriendList(player); // the card goes, also one that had run out
+        this.reply(player, name, true, 'ok');
+        return true;
+      }
       case 'FriendRemove':
         this.removeFriend(player, str('acct'));
         this.reply(player, 'FriendRemove', true, 'ok');
@@ -1208,6 +1233,7 @@ export class Social {
         return true;
       }
       case 'PartyFollowDecline':
+        if (this.offerTo(player)?.ride) this.payBack(player); // OT3-3807
         this.follows.delete(player.accountKey);
         this.reply(player, 'PartyFollowDecline', true, this.wireId(str('acct')));
         return true;
@@ -1375,6 +1401,7 @@ export class Social {
     this.d.store.setLfg(me, false, now); // found one
     if (this.d.store.partyOf(fromAcct)!.members.length >= PARTY_MAX) this.d.store.setLfg(fromAcct, false, now);
     this.d.store.removePartyInvite(fromAcct, me);
+    this.patience.answered(me, fromAcct);
     this.pushParty(me);
     this.d.partyJoined?.(me, leader);
     return 'ok';
@@ -1498,9 +1525,11 @@ export class Social {
   // partyLeadGraceMs offline the lead passes to the longest-present ONLINE member (join
   // order); it does not come back on its own when they return (they ask for it). A synced
   // anchor who goes offline for as long is cleared, so the party shares the leader's world.
-  // The "since" is per world process: a restart restarts the grace, which only delays.
+  // The "since" is per world process: a restart restarts the grace, which only delays; so does a time as long
+  // as the grace in which nobody of the party is here (finding 2623).
   private readonly leadAway = new Map<number, number>(); // party id -> leader first seen offline
   private readonly anchorAway = new Map<number, number>(); // party id -> anchor first seen offline
+  private readonly nobodyHere = new Map<number, number>(); // of those two: party id -> since when none of its members is in the world
 
   /** Finding 1563: until when those who were playing as the last process stopped may still be loading their page (a release: a new engine).
    *  Their two minutes begin then: the lead went to whoever was back first, for good, and the party's world became another one. */
@@ -1514,6 +1543,10 @@ export class Social {
     const grace = this.tuning.partyLeadGraceMs;
     if (grace <= 0) return 0;
     const now = this.d.now();
+    // Finding 2623: a party that has all gone is not waiting for anybody. The time ran on from the evening before, and the friend who was on
+    // first the next day had the lead (or the Sync Up was gone) at the first pass, seconds before the other one was in. Not at once: a friend
+    // whose page comes and goes would begin the time again each time, and never have the lead.
+    for (const [id, since] of this.nobodyHere) if (now - since >= grace) for (const map of [this.leadAway, this.anchorAway, this.nobodyHere]) map.delete(id);
     const seen = new Set<number>();
     let changed = 0;
     for (const p of this.d.roster.inWorld()) {
@@ -1521,6 +1554,7 @@ export class Social {
       const party = this.d.store.partyOf(p.accountKey);
       if (!party || seen.has(party.id)) continue;
       seen.add(party.id);
+      this.nobodyHere.delete(party.id);
       const online = (a: AccountKey): boolean => this.presenceOf(a).online;
       const away = (map: Map<number, number>, who: AccountKey): boolean => {
         if (online(who)) { map.delete(party.id); this.loading.delete(who); return false; }
@@ -1555,6 +1589,7 @@ export class Social {
       this.pushParty(next);
       changed++;
     }
+    for (const map of [this.leadAway, this.anchorAway]) for (const id of map.keys()) if (!seen.has(id) && !this.nobodyHere.has(id)) this.nobodyHere.set(id, now);
     return changed;
   }
 
@@ -1567,8 +1602,11 @@ export class Social {
    *  chargen cells with no party gets the finder pushed once, flagged as a nudge so the
    *  overlay opens it; it is the "you are free now, go find people" moment. */
   onCellChange(player: Player, from: string | undefined, to: string): void {
-    const ride = this.rides.get(player.accountKey); // finding 1885: they arrived
-    if (ride && ride.charId === player.charId && this.rodeTo(ride.dest.cellKey, to)) this.rides.delete(player.accountKey);
+    const ride = this.rides.get(player.charId); // finding 1885: they arrived
+    if (ride && this.rodeTo(ride.dest.cellKey, to)) {
+      if (this.offerTo(player)?.ride) this.payBack(player); // OT3-3807: by other means, the lost ride still on the card
+      else this.rode(player);
+    }
     // OT3-667: the travel a PartyTravel announced a frame early has now really happened (see
     // partyTravel): the accepted change out of the cell it named, soon enough after the claim.
     if (from !== undefined && !player.system) {
@@ -1669,12 +1707,15 @@ export class Social {
   }
 
   // ------------------------------------------------------------ group travel (OT3-79)
-  /** `dest`: where the leader's trip set them down (finding 151); absent for a summon. */
+  /** `dest`: where the leader's trip set them down (finding 151); absent for a summon. `ride` (OT3-3807): a lost ride
+   *  offered again (`rides`), and the character it belongs to: the other characters of the account are not asked. */
   private follows = new Map<AccountKey, { leader: AccountKey; fare: number; expires: number; summon?: true; hours?: number;
-    dest?: { cellKey: string; x: number; y: number; z: number } }>();
-  /** Finding 1885: rides said yes to (and paid) whose arrival has not been seen. The page is told once where to go: on
-   *  a line that dies there it never hears it, and the fare is gone with the ride. */
-  private rides = new Map<AccountKey, { charId: string; leader: AccountKey; until: number; hours?: number;
+    dest?: { cellKey: string; x: number; y: number; z: number }; ride?: string }>();
+  /** Finding 1885: rides said yes to (and paid) whose arrival has not been seen, by character. The page is told once
+   *  where to go: on a line that dies there it never hears it, and the fare is gone with the ride. OT3-3807: `paid` is the
+   *  fare taken for it, which goes back when the ride ends without them (payBack); `lost`: the line went since the yes. */
+  // `owed`: the part of `paid` that was for the trip before, and could not be written back yet; `made`: they rode, only that is left.
+  private rides = new Map<string, { leader: AccountKey; until: number; paid: number; owed?: number; made?: true; hours?: number; lost?: true;
     dest: { cellKey: string; x: number; y: number; z: number } }>();
   /** Finding 2000: the cell each account's character last left, kept over a dropped line (Player is new then). */
   private readonly lastLeft = new Map<AccountKey, { charId: string; from: string; at: number }>();
@@ -1685,28 +1726,67 @@ export class Social {
     return cellKey !== undefined && (cellKey.toLowerCase() === dest.toLowerCase() || cellsVisible(cellKey, dest));
   }
 
+  /** The offer that waits for this very character. */
+  private offerTo(player: Player) {
+    const offer = this.follows.get(player.accountKey);
+    return offer?.ride !== undefined && offer.ride !== player.charId ? undefined : offer;
+  }
+
   /** Finding 1885: back on the line, and a moment later still not where the ride went: it is offered again, for
    *  nothing. Not made at once: a page that did ride says so in its first seconds (finding 1441). */
   private lookForRide(player: Player): void {
-    const acct = player.accountKey;
+    this.lookAgain(player.accountKey);
+    const ride = this.rides.get(player.charId);
+    if (!ride) return;
+    ride.lost = true;
+    this.lookAgain(player.accountKey, RIDE_LOOK_MS);
+  }
+
+  /** When to look at their lost ride next; without `ms`, not any more. */
+  private lookAgain(acct: AccountKey, ms?: number): void {
     clearTimeout(this.rideTimers.get(acct));
     this.rideTimers.delete(acct);
-    if (!this.rides.has(acct)) return;
-    const timer = guardedTimeout('ride_lost', () => {
-      this.rideTimers.delete(acct);
-      const ride = this.rides.get(acct), p = this.onlinePlayer(acct);
-      if (!ride || !p) return; // arrived, or gone again: the next join looks
-      if (ride.until < this.d.now()) { this.rides.delete(acct); return; }
-      if (p.charId !== ride.charId || this.follows.has(acct)) return;
-      this.rides.delete(acct);
-      if (this.rodeTo(ride.dest.cellKey, p.cellKey)) return;
-      this.follows.set(acct, { leader: ride.leader, fare: 0, expires: this.d.now() + FOLLOW_TTL_MS, dest: ride.dest,
-        ...(ride.hours ? { hours: ride.hours } : {}) });
-      log('info', 'social.ride_again', { acct, cellKey: ride.dest.cellKey });
-      this.offerAgain(p);
-    }, RIDE_LOOK_MS);
+    if (ms === undefined) return;
+    const timer = guardedTimeout('ride_lost', () => { this.rideTimers.delete(acct); this.lostRide(acct); }, ms);
     timer.unref?.();
     this.rideTimers.set(acct, timer);
+  }
+
+  private lostRide(acct: AccountKey): void {
+    const p = this.onlinePlayer(acct), ride = p && this.rides.get(p.charId);
+    if (!p || !ride) return; // arrived, or gone again: the next join looks
+    const now = this.d.now(), offer = this.offerTo(p);
+    if (offer && offer.expires >= now) return this.lookAgain(acct, offer.expires - now + 1); // one card at a time
+    if (ride.made) return this.payBack(p);
+    if (this.rodeTo(ride.dest.cellKey, p.cellKey)) return this.rode(p);
+    // OT3-3807: nobody said yes to it, or it can be offered no more (too long ago, another party, a block): the fare goes back.
+    if (offer?.ride || ride.until < now || !this.d.store.partyOf(acct)?.members.includes(ride.leader)
+        || this.d.store.blockedEitherWay(acct, ride.leader)) return this.payBack(p);
+    this.follows.set(acct, { leader: ride.leader, fare: 0, expires: now + FOLLOW_TTL_MS, dest: ride.dest, ride: p.charId,
+      ...(ride.hours ? { hours: ride.hours } : {}) });
+    log('info', 'social.ride_again', { acct, cellKey: ride.dest.cellKey });
+    this.offerAgain(p);
+    this.lookAgain(acct, FOLLOW_TTL_MS + 1);
+  }
+
+  /** They are there: the ride is over, but not a fare still owed for the one before it (OT3-3807). */
+  private rode(player: Player): void {
+    const ride = this.rides.get(player.charId);
+    if (!ride?.owed) { this.rides.delete(player.charId); return; }
+    ride.made = true;
+    ride.paid = ride.owed;
+    this.payBack(player);
+  }
+
+  /** OT3-3807: a ride that was paid for and never made is over, and the fare is theirs again, once: it goes with the ride.
+   *  What could not be written now is still on record for the next time they are back. */
+  private payBack(player: Player): void {
+    const ride = this.rides.get(player.charId);
+    if (this.offerTo(player)?.ride) this.follows.delete(player.accountKey);
+    this.lookAgain(player.accountKey);
+    if (!ride || (ride.paid > 0 && this.d.refundGold?.(player, ride.paid, 'fare') === false)) return;
+    this.rides.delete(player.charId);
+    if (ride.paid > 0) log('info', 'social.fare_back', { acct: player.accountKey, gold: ride.paid });
   }
   private readonly lastSummonAt = new Map<AccountKey, number>();
 
@@ -1724,9 +1804,9 @@ export class Social {
     // Finding 2000: a trip told again after a dead line. This session never left `from`, the one before it did.
     const last = this.lastLeft.get(me), back = player.replayFrom ?? player.joinedWorldAt;
     const before = left === undefined && last !== undefined && last.charId === player.charId && last.from.toLowerCase() === from.toLowerCase()
-      && back !== undefined && Math.abs(now - back) <= PARTY_TRAVEL_WINDOW_MS && now - last.at <= TRIP_RETOLD_MS;
+      && back !== undefined && Math.abs(now - back) <= PARTY_TRAVEL_TOLD_MS && now - last.at <= TRIP_RETOLD_MS;
     if (!before && (player.prevCellKey?.toLowerCase() !== from.toLowerCase() || left === undefined
-        || now - left > PARTY_TRAVEL_WINDOW_MS)) {
+        || now - left > PARTY_TRAVEL_TOLD_MS)) {
       // OT3-667: THE ENGINE'S TRAVEL SAYS IT FIRST. The Travel window moves the player during the
       // input update; player.lua's onFrame runs before the engine refreshes the player's cell
       // for Lua, so its first report is a same-cell jump (the old cell key, the new position),
@@ -1758,7 +1838,7 @@ export class Social {
       if (m === me) continue;
       const p = this.onlinePlayer(m);
       const there = p?.cellKey;
-      if (!p || !there) continue;
+      if (!p || !there || this.d.store.blockedEitherWay(me, m)) continue; // finding 2862
       const offer = { leader: me, fare, expires, ...(hours > 0 ? { hours } : {}), ...(dest ? { dest } : {}) };
       this.lateRides.delete(m);
       if (!besidePort(there, from)) { this.lateRides.set(m, { from, offer }); continue; }
@@ -1789,14 +1869,16 @@ export class Social {
    *  itself before) and `paid`, the amount already taken, for the notice. */
   partyFollow(player: Player, leaderAcct: AccountKey): SocialFailure | 'ok' {
     const me = player.accountKey;
-    const offer = this.follows.get(me);
+    const offer = this.offerTo(player);
     if (!offer || offer.leader !== leaderAcct || offer.expires < this.d.now()) return 'no_request';
     // OT3-1063 finding 461: AN OFFER IS USED UP BY THE RIDE, not by a refusal that passes. A yes said in the
     // middle of a talk or a fight, or a few coins short, used to spend it, and nothing offered the trip again.
     // Those refusals (below) keep it for the rest of its minute; every other answer ends it here.
     this.follows.delete(me);
     const later = (why: SocialFailure): SocialFailure => { this.follows.set(me, offer); return why; };
-    if (!this.d.store.partyOf(me)?.members.includes(leaderAcct)) return 'not_in_party';
+    const over = (why: SocialFailure): SocialFailure => { if (offer.ride) this.payBack(player); return why; }; // OT3-3807
+    if (!this.d.store.partyOf(me)?.members.includes(leaderAcct)) return over('not_in_party');
+    if (this.d.store.blockedEitherWay(me, leaderAcct)) return over('no_request'); // finding 2862: blocked since the offer: it is gone
     // Finding 1884: a leader whose line dropped at the far end (the load there) has still travelled: the trip's
     // landing is on record, and a ticket of one's own does not ask who else is there. A summon needs its summoner.
     const online = this.onlinePlayer(leaderAcct);
@@ -1818,15 +1900,22 @@ export class Social {
     const land = moved ? offer.dest! : { cellKey: leader!.cellKey, x: leader!.pose.x, y: leader!.pose.y, z: leader!.pose.z };
     const why = (moved ? undefined : this.summonBlocked(leader!.p)) ?? this.summonBlocked(player);
     if (why) return later(why);
-    if (this.summonDenied(land.cellKey) || this.d.questHeld?.(player)) return 'no_teleport';
+    if (this.summonDenied(land.cellKey) || this.d.questHeld?.(player)) return over('no_teleport');
+    const had = this.rides.get(player.charId);
+    if (had?.lost && !offer.ride) this.payBack(player); // OT3-3807: another trip instead of the one that was lost
     let fare = offer.fare, paid = 0;
     if (fare > 0 && this.d.chargeGold) {
       if (!this.d.chargeGold(player, fare, offer.summon ? 'summon_fare' : 'party_fare')) return later('cannot_afford');
       paid = fare; fare = 0;
     }
+    if (had && !had.lost && !offer.ride) this.payBack(player); // OT3-3807: said yes to the next trip before the first was made
+    const owed = offer.ride ? 0 : this.rides.get(player.charId)?.paid ?? 0; // a fare that could not be written back now
+    this.lookAgain(me);
     // Finding 1885: kept until they are seen to arrive (onCellChange). A free summon is asked for again instead.
-    if (offer.dest || paid > 0) {
-      this.rides.set(me, { charId: player.charId, leader: leaderAcct, until: this.d.now() + RIDE_KEPT_MS, dest: land,
+    // Nor one that ends where they stand: no arrival would ever be seen.
+    if ((offer.dest || paid > 0) && !this.rodeTo(land.cellKey, player.cellKey)) {
+      this.rides.set(player.charId, { leader: leaderAcct, until: this.d.now() + RIDE_KEPT_MS, dest: land, paid: offer.ride ? had?.paid ?? 0 : paid + owed,
+        ...((offer.ride ? had?.owed : owed) ? { owed: offer.ride ? had?.owed : owed } : {}),
         ...(offer.hours && !offer.summon ? { hours: offer.hours } : {}) });
     }
     // The teleport this asks for is explained (#361), only as a landing on that spot.
@@ -1972,6 +2061,7 @@ export class Social {
     if (f.members.length >= FELLOWSHIP_MAX) return 'fellowship_full';
     this.d.store.addFellowshipMember(id, me, now);
     this.d.store.removeFellowshipInvite(id, me);
+    this.patience.answered(me, inv.from);
     log('info', 'social.fellowship_joined', { id, account: me });
     this.pushFellowship(me);
     return 'ok';
@@ -2107,8 +2197,14 @@ export class Social {
       for (const m of party.members) {
         const to = this.onlinePlayer(m);
         if (!to) continue;
-        const own = this.wireId(m);
-        to.peer.sendEvent('PartyUpdate', { id: party.id, members: rows.filter((r) => r.acct !== own) as unknown as never });
+        // Finding 2862: a block holds in a party too: name and health stay, the place does not.
+        const mine = rows.flatMap((r, i) => {
+          if (party.members[i] === m) return [];
+          if (!this.d.store.blockedEitherWay(m, party.members[i]!)) return [r];
+          const { cell: _c, x: _x, y: _y, z: _z, ...rest } = r;
+          return [rest];
+        });
+        to.peer.sendEvent('PartyUpdate', { id: party.id, members: mine as unknown as never });
       }
     }
   }

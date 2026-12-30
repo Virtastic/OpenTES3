@@ -23,7 +23,7 @@ function page(cssW: number, cssH: number, dpr: number) {
   const canvas = { width: Math.round(cssW * dpr), height: Math.round(cssH * dpr) };
   w.__guiScale = canvas.width / cssW;
   w.Module = { __omwRuntimeUp: true, __omwRunning: true, _omw_set_resolution: (x: number, y: number) => { sent.push(`${x}x${y}`); canvas.width = x; canvas.height = y; } };
-  vm.runInNewContext(`${pageFn(html, 'omwRenderSize')}\n${pageFn(html, 'omwCanvasSnap')}\n${html.slice(a, b)}`,
+  vm.runInNewContext(`${pageFn(html, 'omwRenderSize')}\n${pageFn(html, 'omwScreenBox')}\n${pageFn(html, 'omwGuiScale')}\n${pageFn(html, 'omwCanvasSnap')}\n${html.slice(a, b)}`,
     { window: w, canvas, Module: w.Module, append: () => {}, clearTimeout: () => {}, setTimeout: (f: () => void) => { f(); return 1; } });
   return { sent, w, to: (x: number, y: number, r: number) => { w.innerWidth = x; w.innerHeight = y; w.devicePixelRatio = r; onResize(); return sent.splice(0); } };
 }

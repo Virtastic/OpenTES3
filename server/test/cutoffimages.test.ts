@@ -80,6 +80,6 @@ test('engine: a cut-off file gets its stand-in, the frame fills it, and it never
   // The relief of a texture is made from its picture and kept for the session: never from the purple one, and never by a
   // read the game would wait for.
   srcMatch(read('apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /if \(imageManager->isCutOff\(path\)\)\s*return nullptr;\s*[^;]*getImage\(path\);\s*return imageManager->isCutOff\(path\) \? nullptr : image;/);
-  srcMatch(read('components', 'resource', 'generatedmaps.cpp'), /mLoadDiffuse\([^;]*;\s*if \(!image\)[^\n]*\n\s*return false;/);
+  srcMatch(read('components', 'resource', 'generatedmaps.cpp'), /mLoadDiffuse\([^;]*;\s*if \(!image\)[^\n]*\n\s*return std::nullopt;/);
   srcMatch(read('components', 'resource', 'scenemanager.cpp'), /if \(mTextureAtlas && canOptimize\(path\.value\(\)\) && transientLoadFailures\(\) == failures\)/);
 });

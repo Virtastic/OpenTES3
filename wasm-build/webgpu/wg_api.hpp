@@ -65,6 +65,8 @@ namespace omw::wg::post
 
     void destroyPostTargets(PostTargets& t);
     bool createPostTargets(PostTargets& t, int w, int h, const MsaaPlan& plan, WGPUTextureFormat colourFormat);
+    // OT3-3639: a ping-pong texture, when a pass first draws into it.
+    void createPingPong(PostTargets& t, int i);
     std::size_t sceneAttachments(const PostTargets& t, const ScenePassOps& ops, const float clearRGBA[4], float depthClear,
         WGPURenderPassColorAttachment colour[2], WGPURenderPassDepthStencilAttachment& depth, WGPUTextureView views[5]);
     void releaseViews(WGPUTextureView views[5]);

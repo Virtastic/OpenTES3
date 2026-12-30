@@ -78,6 +78,13 @@ namespace MWWorld
 
         void setWorkQueue(osg::ref_ptr<SceneUtil::WorkQueue> workQueue);
 
+#ifdef __EMSCRIPTEN__
+        /// OT3-1679: whether preload() leaves its work to stepModels(), a few models a frame.
+        static bool modelsInSteps();
+        /// This frame's share of the cells asked for at `timestamp`.
+        void stepModels(double timestamp);
+#endif
+
         void setTerrainPreloadPositions(std::span<const PositionCellGrid> positions);
 
         void syncTerrainLoad(Loading::Listener& listener);

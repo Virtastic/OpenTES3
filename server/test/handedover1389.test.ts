@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MW } from './esmfacts';
 import { tmpDataDir } from './helpers';
-import { groupWorld, until, eventsOf, type Friend, type GroupWorld } from './partygroup';
+import { GROUP_CELL, contentRef, groupWorld, settle, until, eventsOf, type Friend, type GroupWorld } from './partygroup';
 // @ts-expect-error -- an untyped .mjs tool
 import { handOversOf } from '../tools/dialogue-fights.mjs';
 
@@ -36,7 +36,7 @@ async function kill(w: GroupWorld, f: Friend) {
   w.blow(f, 50, WHO);
   await until(() => w.server.forks.all().length === 1, 'the fight');
   w.copyDies(w.server.forks.all()[0]!.phase, 50, f, WHO);
-  await until(() => (doc(w, f).questLoot ?? []).some((k) => k.endsWith(`|${GEM}`)), 'the body is dealt with');
+  await until(() => (doc(w, f).questLoot ?? []).some((k) => k.startsWith(`${GROUP_CELL}|`) && k.endsWith(`|${GEM}`)), 'the body is dealt with');
   await new Promise((r) => setTimeout(r, 200)); // what was sent has come
 }
 
@@ -101,6 +101,81 @@ test('1389: a line that can take it back, or a pair with no stage: what the pack
   await until(() => doc(w, a).inventory?.length === 1, 'given back');
   await kill(w, a);
   await until(() => paid(a) === 1, 'it was on his body');
+});
+
+// The second part: a stage that is written without the item too, or a thing that can go back, says nothing. The line's own report does.
+const REFS = { [GROUP_CELL]: { 'c:50:0': { id: WHO } } }; // in the tables' own order of the files: c:50:1 here
+async function talking(t: test.TestContext) {
+  const w = await groupWorld(t, {}, REFS, { ...tables, 'content-table.json': { ...tables['content-table.json'], handsOver: { [WHO]: { [GEM]: [] } } } });
+  const a = await w.join('Avis');
+  pack(a, 0);
+  await until(() => doc(w, a).inventory?.length === 1, 'the pack');
+  const talk = async (want: boolean): Promise<void> => {
+    a.c.sendEvent('DialogueLock', { ref: contentRef(50), cellKey: GROUP_CELL, want });
+    await until(() => w.server.quests.isDialogueHolder('c:50:1', a.id) || !want, 'they talk');
+  };
+  const line = async (): Promise<void> => {
+    await talk(true);
+    a.c.sendEvent('PlayerItemAcquired', { id: GEM, n: 1, script: true });
+    pack(a, 1);
+    await until(() => doc(w, a).inventory?.length === 2, 'the gem is declared');
+  };
+  return { w, a, talk, line };
+}
+const noted = (w: GroupWorld, f: Friend): boolean => (doc(w, f).questLoot ?? []).includes(`talk|${WHO}|${GEM}`);
+
+test('1389: a line gave it, and it was sold elsewhere: none from the body', async (t) => {
+  const { w, a, talk, line } = await talking(t);
+  await line();
+  assert.equal(noted(w, a), true);
+  a.me.lastTalkKey = 'c:51:1'; // with somebody else now
+  pack(a, 0);
+  await until(() => doc(w, a).inventory?.length === 1, 'sold');
+  assert.equal(noted(w, a), true);
+  await talk(false);
+  await kill(w, a);
+  assert.equal(paid(a), 0);
+});
+
+test('1389: a line gave it, and they gave it back to him: it is on his body', async (t) => {
+  const { w, a, talk, line } = await talking(t);
+  await line();
+  pack(a, 0);
+  await until(() => doc(w, a).inventory?.length === 1, 'given back');
+  assert.equal(noted(w, a), false);
+  await talk(false);
+  await kill(w, a);
+  await until(() => paid(a) === 1, 'it was on his body');
+});
+
+test('1389: a report from no talk, or from a talk with somebody else, is no note', async (t) => {
+  const { w, a, talk } = await talking(t);
+  a.c.sendEvent('PlayerItemAcquired', { id: GEM, n: 1, script: true });
+  pack(a, 1);
+  await until(() => doc(w, a).inventory?.length === 2, 'the gem is declared');
+  assert.equal(noted(w, a), false);
+  await talk(true);
+  pack(a, 0);
+  await until(() => doc(w, a).inventory?.length === 1, 'gone');
+  assert.equal(noted(w, a), false);
+});
+
+test('1389: a body that lies there for everybody: not for who had it in talk, but for the friend beside them', async (t) => {
+  const w = await groupWorld(t, {}, undefined, { ...tables, 'story-kills.json': { [WHO]: [{ quest: 'retribution', index: 100 }] } }); // a death that counts for its killers
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  pack(b, 0); stage(a, 30); stage(a, 50); pack(a, 0);
+  await until(() => doc(w, a).journal?.['retribution'] === 50 && doc(w, b).inventory?.length === 1, 'the talk');
+  w.peer.sendEvent('ActorDeath', { ref: contentRef(50), cellKey: GROUP_CELL, epoch: w.epoch, deathNo: 1, killedRecordId: WHO, hitters: [a.id, b.id], x: 4100, y: 4096, z: 0, rotZ: 0 });
+  w.peer.sendEvent('ContainerOpen', { ref: contentRef(50), cellKey: GROUP_CELL, contents: [{ id: GEM, n: 1 }, { id: GOLD, n: 5 }] });
+  await settle(300);
+  const open = async (f: Friend): Promise<string[]> => {
+    const n = eventsOf(f.c, 'ContainerState').length;
+    f.c.sendEvent('ContainerOpen', { ref: contentRef(50), cellKey: GROUP_CELL, contents: [] });
+    await until(() => eventsOf(f.c, 'ContainerState').length > n, 'the body is open');
+    return (eventsOf(f.c, 'ContainerState').at(-1)!['items'] as { id: string }[]).map((i) => i.id).sort();
+  };
+  assert.deepEqual(await open(a), [GOLD]);
+  assert.deepEqual(await open(b), [GOLD, GEM].sort());
 });
 
 test('1389: the lines: taken from the speaker and given to the player, with the stages they write', () => {

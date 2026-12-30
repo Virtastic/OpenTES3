@@ -18,7 +18,8 @@
 - **Not stored, on purpose:** what came out of a chest, off the ground or from a merchant. The source never heard of the take
   and still has the item, so storing it would make two.
 - **Left:** a page closed within a quarter of a second of the line, before the pack was looked at, still loses the item.
-- **Left, second:** the reloaded page is right, the server's record follows late. The reward is not lost. The mend is in the client's Lua,
-  for January.
+- **Second part (OT3-2292, on ot3-january):** the reloaded page was right, the server's record followed late. The reward was not lost. The page now tells its pack right after the restore
+  (`global.lua` `restoreTick`, `packAhead`; `identity.lua` `applyPhase2`).
 - **Proof:** Lua runner: 9 checks failed before, 5559 pass after. Engine rebake. In a browser: s2036 on 65b8c54f, the page right after the
-  reload, the server's record not (above), so its check 1159 is red, twice (06:09 and 11:11 UTC). OT3-2292.
+  reload, the server's record not (above), so its check 1159 is red, twice (06:09 and 11:11 UTC). OT3-2292. The second part: six checks in the Lua runner, and s2036 has to turn green after an
+  engine bake.

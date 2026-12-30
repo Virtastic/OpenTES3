@@ -342,14 +342,14 @@ end
 -- a lesson, a paid trip and a sentence are such hours as well (finding 1701).
 -- NOT CLAIMED, because the avatar does it too (it wears the same items and runs a mirrored copy
 -- of every Fortify/Drain): a move of the stat's MODIFIER (Fortify/Drain Health or Magicka, cast
--- or worn -- a Fortify Health potion healed its magnitude for free), and what worn constant-effect
--- Restore Health/Magicka regenerates (restoreId; it ran at twice the rate).
+-- or worn -- a Fortify Health potion healed its magnitude for free), and what a worn constant effect
+-- or an ability (the werewolf's regeneration) restores (restoreId; it ran at twice the rate).
 local tracked = {
     hp = { stat = 'health', gainsOnly = true, restoreId = 'restorehealth' },
     mp = { stat = 'magicka', gainsOnly = false, restoreId = 'restoremagicka' },
     ft = { stat = 'fatigue', gainsOnly = true, restOnly = true },
 }
--- Per second, what worn constant-effect Restore Health/Magicka gives us, by effect id. Re-read
+-- Per second, what Restore Health/Magicka worn as a constant effect or held as an ability gives us, by effect id. Re-read
 -- every 0.5 s of game time: equipping is rare, and activeSpells is not free to walk per frame.
 local equipRestore = { at = -1, rate = {} }
 function identity._equipRestore() return equipRestore end -- test handle
@@ -359,7 +359,7 @@ local function equipRestoreRate(simNow)
     local rate = {}
     pcall(function()
         for _, sp in pairs(Actor.activeSpells(self)) do
-            if sp.fromEquipment then
+            if sp.fromEquipment or sp.temporary == false then -- (finding 2930: only what is temporary is claimed)
                 for _, e in ipairs(sp.effects or {}) do
                     if (e.id == 'restorehealth' or e.id == 'restoremagicka') and type(e.magnitudeThisFrame) == 'number' then
                         rate[e.id] = (rate[e.id] or 0) + e.magnitudeThisFrame
@@ -499,6 +499,45 @@ function identity.dropScriptLoss()
     scriptShown.hp, scriptShown.ft = 0, 0
     scriptInflight.hp, scriptInflight.ft = {}, {}
 end
+-- Finding 2601: WHAT WE DID TO OUR BARS ON A LINE THAT WAS ALREADY DEAD. A claim has no answer, so each one that changes a bar gets a
+-- number, and its changes are kept for SAID_KEEP_S (longer than the line takes to be found dead and the server to save). The next
+-- welcome's record says which number was the last one heard: what stands above it goes out once more, added up, through the outbox.
+-- `life`: how often the server had stood us up. A death or a stand-up ends what the body before it still had to say.
+identity.said = { n = 0, life = 0, list = {} }
+local SAID_KEEP_S = 90 -- the server's sweep is 45 s, a dead line is noticed after 12
+function identity.noteClaim(deltas)
+    local said, e, any, now = identity.said, {}, false, core.getRealTime()
+    for k in pairs(tracked) do
+        local d = deltas[k]
+        if type(d) == 'number' and math.abs(d) > 0.05 then e[k], any = d, true end
+    end
+    if not any then return nil end
+    said.n = said.n + 1
+    e.n, e.at = said.n, now
+    said.list[#said.list + 1] = e
+    while now - said.list[1].at > SAID_KEEP_S do table.remove(said.list, 1) end
+    return said.n
+end
+function identity.newLife(life)
+    identity.said.list = {}
+    if type(life) == 'number' then identity.said.life = life end
+end
+-- What the server never heard, once: the body of PlayerBarsOwed, or nil. Not from a page that is not this character's own engine, not
+-- from another life, and not when the body changed its form on the way (finding 2531: those bars are of another size).
+function identity.barsOwed(record)
+    local said, told = identity.said, record.barClaims
+    local list, life = said.list, said.life
+    said.list = {}
+    if type(told) ~= 'table' or type(told.heard) ~= 'number' then return nil end -- an older server
+    said.n, said.life = told.heard, tonumber(told.life) or 0
+    if not record.sameEngine or record._form or life ~= said.life then return nil end
+    local out, any = { life = life }, false
+    for _, e in ipairs(list) do
+        if e.n > told.heard then for k in pairs(tracked) do if e[k] then out[k] = (out[k] or 0) + e[k] end end end
+    end
+    for k in pairs(tracked) do if out[k] and math.abs(out[k]) > 0.5 then any = true end end
+    return any and out or nil
+end
 local PEER_RULES_S = 5 -- server/src/core/players.ts INPUT_DRIVING_MS, the same predicate
 local BASE_RECLAIM_S, BASE_RECLAIM_MAX = 11, 3 -- past playerstate.ts BASE_STEP_WINDOW_MS (10 s)
 local trackLocalChange -- defined below; the report handler needs it first
@@ -544,7 +583,7 @@ function identity.shownBar(k, report, localNow, now)
     local moved = (t.peer or report) - (t.before or t.peer or report)
     local held, fell = t.delta, k == 'hp' and moved < 0
     while own[1] and now - own[1].at > OWN_HOLD_S do table.remove(own, 1) end
-    while own[1] and moved * own[1].n > 0 do
+    while own[1] and math.abs(moved) >= 0.05 and moved * own[1].n > 0 do -- (finding 2930: what a sum of tenths leaves is no move)
         local take = math.min(math.abs(moved), math.abs(own[1].n)) * (moved > 0 and 1 or -1)
         own[1].n, moved = own[1].n - take, moved - take
         if math.abs(own[1].n) >= 0.6 and not (k == 'hp' and moved >= 0 and take > 0) then break end -- the server's rounding is no rest
@@ -587,6 +626,21 @@ function identity.bankGain(gains)
         end
     end
 end
+-- Finding 2930: WHAT IS TOO LITTLE TO SAY YET STAYS OWED. A claim is half a point or more, looked at four times a second, and
+-- less was thrown away: a Bargain Restore Health gives one point a second, a quarter at each look, so none of it was ever said
+-- and the next report took it back off the bar. Now it adds up, and a rest of it (the end of a potion) is said a second later.
+local OWED_MOST_S = 1
+local function sayNow(t, now)
+    if math.abs(t.delta) < 0.06 then t.owedAt = nil return false end -- what rounding to tenths leaves is not said for ever
+    t.owedAt = t.owedAt or now
+    return math.abs(t.delta) > 0.5 or now - t.owedAt >= OWED_MOST_S
+end
+-- The change to say, in tenths; what the tenth leaves over stays owed.
+local function takeOwed(t)
+    local d = math.floor(t.delta * 10 + 0.5) / 10
+    t.delta, t.owedAt = t.delta - d, nil
+    return d
+end
 trackLocalChange = function()
     local simNow = (core.getSimulationTime or core.getRealTime)()
     local resting = false
@@ -621,7 +675,16 @@ trackLocalChange = function()
             local d = cur - due
             if t.restoreId and t.at then
                 local r = equipRestoreRate(simNow)[t.restoreId]
-                if r and r > 0 then d = d - r * math.max(0, simNow - t.at) end
+                if r and r > 0 then
+                    local raw = d
+                    d = d - r * math.max(0, simNow - t.at)
+                    -- Finding 2930: a bar that did not fall has lost nothing: it is full, or this frame was longer than the
+                    -- one the engine healed for. That is taken off what is owed, or the frames' unevenness alone adds up.
+                    if raw >= 0 and d < 0 then
+                        if t.delta > 0 then t.delta = math.max(0, t.delta + d) end
+                        d = 0
+                    end
+                end
             end
             if d > 0 or not t.gainsOnly then t.delta = t.delta + d end
             if resting and d > 0 and t == tracked.hp then restHeal.n, restHeal.at = restHeal.n + d, core.getRealTime() end
@@ -1257,12 +1320,18 @@ local function oneShot(name, body)
 end
 local talkedTo = {} -- obj.id -> true (own doc's set; the record seeds it)
 local usedBooks = {} -- book record id -> true, already on the server's doc
+-- Finding 2272: obj.id -> true: the server refused their line as said too early, so it was no first talk. The engine's flag goes
+-- when we stand near them (now, or when we meet them again); kept over a dropped line, as the engine keeps the flag.
+identity.notCounted = {}
 local function talkedToTick()
     local fresh = {}
     for _, obj in ipairs(require('openmw.nearby').actors) do
         if obj.contentFile and obj.id ~= self.id then
             local ok, said = pcall(mp.talkedTo, obj)
-            if ok and said and not talkedTo[obj.id] then
+            if ok and identity.notCounted[obj.id] then
+                -- The flag goes a moment after we ask: until it is seen gone, "talked to" is still the refused talk.
+                if said then pcall(mp.setTalkedTo, obj, false) else identity.notCounted[obj.id] = nil end
+            elseif ok and said and not talkedTo[obj.id] then
                 talkedTo[obj.id] = true
                 fresh[#fresh + 1] = { ref = obj }
             elseif ok and not said and talkedTo[obj.id] then
@@ -1388,7 +1457,13 @@ end
 function identity.applyTalkedTo(list)
     for _, e in ipairs(type(list) == 'table' and list or {}) do
         local okId, id = pcall(function() return e.ref and e.ref.id end)
-        if okId and id then talkedTo[id] = true end
+        if okId and id then talkedTo[id], identity.notCounted[id] = true, nil end
+    end
+end
+function identity.talkNotCounted(list)
+    for _, e in ipairs(type(list) == 'table' and list or {}) do
+        local okId, id = pcall(function() return e.ref and e.ref.id end)
+        if okId and id then talkedTo[id], identity.notCounted[id] = nil, true end
     end
 end
 
@@ -1438,6 +1513,15 @@ function identity.tick(now)
                 print(string.format('[mp] appearance: the welcome\'s record was not applied in %s s; sending the look as it is', tostring(APPEARANCE_HOLD_S)))
             end
         end
+        -- Finding 2532: a change of form and its health maximum (identity.dynamic, below) go out in one frame. The look has a beat of
+        -- a second: a page closed in between left one without the other, and the next login halved or doubled the health.
+        if now >= nextAt.dynamic then
+            local okW, wolf = pcall(NPC.isWerewolf, self)
+            if okW then
+                if identity.form ~= nil and identity.form ~= wolf then nextAt.appearance = 0 end
+                identity.form = wolf
+            end
+        end
         local app = diffSend('appearance', 'PlayerAppearance', snapAppearance, now)
         if app then
             -- A NEW LOOK REBUILDS THE AVATAR (global.lua MP_PlayerAppearance: destroy-and-respawn
@@ -1477,6 +1561,7 @@ function identity.tick(now)
         if dead and not wasDead then
             -- Death edge: dynamic snapshot NOW (hp 0) + PlayerDeath, ahead of any timer.
             last.dynamic = fingerprint(snapDynamic())
+            identity.newLife() -- finding 2601: what the living one had still to say
             mp.sendEvent('PlayerStatsDynamic', snapDynamic())
             deathN = deathN + 1
             oneShot('PlayerDeath', { n = deathN })
@@ -1511,6 +1596,12 @@ function identity.tick(now)
             nextAt.dynamic = now + INTERVALS.dynamic
             local dyn = snapDynamic()
             mp.set('hp', tostring(dyn.hp.c)) -- mirror unconditionally (diff may be seeded)
+            -- Finding 2670: another health maximum is a level gained: the level and its attributes go in this frame too (below), not up to a
+            -- second later. A page closed in between came back with the health of the level and without the level.
+            if baselineReady and identity.maxSeen ~= dyn.hp.b then
+                if identity.maxSeen then nextAt.progression = 0 end
+                identity.maxSeen = dyn.hp.b
+            end
             if not baselineReady then
                 -- THE BOOT TEMPLATE'S BARS ARE NOBODY'S. Until the rejoin record lands (or chargen
                 -- ends) this engine is the raw template, and its maximums went out as the
@@ -1551,22 +1642,24 @@ function identity.tick(now)
                         baseMoved = true
                         t.baseClaimAt, t.baseRetries = now, (t.baseRetries or 0) + 1
                     end
-                    if t.peer ~= nil and (math.abs(t.delta) > 0.5 or baseMoved) then
+                    local say = sayNow(t, now) -- finding 2930
+                    if t.peer == nil then t.delta, t.owedAt = 0, nil
+                    elseif say or baseMoved then
                         -- THE GAIN RIDES ALONG AS `d` (backlog 461). `c` is `last report + gain`,
                         -- and the last report is stale for a round trip after every raise the
                         -- server applies: each claim in that window was BELOW the doc, ignored
                         -- as an echo, and its gain was zeroed here -- a 10x5 restore reached the
                         -- avatar as +6..+10 of 50 (s165). The server adds `d` to what it holds.
-                        claim[k] = { c = math.min(dyn[k].b, math.floor(math.max(0, t.peer + t.delta) + 0.5)), b = dyn[k].b,
-                            d = math.floor(t.delta * 10 + 0.5) / 10 }
+                        local c = math.min(dyn[k].b, math.floor(math.max(0, t.peer + t.delta) + 0.5))
+                        local d = takeOwed(t)
+                        claim[k] = { c = c, b = dyn[k].b, d = d }
                         any = true
-                        if math.abs(t.delta) > 0.5 then -- finding 1924: on its way
+                        if d ~= 0 then -- finding 1924: on its way
                             t.own = t.own or {}
-                            t.own[#t.own + 1] = { n = t.delta, at = core.getRealTime() }
+                            t.own[#t.own + 1] = { n = d, at = core.getRealTime() }
                         end
                     end
                     t.baseSaid = dyn[k].b
-                    t.delta = 0
                 end
                 if fall.owed > 0.5 or fall.kd then
                     -- `fall` is a LOSS: the server only ever subtracts it (and only under the WoW
@@ -1581,6 +1674,7 @@ function identity.tick(now)
                 fall.kd = false
                 if identity.claimScriptLoss(claim, function(k) return tracked[k].peer end, dyn, now) then any = true end -- OT3-622
                 if any then
+                    claim.n = identity.noteClaim({ hp = claim.hp and claim.hp.d, mp = claim.mp and claim.mp.d, ft = claim.ft and claim.ft.d })
                     mp.sendEvent('PlayerStatsDynamic', claim)
                     if claim.hp then mp.set('hpClaim', guard.int(claim.hp.c) .. '+' .. tostring(claim.hp.d)) end
                 end
@@ -1601,10 +1695,11 @@ function identity.tick(now)
                         dyn[k].d = math.floor(t.delta * 10 + 0.5) / 10
                         anyGain = true
                     end
-                    t.delta = 0
+                    t.delta, t.owedAt = 0, nil -- (less than that is in the bar this says)
                 end
                 if fp ~= last.dynamic or anyGain then
                     last.dynamic = fp
+                    dyn.n = identity.noteClaim({ hp = dyn.hp.d, mp = dyn.mp.d, ft = dyn.ft.d })
                     mp.sendEvent('PlayerStatsDynamic', dyn)
                     if dyn.hp.d then mp.set('hpClaim', guard.int(dyn.hp.c) .. '+' .. tostring(dyn.hp.d)) end
                 end
@@ -1677,7 +1772,17 @@ end
 -- things it is made of are compared first, stack by stack, without making anything. True: every stack reads as at the last
 -- look. `whole`: this look got through; `fp`: the text those readings gave (last.inventory at that time).
 identity.packSeen = { n = 0 }
+-- OT3-3590: one number for the whole pack (mp.packWatch): which stacks and how many of each, with `states` their
+-- condition, charge and soul too. nil: an engine without it, or no answer; then the pack itself is looked through.
+function identity.packStamp(states)
+    if not mp.packWatch then return nil end
+    local ok, stamp = pcall(mp.packWatch, self.object, states)
+    return ok and stamp or nil
+end
 function identity.packLook(seen)
+    local stamp = identity.packStamp(true)
+    if stamp and stamp == seen.stamp and seen.whole then return true end
+    seen.stamp = stamp
     local at, same = 0, true
     seen.whole = pcall(function()
         local read = types.Item.itemData
@@ -1697,6 +1802,30 @@ function identity.packLook(seen)
     return same and seen.whole
 end
 
+-- Finding 2671: THE WHOLE PACK GOES OUT AT EACH USE, twice a second at most, and it is about 100 bytes a stack. The server cuts the
+-- line of whoever sends more than 64 KB a second for long: with 500 stacks that was ten seconds of mixing potions, or of emptying the
+-- pack into a chest piece by piece. So what the declarations weigh is counted. Up to PACK_AT_ONCE they go as they come, past that
+-- as fast as PACK_PER_S allows; what waits is said by the next one, which is always the whole pack. The rest of the line is left to everything else.
+local PACK_AT_ONCE, PACK_PER_S = 160000, 40000
+function identity.packSaid(now, snap)
+    local weight = 0
+    for _, e in ipairs(snap.items) do weight = weight + 45 + #e.id end
+    for id, bucket in pairs(snap.itemStates) do
+        weight = weight + 5 + #id
+        for _, st in ipairs(bucket) do weight = weight + 11; for k in pairs(st) do weight = weight + 10 + #k end end
+    end
+    local s = identity.packLoad
+    identity.packLoad = { at = now, weight = weight, left = weight + (s and math.max(0, s.left - PACK_PER_S * math.max(0, now - s.at)) or 0) }
+end
+--- When the next declaration has room; 0 = now. One that is heavier than all the room waits until it has the room to itself.
+function identity.packRoomAt(now)
+    local s = identity.packLoad
+    if not s or now < s.at then return 0 end
+    local over = s.left - math.max(0, PACK_AT_ONCE - s.weight)
+    local at = s.at + over / PACK_PER_S
+    return over > 0 and at > now and at or 0
+end
+
 -- The rest of identity.tick, in its order. Three functions, since a function may use 60 of this file's locals
 -- (LuaJIT, the sim peer) and the one used 59: a step added to it with one local more and the file does not load.
 function identity.packTick(now)
@@ -1713,6 +1842,10 @@ function identity.packTick(now)
     step('identity.inventory', function()
         if baselineReady and (now >= nextAt.acquire or now >= nextAt.inventory) then
             nextAt.acquire = now + ACQUIRE_INTERVAL
+            -- OT3-3590: the pack of the last pass, stack for stack, and no fall held over from it (`dipped`): that pass
+            -- left the baseline at these very counts, so this one could credit nothing and see no use.
+            local stamp = identity.packStamp(false)
+            if stamp and stamp == last.packStamp and last.acquired ~= nil and next(last.dipped or {}) == nil then return end
             local counts = {}
             for _, item in ipairs(Actor.inventory(self):getAll()) do
                 -- OT3-629: a conjured bound item is not an acquisition either (snapInventory):
@@ -1793,7 +1926,7 @@ function identity.packTick(now)
                 end
                 last.dipped = dipped
             end
-            last.acquired = counts
+            last.acquired, last.packStamp = counts, stamp
         end
     end)
 
@@ -1809,12 +1942,20 @@ function identity.packTick(now)
             -- Finding 1118: after a trade, a letter or a fare the server throws declarations away for 2.5 s
             -- (trade.ts ACK_GRACE_MS). What was used up in that time was marked as sent and never said again,
             -- so it was back at the next login: the pack is declared once more when it listens again.
+            -- A server that numbers them (TradeApply.seq) takes a pack that says it has the newest one in it at once: said as soon
+            -- as the things have landed (three looks and a quarter of a second), and with every pack from then on.
+            local a = identity.applied
+            if a and not a.whole then
+                a.at, a.looks = a.at or now, (a.looks or 0) + 1
+                if a.looks >= 3 and now - a.at >= 0.25 then a.whole, last.inventory, nextAt.inventory = true, nil, 0 end
+            end
             if identity.redeclare == true then identity.redeclare = now + 3.5 end
             if identity.redeclare and now >= identity.redeclare then
                 identity.redeclare, last.inventory, nextAt.inventory = nil, nil, 0
             end
             -- OT3-669: a use goes out at once, spaced by USED_MIN_GAP.
-            if usedNow and (usedAt == nil or now - usedAt >= USED_MIN_GAP or now < usedAt) then
+            local roomAt = identity.packRoomAt(now) -- finding 2671
+            if usedNow and roomAt == 0 and (usedAt == nil or now - usedAt >= USED_MIN_GAP or now < usedAt) then
                 nextAt.inventory = 0
                 usedAt, usedNow = now, false
                 -- Finding 092: a spellmaker's fee went out here while the spell it bought waited for
@@ -1825,6 +1966,7 @@ function identity.packTick(now)
             end
             if next(creditedUndeclared) ~= nil and now >= nextAt.inventory then last.inventory = nil end
             if now < nextAt.inventory then return end
+            if roomAt > 0 then nextAt.inventory = roomAt; return end
             local seen = identity.packSeen
             if identity.packLook(seen) and last.inventory ~= nil and last.inventory == seen.fp then -- finding 2023
                 nextAt.inventory = shared.nextBeat(now, 'pack')
@@ -1836,7 +1978,9 @@ function identity.packTick(now)
                 -- OT3-278: the newest peer item-state update applied before this snapshot (player.lua
                 -- MP_SelfItemStatesApplied). Outside the fingerprint: it is not a change to send.
                 snap.statesSeen = identity.statesSeen
+                snap.applies = identity.applied and identity.applied.whole and identity.applied.seq or nil -- finding 1118
                 core.sendGlobalEvent('mpInventoryOut', snap)
+                identity.packSaid(now, snap)
                 creditedUndeclared, declareNow = {}, false -- OT3-666: sent; the credits are answered
                 usedNow = false -- OT3-669: this declaration carries the use
             end)
@@ -1928,6 +2072,9 @@ end
 -- Called when chargen completes: global.lua sees chargenstate hit -1 and forwards it. The
 -- restore path sets the same flag from applyPhase2. Idempotent.
 function identity.markBaselineReady()
+    -- Finding 2601: a new character owes nothing of whom this page played before. (Said on every connection, a returning one's right
+    -- after the record, whose count of lives stands.)
+    if not recordTaken then identity.newLife(0) end
     baselineReady = true
     mp.set('baselineReady', '1')
 end
@@ -1967,15 +2114,29 @@ function identity.forgetDeclared(eventName)
     last[kind] = nil
 end
 
+-- Finding 1118: a trade, a letter or a fare changed the pack. `seq`: which one of this session's it is (an older server does not say;
+-- 0: stolen marks alone). The late declaration stays, for a server that did not take the early one.
+function identity.packChanged(seq)
+    if type(seq) == 'number' and seq > 0 then identity.applied = { seq = seq } end
+    identity.redeclare = true
+end
+
 -- Finding 913: the server's id for something just made is here: the pack goes out in the next frame.
-function identity.declarePackNow()
+function identity.declarePackNow(held)
     last.inventory, forgets.inventory = nil, nil
+    local s = held and identity.packLoad -- finding 2671: the one before was held back (worldmp.holdPack) and weighed nothing
+    if s and not s.back then s.left, s.back = math.max(0, s.left - s.weight), true end
     nextAt.inventory = 0
 end
 
 -- Finding 1382: a quest line wrote a stage. What the same line gives (the gold of a reward is in no table of the server's)
 -- is looked at in this frame, not up to a quarter of a second later: a page closed in between kept the stage alone.
-function identity.lookAtPackNow() nextAt.acquire = 0 end
+-- Finding 2667: `took`, a script took something out of it. That is told at once with a window open or without: it is no drop and no put, which
+-- have to wait for their own message (090).
+function identity.lookAtPackNow(took)
+    nextAt.acquire = 0
+    if took then usedNow = true end
+end
 
 -- Spells whose add went out under a local id (global.lua mpSpellbookOut): diffed again next
 -- tick, by which time the registry answers with the net id.
@@ -1988,12 +2149,15 @@ function identity.reset()
     if baselineReady then
         sheetOwn = progressionHold == 0 -- finding 556 (the hold: finding 063)
         extrasOwn = not identity.restoreOwed() -- finding 598: before the pending parts are forgotten below
+        identity.formOwn = true -- finding 2531
+        if not wasDead then identity.noteClaim({ hp = tracked.hp.delta, mp = tracked.mp.delta, ft = tracked.ft.delta }) end -- finding 2601: not said yet
     end
     last = {}
     forgets = {}
     for _, t in pairs(tracked) do t.peer = nil; t.prev = nil; t.delta = 0; t.baseSaid = nil; t.peerB = nil; t.baseClaimAt = nil; t.baseRetries = nil end
     peerBarsAt = nil
-    identity.redeclare = nil -- finding 1118
+    identity.redeclare, identity.applied = nil, nil -- finding 1118
+    identity.packLoad = nil -- finding 2671: a new line has all its room
     raises = {} -- finding 736
     identity.statesSeen = nil -- OT3-278: a new session's server counts its stamps from 0
     -- nil, NOT {}: the next pass must re-seed the baseline rather than treat the whole restored
@@ -2545,6 +2709,50 @@ local function keepLiveExtras(record)
     record._ownExtras = true
 end
 
+-- Finding 2531: MAN OR WOLF IS WHAT THIS BODY IS. The hour changes the form on a dead line too. The record from before the change put
+-- the man's health maximum on the wolf, and dawn halved it for good; or it made a man the wolf once more, before witnesses. So the
+-- record is brought to the form of a body that is this character's already: the exact doubling or halving, and the body's own bars
+-- (magicka and fatigue follow the form's attributes; an effect's points are left out, phase 2 counts what runs then). They are read
+-- once, before the first rebuild, and kept in `formOwn` for a restore that is cut off and begun again. If the form has changed once
+-- more since then (or this body was never whole) nobody has its bars: then none are written, and the engine's follow the attributes.
+-- A page's template is no man again: believed only when this body was whole (`formOwn`). Nobody but its own character makes it a wolf.
+function identity.keepLiveForm(record)
+    local app, stats = record.appearance, record.stats
+    local ok, wolf = pcall(NPC.isWerewolf, self)
+    if not (ok and record.sameEngine and type(app) == 'table' and type(stats) == 'table') then return end
+    wolf = wolf == true
+    if identity.formOwn == true then
+        local bars = { wolf = wolf }
+        pcall(function()
+            for k, name in pairs({ hp = 'health', mp = 'magicka', ft = 'fatigue' }) do
+                local s = Actor.stats.dynamic[name](self)
+                bars[k] = { c = shared.barWithout(Actor, self, name, s), b = s.base }
+            end
+        end)
+        identity.formOwn = bars
+    end
+    if wolf == (app.isWerewolf == true) or not (wolf or identity.formOwn) then return end
+    local own = identity.formOwn or {}
+    if own.wolf ~= wolf then own = {} end
+    app.isWerewolf = wolf or nil
+    record._form = true
+    if wolf then -- the man's clothes stay in the pack; the hide the change put on goes back on
+        local robe = Actor.EQUIPMENT_SLOT and Actor.EQUIPMENT_SLOT.Robe
+        record.equipment, record.wornRolls, record.wornNth = robe and { [robe] = 'werewolfrobe' } or nil, nil, nil
+    end
+    stats.werewolfKills = nil -- finding 590: last night's are not this night's; the body has its own count
+    local dyn = type(stats.dynamic) == 'table' and stats.dynamic or {}
+    for _, k in ipairs({ 'mp', 'ft' }) do
+        dyn[k] = own[k] and { c = own[k].c, b = own[k].b } or nil
+    end
+    local hp = dyn.hp
+    if type(hp) ~= 'table' or type(hp.b) ~= 'number' then return end
+    local okM, mult = pcall(function() return tonumber(core.getGMST('fWereWolfHealth')) end)
+    mult = okM and mult and mult > 0 and mult or 2
+    hp.b = wolf and hp.b * mult or hp.b / mult
+    if type(hp.c) == 'number' and hp.c > 0 then hp.c = own.hp and own.hp.c > 0 and math.min(own.hp.c, hp.b) or hp.b end
+end
+
 -- Phase 1 (chargen) must fully land before phase 2 (stats): applyChargen is deferred to
 -- synchronizedUpdate and its buildPlayer() RECALCULATES dynamic stats — writing hp first
 -- would be clobbered a frame later. So: chargen now, stats after a short settle delay.
@@ -2555,6 +2763,10 @@ function identity.applyRecord(record)
         local okC, st = pcall(mp.corprusState)
         if okC then identity.corprusSeen(st) end
     end
+    identity.keepLiveForm(record) -- finding 2531: before the sheet, whose numbers are this form's
+    if not record.sameEngine then identity.formOwn = false end -- else kept: this restore may be cut off as well
+    local owed = identity.barsOwed(record) -- finding 2601
+    if owed then oneShot('PlayerBarsOwed', owed) end
     local live = record.sameEngine and liveSheet() or nil -- finding 556: before the rebuild below
     local late = lateRaises(record.raises) -- finding 1381
     if live then
@@ -2790,7 +3002,7 @@ local function applyPhase2(record)
     -- empty to everyone else while their own screen is fine.
     local okSeed, seedErr = pcall(function()
         last.equipment = nil -- sent again, not assumed: see tryApplyEquipment
-        last.dynamic = fingerprint(snapDynamic())
+        last.dynamic = not record._form and fingerprint(snapDynamic()) or nil -- finding 2531: the server has the other form's
         local prog = snapProgression()
         last.progression = fingerprint(prog.attributes)
         last.skills = fingerprint(prog.skills)
@@ -2799,7 +3011,7 @@ local function applyPhase2(record)
         last.levelExtra = levelExtraFingerprint(prog)
         last.mark = prog.mark and fingerprint(prog.mark) or nil
         last.spells = snapSpells()
-        last.inventory = fingerprint(snapInventory())
+        last.inventory = not record.packAhead and fingerprint(snapInventory()) or nil -- finding 1159
         if record._told then -- finding 556: the server has not heard what this engine kept
             last.progression, last.skills, last.level, last.levelExtra, last.mark = nil, nil, nil, nil, nil
             last.spells = record._told

@@ -20,9 +20,18 @@ namespace MWRender
 
         void configure(float viewDistance, const MWWorld::Cell& cell);
         void configure(float viewDistance, float fogDepth, float underwaterFog, float dlFactor, float dlOffset,
-            const osg::Vec4f& color);
+            const osg::Vec4f& color, float hazeHeight = 0.f); // hazeHeight tells the weather to ?stormfog=1 (webfog.hpp)
 
         osg::Vec4f getFogColor(bool isUnderwater) const;
+        /// The weather's fog stands (outdoors, and in a room under the open sky).
+        bool isExterior() const { return mExterior; }
+        /// OT3-3696: how much of the original's own fog stands in place of ours (0 to 1), and its depth. Before configure() with a weather.
+        void setOriginalFog(float share, float depth)
+        {
+            mOriginalFog = share;
+            mOriginalFogDepth = depth;
+        }
+        float getOriginalFog() const { return mOriginalFog; }
         float getFogStart(bool isUnderwater) const;
         float getFogEnd(bool isUnderwater) const;
 
@@ -59,6 +68,8 @@ namespace MWRender
         float mDLFactor = 1.f;
         float mDLOffset = 0.f;
         bool mExterior = false;
+        float mOriginalFog = 0.f;
+        float mOriginalFogDepth = 1.f;
         osg::Vec4f mAerialHaze;
         float mUnderwaterLight = 1.f;
         osg::Vec3f mUnderwaterTint{ 1.f, 1.f, 1.f };

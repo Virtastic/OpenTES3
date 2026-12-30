@@ -93,16 +93,19 @@ for (const first of [true, false]) {
     const r = await kill(t, first, 'leader only');
     assert.deepEqual(r.lead, { fact: 'dead', shown: 1, onDeath: 1 });
     assert.deepEqual(r.friend, { fact: undefined, shown: 1, onDeath: 0 });
+    assert.deepEqual(r.paid, { lead: true, friend: false }, 'finding 2553: in the friend\'s own world he lives, with the thing on him');
   });
   test(`finding 1006 wired: both friends take the death of an actor the base world holds too (${who})`, async (t) => {
     const r = await kill(t, first, 'both by quest', true);
     assert.deepEqual(r.lead, { fact: 'dead', shown: 1, onDeath: 1 });
     assert.deepEqual(r.friend, { fact: 'dead', shown: 1, onDeath: 1 });
+    assert.deepEqual(r.paid, { lead: true, friend: true }, 'what the body carried is owed to both');
   });
   test(`finding 1006 wired: the friend sees it die when only the leader's quest changed it, and keeps their own (${who})`, async (t) => {
     const r = await kill(t, first, 'leader only', true);
     assert.deepEqual(r.lead, { fact: 'dead', shown: 1, onDeath: 1 });
     assert.deepEqual(r.friend, { fact: undefined, shown: 1, onDeath: 0 });
+    assert.deepEqual(r.paid, { lead: true, friend: false }, 'finding 2553: in the friend\'s own world he lives, with the thing on him');
   });
   for (const how of ['a stranger', 'elsewhere'] as const) for (const base of [true, false]) {
     test(`finding 1006 wired: ${how === 'elsewhere' ? 'a friend in another place' : how} has no part in the kill (${who}${base ? ', the base world holds the actor too' : ''})`, async (t) => {

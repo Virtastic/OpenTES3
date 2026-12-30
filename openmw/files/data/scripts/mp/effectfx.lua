@@ -38,6 +38,8 @@ M.GLOW_PREFIX = 'mpglow:'
 -- cast), and the cap for a record with no duration known.
 M.TTL_MARGIN = 2
 M.TTL_MAX = 600
+-- OT3-3667: how long a glow named by the simulator's word stands by itself, before the relay of the spell carries it.
+M.FLASH_GLOW_S = 1
 
 -- The record with the effects of an id the engine names a running effect by (nil when none has any): a spell,
 -- an enchantment, a potion; and (finding 1370) the ITEM for a ring, an amulet, a scroll or a blade, the
@@ -145,7 +147,8 @@ function M.playHitSound(core, self, eff)
     end
     if snd and snd ~= '' then core.sound.playSound3d(snd, self) end
 end
-function M.playBurst(core, types, self, id, before)
+-- `once`: also an effect that would burn on is shown one time through (a body that is dead).
+function M.playBurst(core, types, self, id, before, once)
     local eff = M.effectRecord(core, id)
     if not eff or (before and eff.continuousVfx ~= true) then return end -- OT3-2714: cast before we came: only what lasts
     if not before then pcall(M.playHitSound, core, self, eff) end
@@ -154,9 +157,37 @@ function M.playBurst(core, types, self, id, before)
         local okA, anim = pcall(require, 'openmw.animation') -- a local script's package: global.lua loads this file too
         if model and okA then
             anim.addVfx(self, model,
-                { loop = eff.continuousVfx == true, vfxId = id, particleTextureOverride = eff.particle })
+                { loop = eff.continuousVfx == true and not once, vfxId = id, particleTextureOverride = eff.particle })
         end
     end)
+end
+
+-- OT3-3607: a body takes a spell in or throws it back: the original's one picture for each, without a sound. True: it was one.
+M.TURNED = { absorb = 'VFX_Absorb', reflect = 'VFX_Reflect' }
+function M.showTurned(types, self, k)
+    local id = M.TURNED[k]
+    if not id then return false end
+    pcall(function()
+        local static = types.Static.record(id)
+        local okA, anim = pcall(require, 'openmw.animation') -- as in playBurst
+        if okA and static and static.model then anim.addVfx(self, static.model, { loop = false, vfxId = 'mp_' .. k }) end
+    end)
+    return true
+end
+-- On our own body (player.lua). `due(id, told)`: mp.flashDue. A spell of ours that is thrown back has two messengers here as
+-- well: the spell itself (landed: what lasts of it, and a touch in full) and the simulator's word (told).
+function M.landOnUs(core, types, self, e, due)
+    M.playBurst(core, types, self, e.id, e.lasts == true or not due(e.id, false))
+end
+function M.toldOnUs(core, types, self, data, due)
+    if type(data) ~= 'table' or M.showTurned(types, self, data.k) then return end
+    for _, id in ipairs(type(data.fx) == 'table' and data.fx or {}) do
+        local eff = type(id) == 'string' and M.effectRecord(core, id)
+        if eff and due(id, true) then
+            if eff.continuousVfx == true then pcall(M.playHitSound, core, self, eff) -- the burning comes with the spell itself
+            else M.playBurst(core, types, self, id) end
+        end
+    end
 end
 
 -- The zero-based indexes of the GLOW_ONLY effects among `indexes` (what a holder sends as `glow`).

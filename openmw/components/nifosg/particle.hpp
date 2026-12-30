@@ -15,6 +15,8 @@
 #include <components/sceneutil/nodecallback.hpp>
 
 #include "controller.hpp" // ValueInterpolator
+#include "eventrail.hpp"
+#include "particlerest.hpp"
 
 namespace Nif
 {
@@ -37,14 +39,54 @@ namespace NifOsg
 
         void setQuota(int quota);
 
+        /// OT3-1720: when it is stepped while no camera sees it. A copy starts anew.
+        ParticleRest& getRest() { return mRest; }
+
+        /// Takes out what dies within the next dt seconds, so that a long step can make as many new ones as many short ones.
+        void removeOver(double dt);
+
         /// The one normal of all its particles, in its own space.
         void setNormal(const osg::Vec3f& normal);
+
+        /// OT3-1195: the width in pixels under which its particles are drawn wider and dimmer (leastsize.hpp); 0: never. Only for what
+        /// LeastSize::fits. A copy keeps it.
+        void setLeastPixels(float pixels) { mLeastPixels = pixels; }
+
+        /// OT3-1320: its normal points up in the world, however its object stands or turns. A copy keeps it.
+        void setFacesUp(bool up) { mFacesUp = up; }
+
+        /// Turns the normal for the camera this state draws for, if it faces up. Both renderers ask for it before they read the normal.
+        void turnNormal(const osg::State& state) const;
+
+        /// How much wider its particles are drawn for the camera this state draws for, 1 for most. Both renderers ask it.
+        float getWiden(const osg::State& state) const;
 
         void drawImplementation(osg::RenderInfo& renderInfo) const override;
 
     private:
         int mQuota;
+        float mLeastPixels = 0.f;
+        bool mFacesUp = false;
         osg::ref_ptr<osg::Vec3Array> mNormalArray;
+        ParticleRest mRest;
+    };
+
+    /// OT3-1720: the cull callback of everything that works on one particle system: its emitter, its modifiers and its updater
+    /// (all three do their work in the cull traversal, and are never culled themselves). It lets them pass when ParticleRest
+    /// says so. Holds nothing itself: copies of a model share it.
+    class RestUnseenParticles : public SceneUtil::NodeCallback<RestUnseenParticles>
+    {
+    public:
+        RestUnseenParticles() = default;
+        RestUnseenParticles(const RestUnseenParticles& copy, const osg::CopyOp& copyop)
+            : osg::Object(copy, copyop)
+            , SceneUtil::NodeCallback<RestUnseenParticles>(copy, copyop)
+        {
+        }
+
+        META_Object(NifOsg, RestUnseenParticles)
+
+        void operator()(osg::Node* node, osg::NodeVisitor* nv);
     };
 
     // HACK: Particle doesn't allow setting the initial age, but we need this for loading the particle system state
@@ -53,6 +95,12 @@ namespace NifOsg
     public:
         ParticleAgeSetter(float age)
             : Particle()
+        {
+            _t0 = age;
+        }
+
+        ParticleAgeSetter(const osgParticle::Particle& particle, double age)
+            : Particle(particle)
         {
             _t0 = age;
         }
@@ -159,6 +207,7 @@ namespace NifOsg
         float mFadeTime;
 
         float mCachedDefaultSize;
+        bool mLongStep = false;
     };
 
     class ParticleColorAffector : public osgParticle::Operator
@@ -172,6 +221,7 @@ namespace NifOsg
 
         META_Object(NifOsg, ParticleColorAffector)
 
+        void beginOperate(osgParticle::Program* program) override;
         void operate(osgParticle::Particle* particle, double dt) override;
 
         /// OT3-1296: this much more in every colour key (SceneUtil::WebClamps::plumeColour).
@@ -180,6 +230,7 @@ namespace NifOsg
     private:
         Vec4Interpolator mData;
         float mLift = 0.f;
+        bool mLongStep = false;
     };
 
     class GravityAffector : public osgParticle::Operator
@@ -272,6 +323,8 @@ namespace NifOsg
         void setCounter(osgParticle::Counter* counter) { mCounter = counter; }
         void setGeometryEmitterTarget(std::optional<int> recordIndex) { mGeometryEmitterTarget = recordIndex; }
         void setFlags(int flags) { mFlags = flags; }
+        /// OT3-3580: what is made in one frame is spread over the way since the last one.
+        void setEvenTrail(bool even) { mEvenTrail = even; }
 
     private:
         // NIF Record indices
@@ -284,6 +337,10 @@ namespace NifOsg
         int mFlags;
 
         std::optional<int> mGeometryEmitterTarget;
+        // Where it stood when it last made particles, in the space of the particle system.
+        std::optional<osg::Vec3d> mLastPosition;
+        bool mEvenTrail = false;
+        EvenTrail<osg::Vec3d> mTrail;
         osg::observer_ptr<osg::Vec3Array> mCachedGeometryEmitter;
     };
 

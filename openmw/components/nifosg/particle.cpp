@@ -1,14 +1,21 @@
 #include "particle.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
+#include <vector>
 
 #include <osg/Geometry>
 #include <osg/Material>
 #include <osg/MatrixTransform>
 #include <osg/ValueObject>
+#include <osg/Viewport>
 
 #include <osgParticle/ModularProgram>
+#include <osgParticle/ParticleSystemUpdater>
+
+#include <osgUtil/CullVisitor>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/rng.hpp>
@@ -17,8 +24,28 @@
 #include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/webclamps.hpp>
 
+#include "leastsize.hpp"
+#include "upnormal.hpp"
+
 namespace
 {
+    /// Further than anybody walks between two steps: the object was put somewhere else.
+    constexpr double sLongestWay = 300.0;
+
+    /// OT3-1720: the particle system of this modifier is taking a step that makes up for skipped ones.
+    bool isLongStep(osgParticle::Program* program)
+    {
+        auto* partsys = dynamic_cast<NifOsg::ParticleSystem*>(program->getParticleSystem());
+        return partsys && partsys->getRest().isLongStep();
+    }
+
+    /// OT3-1195: osgParticle has no way to set these two.
+    struct ParticleLook : public osgParticle::Particle
+    {
+        static float& size(osgParticle::Particle& particle) { return particle.*(&ParticleLook::_current_size); }
+        static float& alpha(osgParticle::Particle& particle) { return particle.*(&ParticleLook::_current_alpha); }
+    };
+
     class FindFirstGeometry : public osg::NodeVisitor
     {
     public:
@@ -116,6 +143,8 @@ namespace NifOsg
     ParticleSystem::ParticleSystem(const ParticleSystem& copy, const osg::CopyOp& copyop)
         : osgParticle::ParticleSystem(copy, copyop)
         , mQuota(copy.mQuota)
+        , mLeastPixels(copy.mLeastPixels)
+        , mFacesUp(copy.mFacesUp)
     {
         mNormalArray = new osg::Vec3Array(1);
         mNormalArray->setBinding(osg::Array::BIND_OVERALL);
@@ -129,6 +158,71 @@ namespace NifOsg
     void ParticleSystem::setQuota(int quota)
     {
         mQuota = quota;
+    }
+
+    void ParticleSystem::removeOver(double dt)
+    {
+        for (int i = 0; i < numParticles(); ++i)
+        {
+            osgParticle::Particle* particle = getParticle(i);
+            if (!particle->isAlive() || !ParticleRest::isOver(particle->getAge(), particle->getLifeTime(), dt))
+                continue;
+            // It is dead only once it has been updated.
+            particle->kill();
+            particle->update(0.0, true);
+            reuseParticle(i);
+        }
+    }
+
+    void RestUnseenParticles::operator()(osg::Node* node, osg::NodeVisitor* nv)
+    {
+        osgParticle::ParticleSystemUpdater* updater = dynamic_cast<osgParticle::ParticleSystemUpdater*>(node);
+        ParticleSystem* partsys = nullptr;
+        if (updater)
+            partsys = updater->getNumParticleSystems() == 1 ? dynamic_cast<ParticleSystem*>(updater->getParticleSystem(0))
+                                                            : nullptr;
+        else if (auto* processor = dynamic_cast<osgParticle::ParticleProcessor*>(node))
+            partsys = dynamic_cast<ParticleSystem*>(processor->getParticleSystem());
+
+        const osg::FrameStamp* stamp = nv->getFrameStamp();
+        if (!partsys || !stamp)
+        {
+            traverse(node, nv);
+            return;
+        }
+
+        ParticleRest& rest = partsys->getRest();
+        const unsigned int frame = stamp->getFrameNumber();
+        // What is not visited keeps its last time, so its next step is as long as all that it has missed.
+        if (rest.run(frame, stamp->getSimulationTime()))
+        {
+            traverse(node, nv);
+            if (updater)
+                rest.setAged();
+        }
+
+        if (!updater)
+            return;
+        // The updater stands beside what is drawn (the system, or the transform that keeps it in the world), so the camera's
+        // frustum is the one the cull visitor holds against it next.
+        const osg::Node* drawn = partsys;
+        const osg::NodePath& path = nv->getNodePath();
+        if (partsys->getNumParents() == 1 && path.size() > 1 && partsys->getParent(0) != path[path.size() - 2])
+            drawn = partsys->getParent(0);
+        bool visible = true;
+        osgUtil::CullVisitor* cv = nv->asCullVisitor();
+        if (cv && !(nv->validNodeMask(*drawn) && nv->validNodeMask(*partsys)))
+            visible = false; // a camera that draws no particles
+        else if (cv)
+        {
+            osg::BoundingSphere bound = drawn->getBound();
+            if (bound.valid())
+            {
+                bound.radius() += ParticleRest::sMargin;
+                visible = !cv->isCulled(bound);
+            }
+        }
+        rest.look(frame, visible);
     }
 
     void ParticleSystem::setNormal(const osg::Vec3f& normal)
@@ -146,17 +240,72 @@ namespace NifOsg
 
     void ParticleSystem::drawImplementation(osg::RenderInfo& renderInfo) const
     {
+        // OT3-1526: one normal for all of them is a constant, as osg::Geometry gives it, with vertex array objects too. As an
+        // array it had no buffer: osgParticle switched it off again before it drew, or, while there was no particle yet, returned
+        // without; then emscripten took the next things drawn (rocks, walls, land) to have their normals in memory as well, tied a
+        // buffer of one byte to their vertex array objects for good, and they stayed black.
         osg::State& state = *renderInfo.getState();
-        if (state.useVertexArrayObject(getUseVertexArrayObject()))
+        turnNormal(state);
+        osg::AttributeDispatchers& constants = state.getAttributeDispatchers();
+        constants.reset();
+        constants.setUseVertexAttribAlias(state.getUseVertexAttributeAliasing());
+        constants.activateNormalArray(mNormalArray);
+        const float wider = getWiden(state);
+        if (wider <= 1.f)
         {
-            state.getCurrentVertexArrayState()->assignNormalArrayDispatcher();
-            state.getCurrentVertexArrayState()->setNormalArray(state, mNormalArray);
+            osgParticle::ParticleSystem::drawImplementation(renderInfo);
+            return;
         }
-        else
+        // OT3-1195: OSG makes the quads from the particles as they are, so they are wider and dimmer for this one draw. Only on the web
+        // (nifloader.cpp asks for it), where nothing else runs beside it.
+        static thread_local std::vector<osg::Vec2f> sKept;
+        sKept.clear();
+        ParticleSystem& self = const_cast<ParticleSystem&>(*this);
+        const float dim = LeastSize::dim(wider);
+        for (int i = 0; i < numParticles(); ++i)
         {
-            state.getAttributeDispatchers().activateNormalArray(mNormalArray);
+            float& size = ParticleLook::size(*self.getParticle(i));
+            float& alpha = ParticleLook::alpha(*self.getParticle(i));
+            sKept.emplace_back(size, alpha);
+            size *= wider;
+            alpha *= dim;
         }
         osgParticle::ParticleSystem::drawImplementation(renderInfo);
+        for (int i = 0; i < numParticles(); ++i)
+        {
+            ParticleLook::size(*self.getParticle(i)) = sKept[i].x();
+            ParticleLook::alpha(*self.getParticle(i)) = sKept[i].y();
+        }
+    }
+
+    void ParticleSystem::turnNormal(const osg::State& state) const
+    {
+        if (!mFacesUp)
+            return;
+        const auto [x, y, z] = upNormal(state.getModelViewMatrix(), state.getInitialViewMatrix());
+        const osg::Vec3f up(x, y, z);
+        if (up.length2() == 0.f || (*mNormalArray)[0] == up)
+            return;
+        (*mNormalArray)[0] = up;
+        mNormalArray->dirty();
+    }
+
+    float ParticleSystem::getWiden(const osg::State& state) const
+    {
+        if (mLeastPixels <= 0.f)
+            return 1.f;
+        const osg::Viewport* viewport = state.getCurrentViewport();
+        const osg::Matrixd& projection = state.getProjectionMatrix();
+        const osg::BoundingBox& box = getBoundingBox();
+        // A map is drawn without perspective: nothing is far off there.
+        if (!viewport || !box.valid() || projection(2, 3) == 0.0)
+            return 1.f;
+        const osg::Matrixd& modelView = state.getModelViewMatrix();
+        const double scale = osg::Vec3d(modelView(0, 0), modelView(0, 1), modelView(0, 2)).length();
+        const double focal = std::abs(projection(1, 1)) * viewport->height() * 0.5;
+        const double depth = -(osg::Vec3d(box.center()) * modelView).z();
+        return LeastSize::widen(mLeastPixels, getDefaultParticleTemplate().getSizeRange().maximum,
+            static_cast<float>(scale), static_cast<float>(focal), static_cast<float>(depth));
     }
 
     void InverseWorldMatrix::operator()(osg::MatrixTransform* node, osg::NodeVisitor* nv)
@@ -251,15 +400,18 @@ namespace NifOsg
     void GrowFadeAffector::beginOperate(osgParticle::Program* program)
     {
         mCachedDefaultSize = program->getParticleSystem()->getDefaultParticleTemplate().getSizeRange().minimum;
+        mLongStep = isLongStep(program);
     }
 
-    void GrowFadeAffector::operate(osgParticle::Particle* particle, double /* dt */)
+    void GrowFadeAffector::operate(osgParticle::Particle* particle, double dt)
     {
+        // OT3-1720: a step that makes up for skipped ones is drawn as it ends.
+        const double age = mLongStep ? std::clamp(particle->getAge() + dt, 0.0, particle->getLifeTime()) : particle->getAge();
         float size = mCachedDefaultSize;
-        if (particle->getAge() < mGrowTime && mGrowTime != 0.f)
-            size *= static_cast<float>(particle->getAge() / mGrowTime);
-        if (particle->getLifeTime() - particle->getAge() < mFadeTime && mFadeTime != 0.f)
-            size *= static_cast<float>(particle->getLifeTime() - particle->getAge()) / mFadeTime;
+        if (age < mGrowTime && mGrowTime != 0.f)
+            size *= static_cast<float>(age / mGrowTime);
+        if (particle->getLifeTime() - age < mFadeTime && mFadeTime != 0.f)
+            size *= static_cast<float>(particle->getLifeTime() - age) / mFadeTime;
         particle->setSizeRange(osgParticle::rangef(size, size));
     }
 
@@ -277,10 +429,15 @@ namespace NifOsg
         mLift = copy.mLift;
     }
 
-    void ParticleColorAffector::operate(osgParticle::Particle* particle, double /* dt */)
+    void ParticleColorAffector::beginOperate(osgParticle::Program* program)
+    {
+        mLongStep = isLongStep(program);
+    }
+
+    void ParticleColorAffector::operate(osgParticle::Particle* particle, double dt)
     {
         assert(particle->getLifeTime() > 0);
-        float time = static_cast<float>(particle->getAge() / particle->getLifeTime());
+        float time = static_cast<float>((particle->getAge() + (mLongStep ? dt : 0.0)) / particle->getLifeTime());
         osg::Vec4f color = mData.interpKey(time);
         float alpha = color.a();
         color.a() = 1.0f;
@@ -454,6 +611,7 @@ namespace NifOsg
         , mCounter(static_cast<osgParticle::Counter*>(copy.mCounter->clone(osg::CopyOp::DEEP_COPY_ALL)))
         , mFlags(copy.mFlags)
         , mGeometryEmitterTarget(copy.mGeometryEmitterTarget)
+        , mEvenTrail(copy.mEvenTrail)
         , mCachedGeometryEmitter(copy.mCachedGeometryEmitter)
     {
     }
@@ -468,6 +626,8 @@ namespace NifOsg
     void Emitter::emitParticles(double dt)
     {
         int n = mCounter->numParticlesToCreate(dt);
+        if (mEvenTrail)
+            mTrail.step(getCurrentTime(), dt);
         if (n == 0)
             return;
 
@@ -483,6 +643,8 @@ namespace NifOsg
 
         const osg::Matrix& ltw = getLocalToWorldMatrix();
         osg::Matrix emitterToPs = ltw * worldToPs;
+        // Before a node or a corner is picked by chance below: the way of the whole thing.
+        const osg::Vec3d trail = mEvenTrail ? mTrail.move(emitterToPs.getTrans()) : osg::Vec3d();
 
         osg::ref_ptr<osg::Vec3Array> geometryVertices = nullptr;
 
@@ -562,6 +724,43 @@ namespace NifOsg
         if (useGeometryEmitter && (!geometryVertices.valid() || geometryVertices->empty()))
             return;
 
+        // OT3-1720: nobody saw the last steps, and this one makes up for them. What they would have made was born all through
+        // that time and along the emitter's way, not here and now in one clump.
+        ParticleSystem* const rested = dynamic_cast<ParticleSystem*>(getParticleSystem());
+        const osg::Vec3d position = emitterToPs.getTrans();
+        osg::Vec3d way;
+        // (Not where it emits from a node or a corner picked by chance: that is no way it went.)
+        if (!useGeometryEmitter && mTargets.empty())
+        {
+            if (mLastPosition && (*mLastPosition - position).length() < sLongestWay)
+                way = *mLastPosition - position;
+            mLastPosition = position;
+        }
+        if (rested && rested->getRest().isLongStep())
+        {
+            // The updater still has to add dt to every age and way, unless it came first.
+            const double ahead = rested->getRest().isAged() ? 0.0 : dt;
+            rested->removeOver(ahead);
+            for (int i = 0; i < n; ++i)
+            {
+                const double age = ParticleRest::newbornAge(i, n, Misc::Rng::rollClosedProbability(), dt);
+                const ParticleAgeSetter newborn(rested->getDefaultParticleTemplate(), age - ahead);
+                osgParticle::Particle* const particle = rested->createParticle(&newborn);
+                if (!particle)
+                    break;
+                if (useGeometryEmitter)
+                    particle->setPosition((*geometryVertices)[Misc::Rng::rollDice(geometryVertices->getNumElements())]);
+                else if (mPlacer)
+                    mPlacer->place(particle);
+                mShooter->shoot(particle);
+                particle->transformPositionVelocity(emitterToPs);
+                particle->setPosition(
+                    particle->getPosition() + particle->getVelocity() * static_cast<float>(age - ahead)
+                    + osg::Vec3f(way * (age / dt)));
+            }
+            return;
+        }
+
         for (int i = 0; i < n; ++i)
         {
             osgParticle::Particle* const particle = getParticleSystem()->createParticle(nullptr);
@@ -575,6 +774,8 @@ namespace NifOsg
                 mShooter->shoot(particle);
 
                 particle->transformPositionVelocity(emitterToPs);
+                if (mEvenTrail)
+                    particle->setPosition(particle->getPosition() + osg::Vec3f(trail * mTrail.share(i, n)));
             }
         }
     }

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { groupWorld, contentRef, settle, GROUP_CELL } from './partygroup';
+import { groupWorld, contentRef, eventsOf, settle, GROUP_CELL, type Friend, type GroupWorld } from './partygroup';
 import { TestClient } from './helpers';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -59,6 +59,85 @@ test('finding 887: what a character\'s own script hid for good stays hidden afte
   await settle(400);
   assert.deepEqual((await enter(b.c)).disabled, [], 'the friend\'s own Heart is still to be struck');
 });
+
+// The visit itself (s2031, 24 December): the Heart was fought in a private copy, and the restore owed for that copy
+// (OT3-1453) was paid as its victor came back, just as their script hid the Heart.
+for (const first of ['the restore', 'the script'] as const) {
+  test(`finding 887: what the script hides on a visit stays hidden on it, when ${first} is first`, async (t) => {
+    const w = await groupWorld(t, { sharing: { scriptClasses: true } }, { [GROUP_CELL]: { 'c:99:0': { id: 'other' } } },
+      { 'script-classes.json': { lorkhanheart: row({ doonce: 2 }) }, 'client-local-refs.json': { [GROUP_CELL]: { [`c:${HEART}:0`]: 'lorkhanheart' } } });
+    const a = await w.join('Avis'), b = await w.join('Brannoc');
+    const shown = (c: TestClient) => eventsOf(c, 'ObjectEnabled')
+      .filter((v) => (v['ref'] as { __refnum?: { index?: number } } | undefined)?.__refnum?.index === HEART).map((v) => v['enabled']);
+    const hide = async (): Promise<void> => {
+      a.c.sendEvent('ObjectEnabled', { ref: contentRef(HEART), cellKey: GROUP_CELL, enabled: false, script: 'lorkhanheart' });
+      a.c.sendEvent('MemberVarUpdate', { ref: contentRef(HEART), cellKey: GROUP_CELL, name: 'doOnce', value: 2 });
+      await settle();
+    };
+    const fork = async (on: boolean): Promise<void> => {
+      if (on) w.server.phaseFacts.set(a.charId, GROUP_CELL, KEY, { t: 'forked', id: 'f887' });
+      else w.server.phaseFacts.clear(a.charId, GROUP_CELL, KEY);
+      await settle();
+    };
+    await fork(true);
+    if (first === 'the restore') {
+      await w.walk(a, '40,40');
+      await fork(false); // the copy goes while they are away
+      a.c.inbox.events.length = b.c.inbox.events.length = 0;
+      await w.walk(a, GROUP_CELL);
+      await a.c.waitUntil(() => shown(a.c).length > 0, 'the restore owed is paid');
+      assert.deepEqual(shown(a.c), [true]);
+      await hide();
+      assert.equal(shown(a.c).at(-1), false, 'the last word is the script\'s');
+    } else {
+      a.c.inbox.events.length = b.c.inbox.events.length = 0;
+      await hide();
+      await fork(false); // the copy goes while they stand there
+      assert.notEqual(shown(a.c).at(-1), true, 'the end of the fight does not show it again');
+      await fork(true);
+      await w.walk(a, '40,40');
+      await fork(false);
+      await w.walk(a, GROUP_CELL);
+      await settle(400);
+      assert.notEqual(shown(a.c).at(-1), true, 'nor does what is owed when they come back');
+    }
+    assert.deepEqual(shown(b.c), [], 'the friend beside them hears nothing of it');
+  });
+}
+
+// A CellSnapshotReplace shows again whatever it does not list as hidden, and it did not list what the character's own script hid.
+for (const [frame, send] of [
+  ['of a reset, one for everybody', (w: GroupWorld) => w.server.api.world.resetCell(GROUP_CELL)],
+  ['of a changed view, for one of them', async (w: GroupWorld, ...who: Friend[]) => { for (const f of who) await w.server.world.sendView(f.me, GROUP_CELL); }],
+] as [string, (w: GroupWorld, ...who: Friend[]) => Promise<void>][]) {
+  test(`finding 887: a new picture of the whole cell (${frame}) shows nobody what their own script hid`, async (t) => {
+    const ASLEEP = 30, HER = 'c:30:1', waits = row(); // finding 1410: hidden until their own script has shown her
+    const w = await groupWorld(t, { sharing: { scriptClasses: true } }, { [GROUP_CELL]: { 'c:99:0': { id: 'other' } } }, {
+      'script-classes.json': { lorkhanheart: row({ doonce: 2 }), azuraend: { ...waits, analysis: { ...waits.analysis, wakesOnShow: { state: 2 } } } },
+      'client-local-refs.json': { [GROUP_CELL]: { [`c:${HEART}:0`]: 'lorkhanheart', [`c:${ASLEEP}:0`]: 'azuraend' } } });
+    const a = await w.join('Avis'), b = await w.join('Brannoc');
+    a.c.sendEvent('MemberVarUpdate', { ref: contentRef(HEART), cellKey: GROUP_CELL, name: 'doOnce', value: 2 });
+    a.c.sendEvent('MemberVarUpdate', { ref: contentRef(ASLEEP), cellKey: GROUP_CELL, name: 'state', value: 2 });
+    await settle();
+    const pictures = async (): Promise<(Cell & { hold?: Record<string, boolean> })[]> => {
+      a.c.inbox.events.length = b.c.inbox.events.length = 0;
+      await send(w, a, b);
+      const got = [];
+      for (const f of [a, b]) got.push((await f.c.waitEvent('CellSnapshotReplace', (v) => (v as Cell).cellKey === GROUP_CELL)).value as Cell & { hold?: Record<string, boolean> });
+      return got;
+    };
+    const [mine, theirs] = await pictures();
+    assert.deepEqual(mine!.disabled, [KEY], 'the Heart they destroyed stays away; she whom their script has shown stays');
+    assert.deepEqual(theirs!.disabled, [HER], 'the friend has both still to come: the Heart stands, she is hidden');
+
+    w.party(a, b);
+    await settle(400);
+    const [lead, guest] = await pictures();
+    assert.ok(lead!.disabled.includes(KEY));
+    assert.ok(!guest!.disabled.includes(KEY), "the friend's own Heart stands, in the world of the one who is done too");
+    assert.ok(guest!.disabled.includes(HER) || guest!.hold?.[HER] === false, 'and their own script still finds her hidden');
+  });
+}
 
 test('finding 887: the scanner finds the scripts that hide their own object once', async () => {
   const { hidesOnce } = await import(SCANNER) as unknown as { hidesOnce: (text: string) => Record<string, number> | null };

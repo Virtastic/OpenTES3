@@ -15,14 +15,13 @@
 // pose:
 //   plate  A snapped 4000 u away (the background without A)
 //   solid  A back, no effect
-//   cham   A after casting a minted self spell of Chameleon 50 for 60 s (s156's castSelf: the spell
-//          stance and the use key on A's engine; a temporary effect, so identity.lua ships it and
+//   cham   A after potions of Chameleon, 50 points together (a temporary effect, so identity.lua ships it and
 //          avatars.lua VISIBLE_EFFECT puts it on B's puppet of A, checked before the frame)
-//   invis  A after a minted Invisibility 100 for 60 s, cham dispelled first
+//   invis  A after a potion of Invisibility for 60 s, cham dispelled first
 //   after  A after both are dispelled
 // (Proof run 4af9ae17: the first draft used `Player->Cast "<spell>" Player`, which on the player only
 // SELECTS the spell (OpCast, vanilla too): no effect was ever applied and every frame was A solid.)
-// A fixed magnitude: the minted record has no roll, so the threshold below is set for 50.
+// A fixed magnitude: the potions have no roll, so the threshold below is set for 50.
 //
 // THE METRIC (no projection needed): the mask is every pixel where solid differs from plate by more
 // than MASK_D (summed |dRGB|): A's body as B sees it. Over that mask, the apparent opacity of a frame X
@@ -71,6 +70,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runLine } from './_trib.mjs'; // weather, vanity, first person
+import { drink } from './_journey.mjs';
 import { RETAIL } from './_phase.mjs';
 import { decodePng, encodePng } from '../image-diff.mjs';
 import { SERVER_RULES, SPOTS, faceCommand, shaderErrors } from '../look-ab.mjs';
@@ -126,32 +126,11 @@ const actives = async (c) => {
   await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, `${c.name}: actives answered`);
   return String(await c.eval('window.omw.state.actives')).split(',').filter(Boolean);
 };
-/** s156's cast: a minted one-effect self spell, learned and selected, the spell stance and the use key
- *  on A's own engine (a real cast, so the effect mirror carries it to every friend). Returns its id. */
-export async function castSelf(ctx, c, effect, magnitude, seconds) {
-  await c.eval("if (window.omw.state) { window.omw.state.mintedSpell = null; window.omw.state.actives = null; } 'cleared';");
-  await c.cmd(`mintspell:${effect}:${magnitude}:${seconds}`);
-  await c.waitFor("typeof window.omw.state.mintedSpell === 'string'", 10_000, `${c.name}: the spell was minted and selected`);
-  const id = await c.eval('window.omw.state.mintedSpell');
-  await c.waitFor(`Object.values(JSON.parse(window.omw.state.netRecords||"{}")).includes(${JSON.stringify(id)})`, 20_000, `${c.name}: the minted spell is registered with the server`);
-  await c.cmd('setskill:illusion:65');
-  const peerMp = String(await c.eval('window.omw.state.selfMagicka||""'));
-  const mpBase = Number(peerMp.split('/')[1]) || 40;
-  await c.cmd(`setmpbase:${mpBase + 60}`);
-  await ctx.sleep(1_500);
-  await c.cmd('setmp:300');
-  if (peerMp.includes('/')) await c.waitFor(`Number(String(window.omw.state.selfMagicka||"0/0").split("/")[0]) >= ${mpBase + 55}`, 30_000, `${c.name}: the peer reports a pool that funds the cast`);
-  await c.cmd('stance:spell');
-  await ctx.sleep(700);
-  let now = [];
-  for (let attempt = 0; attempt < 3 && !now.includes(id); attempt++) {
-    await c.cmd('press:500');
-    await ctx.sleep(1_800);
-    now = await actives(c);
-  }
-  if (!now.includes(id)) throw new Error(`${c.name}: the cast of ${effect} (${id}) did not take (actives: ${now})`);
-  return id;
-}
+/** What A drinks for each effect: Chameleon 20 and 20 for 60 s and, last, 10 for 30 s; Invisibility for 60 s. The server refuses the spells this made until
+ *  2026-12-25 (finding 1690, _journey.mjs drink); the same relay carries a potion to every friend (s2752 drinks the same). */
+export const DRINKS = { chameleon: ['p_chameleon_e', 'p_chameleon_e', 'p_chameleon_s'], invisibility: ['p_invisibility_e'] };
+async function takes(ctx, a, effect) { for (const id of DRINKS[effect]) await drink(ctx, a, id); }
+async function dispels(a, effect) { for (const id of new Set(DRINKS[effect])) await a.cmd(`dispel:${id}`); }
 /** B's puppet of A carries `n` mirrored effects (avatars.lua VISIBLE_EFFECT) within 15 s. */
 async function puppetCarries(ctx, b, idA, n, what) {
   const row = `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(String(idA))}]||{})`;
@@ -237,8 +216,10 @@ export default async function run(ctx) {
 
   // Each frame, then its own plate with A snapped away; A comes back (facing B) before the next step.
   const back = async () => { const p = await place(ctx, a, A_AT); await a.cmd(faceCommand(p, YAW + 180, 0)); return p; };
+  const still = {}; // the shortest potion runs for 30 s: was it still at work?
   const frame = async (name) => {
     const x = await shot(ctx, b, name);
+    await still[name]?.();
     const aPose = await poseNow(a);
     await place(ctx, a, A_AWAY);
     const plate = await shot(ctx, b, `${name}-plate`);
@@ -249,26 +230,28 @@ export default async function run(ctx) {
 
   // OT3-1538 (proof run 4af9ae17): `Player->Cast` on the PLAYER only selects the spell (OpCast,
   // vanilla too): the old steps never applied an effect, so every frame was A drawn solid. A now
-  // casts for real, s156's way (a minted one-effect self spell, the spell stance and the use key), and
+  // drinks for real, and
   // B's puppet of A must carry the effect before the frame, so a failure names the relay or the shader.
   await back();
-  const chamId = await castSelf(ctx, a, 'chameleon', CHAM_MAG, 60);
+  await takes(ctx, a, 'chameleon');
   await a.cmd('stance:none').catch(() => {});
-  await puppetCarries(ctx, b, idA, 1, 'Chameleon');
+  await puppetCarries(ctx, b, idA, DRINKS.chameleon.length, 'Chameleon');
   const fadeCham = await puppetFade(ctx, b, idA, (f) => f.cham >= CHAM_MAG - 1 && f.alpha > 0 && f.alpha <= 0.55, `Chameleon ${CHAM_MAG} at alpha 0.5`);
+  still.cham = () => puppetFade(ctx, b, idA, (f) => f.cham >= CHAM_MAG - 1, `Chameleon ${CHAM_MAG} still, when the picture was taken`);
   const cham = await frame('cham');
 
   await back();
-  await a.cmd(`dispel:${chamId}`);
+  await dispels(a, 'chameleon');
   await puppetCarries(ctx, b, idA, 0, 'nothing (Chameleon dispelled)');
-  const invisId = await castSelf(ctx, a, 'invisibility', 100, 60);
+  await takes(ctx, a, 'invisibility');
   await a.cmd('stance:none').catch(() => {});
-  await puppetCarries(ctx, b, idA, 1, 'Invisibility');
+  await puppetCarries(ctx, b, idA, DRINKS.invisibility.length, 'Invisibility');
   const fadeInvis = await puppetFade(ctx, b, idA, (f) => f.inv > 0 && f.alpha >= 0 && f.alpha <= 0.1, 'Invisibility at alpha 0.05');
+  still.invis = () => puppetFade(ctx, b, idA, (f) => f.inv > 0, 'Invisibility still, when the picture was taken');
   const invis = await frame('invis');
 
   await back();
-  await a.cmd(`dispel:${invisId}`);
+  await dispels(a, 'invisibility');
   await puppetCarries(ctx, b, idA, 0, 'nothing (Invisibility dispelled)');
   const fadeAfter = await puppetFade(ctx, b, idA, (f) => f.inv === 0 && f.cham === 0 && f.alpha >= 0.99, 'solid again (alpha 1)');
   const after = await frame('after');

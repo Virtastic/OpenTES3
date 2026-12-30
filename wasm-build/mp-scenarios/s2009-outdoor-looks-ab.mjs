@@ -4,16 +4,42 @@
 // not a gate: it SKIPS unless MEASURE_ON=1. Retail, the managed sim peer, one client at a time.
 //
 // The plan is wasm-build/outdoor-looks.mjs (exact places, views, hours, weathers), pinned by
-// server/test/outdoorplan.test.ts. The first eight looks are off by default until the maintainer says yes:
+// server/test/outdoorplan.test.ts. The first nine looks are off by default until the maintainer says yes:
 //   seastate (?seastate=)    the sea follows the wind
 //   grasstint (?grasstint=)  grass as dark as its ground (with ?grass=1)
 //   wind (?wind=)            plants bend in the wind
 //   todease (?todease=)      dawn and dusk without bends
 //   mirror (?mirror=)        the banks, houses and trees in the water, not the sky alone
 //   farlamps (?farlamps=)    a town's lamp posts from afar
+//   farpose (?farpose=)      distant banners hang instead of lying flat, distant striders have the arms under their head
+//   swapease (?swapease=)    banners and striders do not jump when their cell comes in (a film while running)
+//   calmleaves (?calmleaves=) distant leaves and ropes flicker less, low and mid (films while running)
+//   farbeasts (?farbeasts=)  low shows creatures as far as medium does
+//   smallfar (?smallfar=)    small things in the far land do not pop up as one walks
+//   sharpland (?sharpland=)  medium: hillsides from 117 m on in their real textures
 //   farhills (?farhills=)    distant hills with their true shape
+//   meshround (?meshround=)  rounder pots, barrels, stalks and trunks
+//   meshflat (?meshflat=)    walls that shade flat, edges that catch the light
+//   watercull (?watercull=)  the water's pictures are not drawn while no water is in view (a saving: must look alike)
+//   groundpass (?groundpass=) the near ground drawn once, not once per texture (a saving: must look alike)
+//   refrdist (?refrdist=)    the sea floor is drawn to 8192 units only (a saving: must look alike)
+//   waterhue (?waterhue=)    no teal shallows in the red light of a storm or a sunset, mid and high
 //   shore (?shore=)          lighter shallows, a soft waterline
+//   windowlight (?windowlight=)  windows of lived-in houses lit at night
+//   bodysplash (?bodysplash=)  drops and foam where somebody falls into the water (`fall` scenes)
+//   wakefoam (?wakefoam=)    foam behind who wades (`wade` scenes)
 //   blizzard (?blizzard=)    a blizzard's flakes hold their place while the player runs (`run` scenes)
+//   snoweye (?snoweye=)      open snow at noon is not dimmed to evening, mid and high on a card of its own
+//   ripplebody (?ripplebody=)  rings in the water that fit the body and its speed (`wade` scenes)
+//   whitewater (?whitewater=)  waterfalls lit as water: brighter in the shade, glints on the streaks
+//   fallfoam (?fallfoam=)  white churn on the water where a waterfall lands
+//   fallripple (?fallripple=)  rings go out on the water where a waterfall lands
+//   fallspeed (?fallspeed=)  waterfalls leave the lip slowly and gather speed as they fall (a film)
+//   starlite (?starlite=)    the small stars as one light mesh; on low it brings them along (OUTDOOR_TIERS=low)
+//   worldedge (?worldedge=)  a smaller world's edges smoothed before it is enlarged (with ?rs=0.75)
+//   lownight (?lowsky=1&lownight=)  clear nights as dim as in the original
+//   lowsky (?lowsky=)        evenings under clouds as dim as in the original
+//   stormsight (?stormsight=) fog, ash, blight and blizzard that hide the land where the original's do
 // then what ships on: stars, distland, smaa, ownstage, plume, grain, relief (and what the plan lists after them). Clients are shared:
 // one with every look of the run off takes all the before pictures (one more with ?grass=1 for grasstint), an
 // after client has one look on, or two that no scene of the other shows (SHARE in the plan): each row of the
@@ -41,12 +67,14 @@ import { RETAIL } from './_phase.mjs';
 import { atPose, bootClient, comparePngs, errMsg, faultLines, poseHolds, shoot } from './_abrun.mjs';
 import { forceWeather, pinHour, pinViewDistance, poseNow, settleScene, setupCamera, snapToSpot, standBeforeNpc } from './_fixedpose.mjs';
 import { awaitSky } from './_webgpuab.mjs';
+import { runLine } from './_trib.mjs';
 import { SERVER_RULES, SHADER_ERROR_RE, WEATHER, shaderErrors } from '../look-ab.mjs';
 import { RENDERER_EXPR } from '../gpu-modes.mjs';
 import { decodePng } from '../image-diff.mjs';
-import { frameSummary } from '../renderer-ab.mjs';
+import { STRIKE_RE, strikesOf } from './s1611-shared-lightning.mjs';
+import { frameSummary, keptNote } from '../renderer-ab.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
-import { clipName, clipScript, HOP, LOOKS, SPAWN, SPAWN_REGION, mergeRows, outdoorExpected, outdoorMinutes, outdoorPlan, outdoorSheet, partsPerFrame, rendererLeft, seaDrawn, SEA_SLIP, seasAlike, shotName, slowerBy, skyCovered } from '../outdoor-looks.mjs';
+import { clipName, clipScript, HOP, LOOKS, SPAWN, SPAWN_REGION, mergeRows, outdoorExpected, outdoorMinutes, outdoorPlan, outdoorSheet, partsPerFrame, rendererLeft, seaDrawn, SEA_SLIP, seasAlike, shotName, slowerBy, skyCovered, strikeFilmed } from '../outdoor-looks.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'outdoor-looks');
@@ -55,7 +83,7 @@ const RENDERER = process.env.OUTDOOR_RENDERER === 'webgl2' ? 'webgl2' : 'webgpu'
 const BUDGET_RE = /Generated maps: budget of/;
 const SAMPLE_S = num('MEASURE_SAMPLE_S', 5);
 let PLAN = [], PLAN_ERROR = null;
-try { PLAN = outdoorPlan({ looks: list('OUTDOOR_LOOKS'), scenes: list('OUTDOOR_SCENES'), tiers: list('OUTDOOR_TIERS').length ? list('OUTDOOR_TIERS') : ['high'] }); } catch (e) { PLAN_ERROR = String(e?.message ?? e); }
+try { PLAN = outdoorPlan({ looks: list('OUTDOOR_LOOKS'), scenes: list('OUTDOOR_SCENES'), tiers: list('OUTDOOR_TIERS').length ? list('OUTDOOR_TIERS') : ['high'], renderer: RENDERER }); } catch (e) { PLAN_ERROR = String(e?.message ?? e); }
 
 export const windowSize = process.env.MEASURE_WINDOW || '1920,1080';
 export const managedPeer = true;
@@ -133,6 +161,27 @@ async function mapsHeld(ctx, c, s, before) {
   return g.ok && g.maps <= before ? null : `${s.name}: ${g.maps - before} generated maps were made after the second entry (${g.queued} waiting): the picture lacks them`;
 }
 
+const CARRIED_LEFT = 17; // MWWorld::InventoryStore::Slot_CarriedLeft
+const STRIKE_WAIT_S = 300; // one strike in four is of the closest kind, about one a minute: none in five minutes once in 150
+/** `strike` scenes: films one after the other until one shows a strike of the closest kind; else the one with the closest. */
+async function strikeFilm(c, s) {
+  let best = { webm: null, dist: null }, films = 0;
+  for (const end = Date.now() + STRIKE_WAIT_S * 1000; best.dist !== 0 && Date.now() < end; films++) {
+    const from = Date.now(), webm = await c.evalAsync(clipScript(s.clip));
+    const dist = strikeFilmed(strikesOf(c.logMatches(STRIKE_RE)), from, s.clip);
+    if (dist !== null && (best.dist === null || dist < best.dist)) best = { webm, dist };
+  }
+  return { ...best, films };
+}
+
+/** `fall` scenes: the player is set `fall` units over the sea one second into the film. */
+async function fallFilm(ctx, c, s) {
+  const film = c.evalAsync(clipScript(s.clip));
+  await ctx.sleep(1000);
+  await runLine(ctx, c, 'fargoth', `Player->SetPos Z, ${s.fall}`);
+  return { webm: await film };
+}
+
 async function shootBoot(ctx, b, n) {
   const out = { ...b, groups: undefined, problems: [], shots: {}, minutes: null };
   const t0 = Date.now();
@@ -163,34 +212,62 @@ async function shootBoot(ctx, b, n) {
             }
             out.problems.push(...[made.problem, lacks].filter(Boolean));
           }
+          if (s.holds) { // OT3-1232: a light in the left hand, as s2005 does it
+            await c.cmd(`equip:${s.holds}:${CARRIED_LEFT}`);
+            await c.waitFor(`String(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(s.holds)}) >= 0`, 30_000, `the ${s.holds} in the hand`);
+            await ctx.sleep(2000); // the arm comes up
+          }
           if (s.run) { // pictures on the way: the run is started, then the frames are taken
-            await c.cmd(`walk:0,1,${s.run}:run`);
+            await c.cmd(`walk:0,1,${s.run}${s.stroll ? '' : ':run'}`); // stroll: at a walk
             await ctx.sleep(1500);
+          }
+          if (s.wade) { // out into the water and back, then the pictures at once: the wake lies ahead
+            for (const way of [1, -1]) {
+              await c.cmd(`walk:0,${way},${s.wade}:run`);
+              await ctx.sleep(s.wade + 150);
+            }
           }
           if (s.npc) {
             const [, q] = await standBeforeNpc(ctx, c, s);
             ctx.log(`  ${s.name}: ${s.npc.distance} units before ${s.npc.rec}, at ${Math.round(q?.x)},${Math.round(q?.y)}`);
           }
+          if (s.fists) { // the raised fists: does the storm lie on one's own arms
+            await c.cmd('stance:weapon');
+            await ctx.sleep(3000);
+          }
           const files = [];
           let scene = null;
           for (let i = 0; i < (s.frames ?? 1); i++) {
-            if (i) await ctx.sleep(700);
+            if (i) await ctx.sleep(1000 * (s.gap ?? 0.7));
             files.push(shotName({ ...b, look: s.look }, s, i));
             const st = await shoot(c, join(OUT, files[i]), { maxDominant: s.sky ? 0.98 : 0.85 });
             scene ??= st;
           }
+          if (s.swapAt) { // what the film is for happens so many units on: it has to begin before
+            const now = await poseNow(c), begun = Math.round(Math.hypot(now.x - s.x, now.y - s.y));
+            ctx.log(`  ${s.name}: the film begins ${begun} units on, the swap comes at ${s.swapAt}`);
+            if (!(begun < s.swapAt - 100)) out.problems.push(`${s.name}: the film began too late to show the swap (${begun} units on)`);
+          }
+          if (s.fists) await c.cmd('stance:none');
           let clip = null;
           if (s.clip) try { // no clip is a note, not a failure: the pictures stand
-            const webm = Buffer.from(await c.evalAsync(clipScript(s.clip)), 'base64');
+            const film = s.strike ? await strikeFilm(c, s) : s.fall !== undefined ? await fallFilm(ctx, c, s) : { webm: await c.evalAsync(clipScript(s.clip)) };
+            if (s.strike) ctx.log(`  ${s.name}: ${film.films} films, the closest strike in one is of kind ${film.dist ?? 'NONE'} (0 is the closest)`);
+            if (!film.webm) throw new Error(`no strike of lightning in ${STRIKE_WAIT_S} s`);
+            if (film.dist > 0) out.problems.push(`${s.name}: the closest strike filmed in ${STRIKE_WAIT_S} s is of kind ${film.dist}: the pair cannot be compared`);
+            const webm = Buffer.from(film.webm, 'base64');
             if (webm.length < 20_000) throw new Error(`only ${webm.length} bytes`);
             writeFileSync(join(OUT, clip = clipName({ ...b, look: s.look }, s)), webm);
-          } catch (e) { clip = null; ctx.log(`  ${s.name}: NO CLIP: ${errMsg(e)}`); }
+          } catch (e) { clip = null; ctx.log(`  ${s.name}: NO CLIP: ${errMsg(e)}`); if (s.strike) out.problems.push(`${s.name}: no film: ${errMsg(e)}`); }
           let drift = null;
           if (s.run) {
             const now = await poseNow(c), went = Math.round(Math.hypot(now.x - s.x, now.y - s.y));
             ctx.log(`  ${s.name}: ran ${went} units`);
-            if (!(went > 300)) drift = `the player did not run (${went} units)`;
+            if (!(went > (s.least ?? 300))) drift = `the player did not run far enough (${went} units)`;
             await c.cmd('walk:0,1,1');
+          } else if (s.wade) { // the two ways are not of one length to the unit
+            const now = await poseNow(c), off = Math.round(Math.hypot(now.x - s.x, now.y - s.y));
+            if (off > 120) drift = `${off} units from the place after the run in the water`;
           } else if (!s.npc) {
             drift = await poseHolds(c, s);
             if (drift && s.sea) { // the rock at the point is steep: one slips a little, on both sides alike
@@ -215,9 +292,16 @@ async function shootBoot(ctx, b, n) {
           out.shots[s.name] = { files, file: files[0], clip, clock: g.clock, pose: at.pose, settled: at.settled, scene, ...await cost(c) };
           const o = out.shots[s.name];
           ctx.log(`  ${b.side} ${b.tier} ${s.name}: ${o.p50} ms p50, ${o.p95} p95, engine ${o.engineMs} ms, draws ${o.draws ?? '?'}${at.settled ? '' : ` NOT SETTLED ${at.reason}`}, sky after ${sky.waitedS} s -> ${files.join(', ')}`);
+          const kept = keptNote(o.perf, c.logMatches(/\[gpu\] perf frame /));
+          if (kept) ctx.log(`  KEPT ${b.side} ${b.tier} ${s.name}: ${kept}`);
         } catch (e) {
           out.problems.push(`${s.name}: ${errMsg(e)}`);
           ctx.log(`  ${b.side} ${s.name}: FAILED ${errMsg(e)}`);
+          if (s.fists) await c.cmd('stance:none').catch(() => {});
+        }
+        if (s.holds) { // left in the hand it would light every later picture, so without this the boot ends here
+          await c.cmd(`unequip:${CARRIED_LEFT}`);
+          await c.waitFor(`String(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(s.holds)}) < 0`, 30_000, `${s.name}: the ${s.holds} put away; the scenes after it are not taken`);
         }
       }
     }
@@ -253,15 +337,16 @@ async function costRun(ctx, turns) {
       if (!sky.arrived) say(`${sky.reason} after ${sky.waitedS} s`);
       await atPose(ctx, c, s, { snap: false });
       await ctx.sleep(8000); // the longest stops of a new place are over
+      if (s.run) await c.cmd(`walk:0,1,${sample * 1000 + 2000}${s.stroll ? '' : ':run'}`); // what comes in, or is drawn anew, on the way: the longest frame says
       const phases = async () => JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwPhases||null)').catch(() => 'null')) || 'null');
       const p0 = await phases(), f = frameSummary(JSON.parse(await c.evalAsync(sampleFrames(sample * 1000)))), parts = partsPerFrame(p0, await phases());
       const perf = JSON.parse(String(await c.eval(RENDERER === 'webgpu' ? 'JSON.stringify(globalThis.__omwWgpuPerf||null)' : 'JSON.stringify(window.__omwGlPerf||null)').catch(() => 'null')) || 'null');
-      const one = { turn, p50: f.p50, p95: f.p95, frames: f.frames, engine: Number(await c.eval('window.__frameMs||0').catch(() => 0)) || null, parts, draws: Math.round(perf?.draws ?? 0) || null, gpu: perf?.gpuMs ?? null };
+      const one = { turn, p50: f.p50, p95: f.p95, max: f.max, frames: f.frames, engine: Number(await c.eval('window.__frameMs||0').catch(() => 0)) || null, parts, draws: Math.round(perf?.draws ?? 0) || null, gpu: perf?.gpuMs ?? null };
       runs.push(one);
       if (!parts) say('no window.__omwPhases: the time by part is not known');
-      const drift = await poseHolds(c, s);
+      const drift = s.run ? null : await poseHolds(c, s);
       if (drift) say(drift);
-      ctx.log(`COST RUN ${i + 1} ${s.look} ${turn} ${b.tier} ${s.name}: frame p50 ${f.p50} p95 ${f.p95} ms over ${f.frames} frames; engine ${one.engine} ms; by part ${Object.entries(parts ?? {}).map(([k, v]) => `${k} ${v}`).join(', ') || '?'}; `
+      ctx.log(`COST RUN ${i + 1} ${s.look} ${turn} ${b.tier} ${s.name}: frame p50 ${f.p50} p95 ${f.p95} longest ${f.max} ms over ${f.frames} frames; engine ${one.engine} ms; by part ${Object.entries(parts ?? {}).map(([k, v]) => `${k} ${v}`).join(', ') || '?'}; `
         + `draws ${one.draws ?? '?'}; GPU ${one.gpu?.toFixed?.(2) ?? '?'} ms`);
     } catch (e) { say(errMsg(e)); runs.push(null); } finally { await c?.close?.(); }
   }

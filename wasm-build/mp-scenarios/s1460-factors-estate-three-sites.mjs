@@ -144,14 +144,14 @@ async function layoutUntil(ctx, token, label, groups, want, what, ms = 120_000) 
 }
 const aldam = async (c) => (await probeAll(c))[ALDAM] ?? null;
 /** Waits for Aldam to stand within 600 u of the player on the player's screen (he follows). */
-async function aldamNear(ctx, c, what) {
+export async function aldamNear(ctx, c, what) {
   await c.waitFor(`(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(ALDAM)}];var p=JSON.parse(window.omw.state.pose||"null");return !!r&&!!p&&Math.hypot(r.x-p.x,r.y-p.y)<600;})()`,
     180_000, `${c.name}: Aldam never reached ${what} (he follows the player: Aldam on the screen ${JSON.stringify(await aldam(c))}, pose ${await c.eval('window.omw.state.pose||""')})`);
 }
 /** Holds `c` beside Aldam until his follow is known where he walks: the client reports it once a second (companion.lua
  *  POLL), the server logs it, and the peer hangs him on the player's body, which alone carries him along on a scripted
  *  move. A player moved off within that second would leave him in the mine. Said, not failed: aldamNear() judges it. */
-async function followKnown(ctx, c) {
+export async function followKnown(ctx, c) {
   const claim = await waitSrv(ctx, 'actor.follow_claim', (ev) => ev.findLast((e) => e.from === c.name && e.follow !== null && e.follow !== undefined), 30_000, "Aldam's follow").catch(() => null);
   if (!claim) { ctx.log(`  (${c.name}: the server logged no actor.follow_claim for Aldam in 30 s; leading him off anyway)`); return; }
   const aimed = () => peerLines(ctx).some((l) => l.toLowerCase().includes(`follow claim: ${ALDAM} -> player ${claim.follow} target=yes`));

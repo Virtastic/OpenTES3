@@ -35,30 +35,13 @@ async function resultAfter(c, op, seq, what) {
     STEP, what);
   return resultOf(c);
 }
-async function letterRow(ctx, toName) {
+/** The last letter written (there is one). */
+async function letterRow(ctx) {
   const { DatabaseSync } = await import('node:sqlite');
   const { join } = await import('node:path');
   const db = new DatabaseSync(join(ctx.serverDataDir, 'players.db'), { readOnly: true });
-  try { return db.prepare('SELECT id, escrow, from_name FROM mail WHERE to_name = ? ORDER BY id DESC LIMIT 1').get(toName) ?? null; }
+  try { return db.prepare('SELECT id, escrow, from_name FROM mail ORDER BY id DESC LIMIT 1').get() ?? null; }
   finally { db.close(); }
-}
-
-const PLACEHOLDERS = new Set(['adventurer', 'new character']); // the slot labels before a name (accounts.ts PLACEHOLDER_NAMES)
-async function characterNameOf(ctx, account) {
-  assert.ok(account, 'B has no account name (__omwSelfName)');
-  const { DatabaseSync } = await import('node:sqlite');
-  const { join } = await import('node:path');
-  let names = [];
-  for (const until = Date.now() + STEP; Date.now() < until; await ctx.sleep(1_000)) {
-    const db = new DatabaseSync(join(ctx.serverDataDir, 'accounts.db'), { readOnly: true });
-    try {
-      names = db.prepare("SELECT json_extract(c.value, '$.name') AS n FROM accounts, json_each(accounts.doc, '$.characters') c WHERE accounts.key = lower(?)")
-        .all(account).map((r) => String(r.n ?? ''));
-    } finally { db.close(); }
-    const real = names.find((n) => n && !PLACEHOLDERS.has(n.toLowerCase()));
-    if (real) return real;
-  }
-  throw new Error(`B's character (account ${account}) still has no real name in accounts.db after ${STEP / 1000} s: ${JSON.stringify(names)}`);
 }
 
 export default async function run(ctx) {
@@ -67,11 +50,10 @@ export default async function run(ctx) {
   // --- 1. B exists, then leaves.
   let b = await ctx.launchClient('mail-b', '', BOOT);
   await b.waitFor('window.omw.state.journalSynced === "true"', STEP, 'B: JournalSync consumed');
-  // OT3-650: a letter is addressed to a CHARACTER (mail.ts -> accounts.characterByName), not to the
-  // account the page knows (window.__omwSelfName is the mpuser): cd895b59 refused it no_such_player
-  // both tries. B's character name is read from the server's accounts.db by B's account, once the
-  // slot no longer carries a placeholder (chargen, or the session name a refused one is swapped for).
-  const bName = await characterNameOf(ctx, await nameOf(b));
+  // OT3-3805: a letter is addressed to the name people read, here the account's (no public name is chosen); a character's
+  // own name is known to its player alone.
+  const bName = await nameOf(b);
+  assert.ok(bName, 'B has no name (__omwSelfName)');
   await b.waitFor('!!window.omw.state.mail', STEP, 'B: the mailbox arrived at join ([mail] enabled: the Mail tab mirror)');
   b.close();
   await ctx.sleep(3_000);
@@ -90,7 +72,7 @@ export default async function run(ctx) {
   assert.equal(sent.ok, true, `A's letter was refused: ${JSON.stringify(sent)}`);
   assert.equal(await countUntil(ctx, a, ITEM, (n) => n === dagA - 1), dagA - 1, "the dagger did not leave A's pack");
   assert.equal(await countUntil(ctx, a, GOLD, (n) => n === goldA - 50), goldA - 50, "50 gold did not leave A's pack");
-  const row = await letterRow(ctx, bName);
+  const row = await letterRow(ctx);
   assert.ok(row && row.escrow, `no letter holding the attachments on disk for ${bName}: ${JSON.stringify(row)}`);
   const escrow = JSON.parse(row.escrow);
   assert.deepEqual(escrow.items.map((i) => `${i.id}:${i.n}`).sort(), [`${GOLD}:50`, `${ITEM}:1`], `the escrow holds ${row.escrow}`);
@@ -122,7 +104,7 @@ export default async function run(ctx) {
   assert.equal(got.ok, true, `the collect was refused: ${JSON.stringify(got)}`);
   assert.equal(await countUntil(ctx, b, ITEM, (n) => n === dagB + 1), dagB + 1, 'B did not gain exactly one dagger');
   assert.equal(await countUntil(ctx, b, GOLD, (n) => n === goldB + 50), goldB + 50, 'B did not gain exactly 50 gold');
-  assert.equal((await letterRow(ctx, bName))?.escrow ?? null, null, 'the letter on disk still holds items after the collect');
+  assert.equal((await letterRow(ctx))?.escrow ?? null, null, 'the letter on disk still holds items after the collect');
 
   // The dupe attempt: the same collect again.
   const seqB2 = Number((await resultOf(b)).seq || 0);

@@ -220,12 +220,12 @@ test('finding 035: SDL scancodes name the physical keys the page sees (e.code)',
   assert.equal(label('F5'), 'F5');
 });
 
-test('finding 035: the binding reaches the page: engine getter, mp.actionKey, social.lua mirror, the route call', opts, () => {
+test('finding 035: the binding reaches the page: engine getter, mp.actionKey, social.lua mirror, the route call', opts, (t) => {
   srcMatch(html, /socialKey: \(mpState\(\) \|\| \{\}\)\.socialKey \}\);/, 'the keydown handler hands the mirror to the route');
   const root = new URL('../../', import.meta.url);
   const lua = new URL('openmw/files/data/scripts/mp/social.lua', root);
   const cpp = new URL('openmw/apps/openmw/mwmp/luabindings.cpp', root);
-  if (!existsSync(lua) || !existsSync(cpp)) return;
+  if (!existsSync(lua) || !existsSync(cpp)) { t.skip('the engine\'s half was not read: openmw/ is not here'); return; }
   const l = readFileSync(lua, 'utf8');
   srcMatch(l, /mp\.actionKey\('social'\)/);
   srcMatch(l, /set\('socialKey', v\)/);

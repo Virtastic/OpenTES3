@@ -27,7 +27,9 @@
   So the second half did not work here. **Cause (read, not proven):** the server's word `late` went out in the two seconds in which nobody
   held the cell, and is not said again. The player was alone there, so their
   line's end had emptied the area. He has the order and waits: by the code (`AiFollow::execute`) he starts once the player is back within about 500 u and in
-  sight, also after a new login, so nobody is stuck (read, not played). OT3-3453, January.
+  sight, also after a new login, so nobody is stuck (read, not played). OT3-3453.
+- **Mend of that (January, OT3-3453):** the server keeps the word for a minute, as the simulator does, and says it to whoever is given the cell, ahead of the
+  cell. Two more tests in `deadfollow1442.test.ts` with nobody holding the cell; results on the ticket. **Not played since** (s2175). Needs a peer bake (server).
 - **Left:** a player who went through a door in those seconds: the NPC is told to come, but does not follow through the door (read).
   A page reloaded or closed in those seconds (now 1446), a way back of more than two minutes (now 1445). An NPC told to attack the player on a dead line does not attack; left so on purpose.
 - **Needs:** an engine rebake, a server rebuild and the peer's C++ (second half).

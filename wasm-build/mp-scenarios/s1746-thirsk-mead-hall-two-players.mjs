@@ -8,8 +8,8 @@
 //     each player once), chief of Thirsk (100), Bereditte's book (BM_MeadHall_a 10) and the first mead (BM_MeadHall_b 10).
 // Every step is pinned to the retail masters by server/test/s1741plan.test.ts. After every step the idle character's
 // journal and weather are unchanged; both relog; players.db agrees.
-// THE HOOKS (SEAMS): PositionCell between cells, BM_Trial 100, the heart by give: (each body holds its own: s1746 does not
-// loot it), the activate: hook on the axe. NOT PLAYED: Svenja's death (110, 120), the seven days of BM_MeadHall_b 20.
+// THE HOOKS (SEAMS): PositionCell between cells, BM_Trial 100, the activate: hook on the axe. The heart comes
+// from the game (quest.corpse_loot; until 28 December a second one was given, and Svenja's line asks for exactly one). NOT PLAYED: Svenja's death (110, 120), the seven days of BM_MeadHall_b 20.
 // RETAIL DATA (Morrowind + Tribunal + Bloodmoon) + managed peer + TEST_HOOKS. Unrun at commit time.
 import { SOL_ANCH, solSkip, tablesEnv } from './_solsplay.mjs';
 import { playTwo } from './_tribplay.mjs';
@@ -18,7 +18,9 @@ export const managedPeer = true;
 export const serverEnv = tablesEnv;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 60 * 60_000;
-export const START = 'Solstheim, Thirsk';
+// Outdoors at its door, not `Solstheim, Thirsk`: a second door of the game's (ex_s_door_double_fixing, the one under repair)
+// leads outside the hall, a start by the cell's name takes that place, and both fell into the void once a second (28 December).
+export const START = '-19,23';
 export const ANCHORS = SOL_ANCH;
 const SVENJA = { npc: 'svenja snow-song', cell: 'solstheim, thirsk', at: [-93, -756, -246] };
 const OUTSIDE = { npc: 'svenja_outside', cell: '-19,23', at: [-155027, 190025, 1813] };
@@ -27,7 +29,7 @@ const OPEN = { ...SVENJA, q: Q, stage: 10, talk: [['greets', '327619181238492582
 const HUNT = { ...SVENJA, q: Q, stage: 30, talk: [[BEAST, '14575132012716315592'], [1, '1307729941889517608']] };
 const REST = [
   { kill: 'bm_udyrfrykte', cell: 'solstheim, lair of the udyrfrykte', at: [-204, 6177, -1152], q: Q, stage: 40 },
-  { ...OUTSIDE, q: Q, stage: 50, talk: [['greets', '45853406240032362']], pre: [{ item: ['ingred_udyrfrykte_heart', 1], why: "the beast's heart (its body is each player's own copy)" }] },
+  { ...OUTSIDE, q: Q, stage: 50, talk: [['greets', '45853406240032362']], pre: [{ item: ['ingred_udyrfrykte_heart', 1], own: true, why: "the beast's heart, which the server hands to whoever killed it; Svenja takes it from who has one, not two" }] },
   { ...OUTSIDE, q: Q, stage: 60, talk: [['one more task', '16522287571872312706']] },
   { use: 'act_bm_axe_hrothmund', cell: "solstheim, hrothmund's barrow", at: [4152, 6553, 15766], q: Q, stage: 70 },
   { ...SVENJA, q: Q, stage: 100, talk: [['greets', '332313450127732401']] },

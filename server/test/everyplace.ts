@@ -8,6 +8,7 @@
 import type { TestContext } from 'node:test';
 import { cpSync } from 'node:fs';
 import { giveItem } from '../src/core/owedgives';
+import { takesDeclared } from '../src/core/opentakes';
 import { groupWorld, contentRef, settle, until, GROUP_CELL, type GroupWorld } from './partygroup';
 import { MANIFEST, TestClient, tmpDataDir } from './helpers';
 
@@ -20,9 +21,13 @@ export const CHESTS: [number, string][] = [[301, GROUP_CELL], [302, HOUSE]];
 export const LOOSE: [number, string][] = [[4711, GROUP_CELL], [4712, HOUSE]];
 const DURABLE = new Set(['JournalEntry', 'ItemGain']); // outbox.lua DURABLE, what is used here
 const LIMITS = { harness: false, maxConnsPerIp: 64, loginPerMinPerIp: 6000 };
+/** As the release plays: script classes on (OMW_CLASSES=0: off). */
+const CONFIG = { limits: LIMITS, sharing: { scriptClasses: process.env.OMW_CLASSES !== '0' } };
 export const tables = {
   'phase-quests.json': { hort: { name: 'H', stages: [10, 50], items: { 50: { [RING]: 1 } } } },
   'phase-ref-effects.json': { stages: {}, writers: { 'hort:50': ['info:1'] } },
+  'script-classes.json': { hortscript: { run: 'client', why: ['reads-player'], attachedTo: ['hort_man'], analysis: { readsPlayer: ['journal'], globalsRead: [], globalsWritten: [],
+    refWrites: [], onActivate: false, onDeath: false, journalRead: ['hort'] } } },
 };
 
 /** Until the server has read everything sent so far. */
@@ -47,6 +52,8 @@ export class Mover {
   seq = 0;
   c!: TestClient;
   token: string | undefined;
+  /** The record in the last Welcome. */
+  told: Json = {};
   cell = GROUP_CELL;
   line: Line = 'live';
   /** Nothing is waited for: the next act goes out on the heels of this one. */
@@ -70,6 +77,8 @@ export class Mover {
   loose = new Set(LOOSE.map(([i]) => i));
   /** A refused take's things that were not in the pack any more: the move that took them out is refused next (objects.lua undoOwes). */
   owes = new Map<string, number>();
+  /** What the record no longer had when we came back: owed by the puts and drops that waited then, and by no other (objects.lua shortIs, OT3-3524). */
+  short = new Map<string, { n: number; moves: Set<number> }>();
   charId = '';
   log: string[] = [];
   constructor(public w: GroupWorld, readonly name: string, readonly rules: Rules) {}
@@ -85,7 +94,9 @@ export class Mover {
     this.queue.push(e);
     this.wire(name, e.body);
   }
-  declare(): void { this.wire('PlayerInventory', { items: [...this.pack].map(([id, n]) => ({ id, n })), isrc: 1 }); }
+  /** The newest number of SelfItemStates the page has applied: it goes back with the pack (identity.lua statesSeen). */
+  seen: number | undefined;
+  declare(): void { this.wire('PlayerInventory', { items: [...this.pack].map(([id, n]) => ({ id, n })), isrc: 1, ...(this.seen !== undefined ? { statesSeen: this.seen } : {}) }); }
   /** The engine has the item; the watch of the chest (op), the credit and the declaration go out, the first two in either order. */
   private gained(id: string, n: number, op: () => void, order: number): void {
     const credit = (): void => this.one('PlayerItemAcquired', { id, n });
@@ -146,7 +157,6 @@ export class Mover {
     const world = this.w.server.world as unknown as { cellCopy?: unknown }, was = world.cellCopy;
     world.cellCopy = () => true;
     try { await f(); await settle(20); await this.w.server.world.drain(); } finally { world.cellCopy = was; }
-    await this.answers();
   }
   async go(cell: string): Promise<void> {
     this.cell = cell;
@@ -184,23 +194,30 @@ export class Mover {
     if (this.line !== 'live' || this.left !== undefined) return; // the line is about to go: nothing comes back on it
     this.hear();
   }
-  private paid(id: string, n: number): number { const use = Math.min(n, this.owes.get(id) ?? 0); this.owes.set(id, (this.owes.get(id) ?? 0) - use); return use; }
+  private paid(id: string, n: number, move: number): number {
+    const s = this.short.get(id), first = s?.moves.has(move) ? Math.min(n, s.n) : 0;
+    if (s) s.n -= first;
+    const use = Math.min(n - first, this.owes.get(id) ?? 0);
+    this.owes.set(id, (this.owes.get(id) ?? 0) - use);
+    return first + use;
+  }
   /** What the server refused to take goes back into the pack. */
-  private returned(id: string, n: number): void { const k = n - this.paid(id, n); this.add(id, k); if (this.slowNo && k > 0) this.one('PlayerItemAcquired', { id, n: k }); }
+  private returned(id: string, n: number, move: number): void { const k = n - this.paid(id, n, move); this.add(id, k); if (this.slowNo && k > 0) this.one('PlayerItemAcquired', { id, n: k }); }
   hear(): void {
     const ev = this.c.inbox.events;
     let changed = false;
     for (; this.read < ev.length; this.read++) {
       const { name, value } = ev[this.read]!, v = value as Json;
-      if (name === 'ContainerOpResult') {
+      if (name === 'SelfItemStates') this.seen = v['seq'] as number;
+      else if (name === 'ContainerOpResult') {
         const o = this.pendingOps.get(v['opId'] as number);
         this.pendingOps.delete(v['opId'] as number);
-        if (o && v['ok'] !== true) { this.log.push(`refused ${o.op} ${o.id}: ${String(v['reason'])}`); if (o.op === 'take') { const out = Math.min(o.n, this.have(o.id)); this.add(o.id, -out); this.owes.set(o.id, o.n - out); } else this.returned(o.id, o.n); if (o.chest !== undefined) this.box(o.chest, o.id, o.op === 'take' ? o.n : -o.n); changed = true; }
+        if (o && v['ok'] !== true) { this.log.push(`refused ${o.op} ${o.id}: ${String(v['reason'])}`); if (o.op === 'take') { const out = Math.min(o.n, this.have(o.id)); this.add(o.id, -out); this.owes.set(o.id, o.n - out); } else this.returned(o.id, o.n, v['opId'] as number); if (o.chest !== undefined) this.box(o.chest, o.id, o.op === 'take' ? o.n : -o.n); changed = true; }
       } else if (name === 'ObjectSpawnAck' || name === 'ObjectSpawnRefused') {
         const t = this.temp.get(v['tempId'] as number);
         this.temp.delete(v['tempId'] as number);
         if (t && name === 'ObjectSpawnAck') this.floor.set(v['netId'] as number, t);
-        else if (t) { this.log.push(`refused drop ${t[0]}: ${String(v['reason'])}`); this.returned(t[0], t[1]); changed = true; }
+        else if (t) { this.log.push(`refused drop ${t[0]}: ${String(v['reason'])}`); this.returned(t[0], t[1], v['tempId'] as number); changed = true; }
       } else if (name === 'ObjectTakeResult') {
         const g = this.grabs.get(v['opId'] as number);
         this.grabs.delete(v['opId'] as number);
@@ -246,7 +263,7 @@ export class Mover {
   /** `fresh`: a new page (reloaded); else the page that was cut off, on its token or signed in anew. */
   async back(fresh: boolean, token = true): Promise<void> {
     const c = await TestClient.connect(this.w.server.port);
-    this.c = c; this.read = 0; this.line = 'live'; this.left = undefined;
+    this.c = c; this.read = 0; this.line = 'live'; this.left = undefined; this.seen = undefined;
     c.sendJson({ t: 'SessionHello', proto: 3, engineHash: 'abcdef123456', lserVersion: 0, manifest: MANIFEST, simulatesActors: true, outbox: 1 });
     await c.waitJson('SessionHelloOk');
     if (this.token && token && !fresh) c.sendJson({ t: 'SessionResume', token: this.token }); else c.login(this.name, 'hunter22');
@@ -259,7 +276,8 @@ export class Mover {
     }
     this.queue = this.queue.filter((e) => e.seq > oseq);
     if (fresh) this.seq = Math.max(oseq, ...this.queue.map((e) => e.seq)); else this.seq = Math.max(this.seq, oseq);
-    this.restore(hi['playerRecord'] as Json, fresh);
+    this.told = hi['playerRecord'] as Json;
+    this.restore(this.told, fresh);
     if (this.rules.grabOnce) this.grabs.clear();
     for (const o of [...this.asks.keys()]) this.asks.delete(o); // an ask that was not answered is not asked again
     c.sendJson({ t: 'SessionReady' });
@@ -278,20 +296,21 @@ export class Mover {
     for (const i of list) out.set(i.id, (out.get(i.id) ?? 0) + i.n);
     const counted = new Map<string, number>();
     for (const g of gives) if (g.line) counted.set(g.id.toLowerCase(), (counted.get(g.id.toLowerCase()) ?? 0) + g.n);
-    const delta = (id: string, n: number): void => { if (!only || only.has(id)) out.set(id, Math.max(0, (out.get(id) ?? 0) + n)); };
+    const delta = (id: string, n: number): void => { if (!only || only.has(id)) out.set(id, (out.get(id) ?? 0) + n); };
+    const laid = new Map<string, number>(), away = (id: string, n: number): void => { laid.set(id, (laid.get(id) ?? 0) + n); }; // finding 2514
     for (const e of this.queue) {
       if (fresh && !e.stored) continue;
       const b = e.body as { id: string; n: number; script?: boolean; op?: string; itemId?: string; recordId?: string; count?: number };
       if (e.name === 'PlayerItemAcquired' && b.script) { const use = Math.min(b.n, counted.get(b.id) ?? 0); counted.set(b.id, (counted.get(b.id) ?? 0) - use); delta(b.id, b.n - use); }
       if (this.rules.warmMoves && only) {
-        if (e.name === 'ContainerOpRequest' && b.op !== 'gold') delta(b.itemId!, b.op === 'take' ? b.n : -b.n);
+        if (e.name === 'ContainerOpRequest' && b.op !== 'gold') { delta(b.itemId!, b.op === 'take' ? b.n : -b.n); if (b.op === 'put') away(b.itemId!, b.n); }
         if (e.name === 'ObjectTakeRequest') delta(b.itemId!, b.n);
         if (e.name === 'BarterDone') delta(GOLD, (e.body as { gold: number }).gold);
-        if (e.name === 'ObjectSpawnRequest') delta(b.recordId!, -b.count!);
+        if (e.name === 'ObjectSpawnRequest') { delta(b.recordId!, -b.count!); away(b.recordId!, b.count!); }
       }
     }
-    if (!only) this.pack = new Map([...out].filter(([, n]) => n > 0));
-    else for (const id of only) { const n = out.get(id) ?? 0; if (n > 0) this.pack.set(id, n); else this.pack.delete(id); }
+    if (!only) { this.short.clear(); this.pack = new Map([...out].filter(([, n]) => n > 0)); }
+    else for (const id of only) { const n = Math.max(0, out.get(id) ?? 0), lost = Math.min(-(out.get(id) ?? 0), laid.get(id) ?? 0); this.short.delete(id); if (lost > 0) this.short.set(id, { n: lost, moves: new Set([...[...this.pendingOps].filter(([, o]) => o.op === 'put' && o.id === id), ...[...this.temp].filter(([, t]) => t[0] === id)].map(([k]) => k)) }); if (n > 0) this.pack.set(id, n); else this.pack.delete(id); }
     for (const g of gives) if (g.k && !this.had.has(g.k)) { this.had.add(g.k); if (only && !g.line && !only.has(g.id.toLowerCase())) this.add(g.id, g.n); }
   }
 }
@@ -314,7 +333,7 @@ export async function everywhere(m: Mover, ids: readonly string[]): Promise<Reco
 export const sum = (at: Record<string, number>): number => Object.values(at).reduce((a, b) => a + b, 0);
 
 export async function start(t: TestContext, name: string, rules: Rules, before: { pack: Item[]; chest: Item[] }): Promise<Mover> {
-  const w = await groupWorld(t, { limits: LIMITS }, undefined, tables);
+  const w = await groupWorld(t, CONFIG, undefined, tables);
   const cells = (w.server.world as unknown as { cells: { get(k: string): Promise<{ containers: Json }>; markDirty(k: string): void } }).cells;
   const m = new Mover(w, name, rules);
   for (const [i, cell] of CHESTS) {
@@ -331,7 +350,7 @@ export async function kill(t: TestContext, m: Mover): Promise<void> {
   const dir = tmpDataDir(t), old = m.w;
   cpSync(old.dataDir, dir, { recursive: true });
   m.c.ws.terminate();
-  const w = await groupWorld(t, { limits: LIMITS }, undefined, tables, dir);
+  const w = await groupWorld(t, CONFIG, undefined, tables, dir);
   m.w = w;
   old.peer.close(); await old.stop();
   await settle(20);
@@ -343,6 +362,7 @@ export async function stop(t: TestContext, m: Mover): Promise<void> {
   if (!m.c.isClosed) await new Promise((res) => m.c.ws.once('close', res));
   m.line = 'live'; m.left = undefined; m.hear(); m.line = 'dead'; // all that was said before the goodbye is heard
   await old.stop().catch(() => undefined);
+  takesDeclared({ charId: m.charId } as never, [], true); // the next one is another process: what this one remembers of undone pickups is gone with it
   m.w = await groupWorld(t, { limits: LIMITS }, undefined, tables, old.dataDir);
   m.rush = false;
 }
@@ -355,6 +375,8 @@ export async function play(t: TestContext, m: Mover, acts: string): Promise<void
     else if (op === 'put') await m.put(Number(c ?? 301), a!, Number(b));
     else if (op === 'drop') await m.drop(a!, Number(b));
     else if (op === 'quest') await m.quest();
+    else if (op === 'settle') await settle(150);
+    else if (op === 'gift') await m.gift(a!, Number(b));
     else if (op === 'loose') await m.pick({ loose: Number(a) });
     else if (op === 'grab') { if (a) await m.grab({ loose: Number(a) }); else for (const [net] of [...m.floor]) await m.grab({ net }); }
     else if (op === 'pickup') { for (const [net] of m.floor) await m.pick({ net }); }

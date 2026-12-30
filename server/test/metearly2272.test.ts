@@ -30,6 +30,10 @@ const again = async (w: GroupWorld, f: Friend): Promise<Friend> => {
   return await w.join(f.name, true);
 };
 
+/** What the page heard about her: 'new' = the talk did not count, 'met' = it did. */
+const told = (f: Friend): string[] => f.c.inbox.events.filter((e) => (e.name === 'TalkNotCounted' || e.name === 'SelfTalkedTo') && JSON.stringify(e.value).includes('"index":50'))
+  .map((e) => (e.name === 'TalkNotCounted' ? 'new' : 'met'));
+
 for (const order of ['line first', 'mark first'] as const) test(`2272: a line refused as too early was no first talk (${order}), nor after a dropped line; when she can say it, it is`, async (t) => {
   const w = await groupWorld(t, {}, REFS, {}), lead = await w.join('Lead');
   let friend = await w.join('Friend');
@@ -40,9 +44,13 @@ for (const order of ['line first', 'mark first'] as const) test(`2272: a line re
   await talk(w, friend, 40, order);
   assert.equal(stage(w, friend), undefined, 'nobody has sent them yet');
   assert.deepEqual(talked(w, friend), [OTHER], 'and she does not know them; everybody else they met does');
+  assert.deepEqual(told(friend), ['new'], 'OT3-3428: and their own game hears it in the same session');
   await talk(w, friend, 40, order);
   assert.deepEqual([talked(w, friend), waiting(w, friend)], [[OTHER], { [WITCH]: 'ritual' }], 'however often');
+  assert.deepEqual(told(friend), ['new', 'new'], 'each time');
   friend = await again(w, friend);
+  await until(() => told(friend).length > 0, 'a page that lost its line hears it at the login');
+  assert.deepEqual(told(friend), ['new']);
   await mark(friend);
   assert.deepEqual(talked(w, friend), [OTHER], 'the game on the page still remembers the talk');
   // The raven sends them; they come back another day.
@@ -54,6 +62,7 @@ for (const order of ['line first', 'mark first'] as const) test(`2272: a line re
   await talk(w, friend, 40, order);
   assert.equal(stage(w, friend), 40);
   assert.deepEqual([talked(w, friend), waiting(w, friend)], [[WITCH, OTHER], undefined]);
+  assert.deepEqual(told(friend), ['new', 'met'], 'now it was the first talk');
   friend = await again(w, friend);
   await until(() => eventsOf(friend.c, 'SelfTalkedTo').some((e) => JSON.stringify(e).includes('"index":50')), 'she knows them from now on');
 });

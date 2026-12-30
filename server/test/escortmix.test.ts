@@ -3,8 +3,8 @@
 // WHO HAS TO BE LED SOMEWHERE, WALKED BY A PARTY, IN ANY ORDER. Three friends and a stranger, one lost pilgrim; whoever is asked to
 // lead him, walks on, travels away (a strider, a Recall), comes back, drops out, logs in again, leaves the party, joins it. After
 // every step the same few rules must hold, and at the end each of them, alone, must still be able to finish.
-// ESCMIX_WORLDS=1: each of them has killed other people in these places, so their worlds differ from the start. Red until finding 2069
-// (OT3-3416) is mended: a party that ends beside him leaves him on one screen only.
+// ESCMIX_WORLDS=1: each of them has killed other people in these places, so their worlds differ from the start (finding 2069: a party
+// that ended beside him left him on one screen only).
 //   ESCMIX_SEEDS=1-40 ESCMIX_STEPS=14 ESCMIX_LOG=1 OMW_FAST=6
 import './fasttime';
 import test, { type TestContext } from 'node:test';

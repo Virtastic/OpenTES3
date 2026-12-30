@@ -44,21 +44,33 @@ placeheal.CONFIRM = 2
 -- fell through a floor (Blatta Hateria in the harbour) lies still: it is judged as before. 2 s of
 -- falling covers far more than REST; a swimmer's bob or a settle less.
 placeheal.REST = 24
+-- Finding 2901: ONE THAT STANDS ON ITS SPOT AND NOWHERE ELSE (`still`: outdoors, AiWander 0, no script, sent by
+-- nobody, no fight). Off a platform or a pier there is no "straight under it": from Darvame Hleran's spot the
+-- nearest way down lies 96 units off, and at its foot a slope runs into the water. No line and no script of the
+-- three files sends one of these people to a place near and below its own. One that walks (back, after a fight)
+-- is not judged: REST counts flat too.
+placeheal.STILL_FLAT = 1024 -- units (flat): the foot of the highest strider platform, and the slope below it
+placeheal.WET = 64 -- units below a dry spot, for one that stands in the water: twice a step
 placeheal.MAX_HEALS = 3
 placeheal.HEAL_WINDOW = 120
 
 local rows = {} -- key -> { n = checks fallen in a row, heals = { t... }, gaveUp = bool }
 
 -- Is `body` fallen from `placed`? Returns (fallen, drop).
---   swimming: the engine says the body swims; water: its cell's water level, or nil (none)
-function placeheal.fallen(body, placed, swimming, water)
+--   swimming: the engine says the body swims; water: its cell's water level, or nil (none);
+--   still: it never leaves its spot by itself (above)
+function placeheal.fallen(body, placed, swimming, water, still)
     if type(body) ~= 'table' or type(placed) ~= 'table' then return false, 0 end
     local bx, by, bz, px, py, pz = body.x, body.y, body.z, placed.x, placed.y, placed.z
     if type(bx) ~= 'number' or type(by) ~= 'number' or type(bz) ~= 'number'
         or type(px) ~= 'number' or type(py) ~= 'number' or type(pz) ~= 'number' then return false, 0 end
     local drop = pz - bz
-    if drop < placeheal.DROP then return false, drop end
     local dx, dy = bx - px, by - py
+    if still == true and dx * dx + dy * dy <= placeheal.STILL_FLAT * placeheal.STILL_FLAT then
+        return drop >= placeheal.DROP
+            or drop >= placeheal.WET and type(water) == 'number' and bz < water and pz > water, drop
+    end
+    if drop < placeheal.DROP then return false, drop end
     if dx * dx + dy * dy > placeheal.FLAT * placeheal.FLAT then return false, drop end
     if swimming == true and (type(water) ~= 'number' or pz > water) then return true, drop end
     return drop >= placeheal.DEEP, drop
@@ -68,8 +80,8 @@ end
 -- combat: the caller's reading) judges nothing and restarts the run.
 -- Returns 'heal' (put it back on `placed` now), 'gaveup' (said once: the cap is spent), or nil;
 -- and the drop.
-function placeheal.judge(key, now, body, placed, swimming, water)
-    local fallen, drop = placeheal.fallen(body, placed, swimming, water)
+function placeheal.judge(key, now, body, placed, swimming, water, still)
+    local fallen, drop = placeheal.fallen(body, placed, swimming, water, still)
     local r = rows[key]
     if not fallen then
         if r then
@@ -83,8 +95,9 @@ function placeheal.judge(key, now, body, placed, swimming, water)
         rows[key] = r
     end
     -- Still falling (or moving) since the last check: this reading starts the run (REST, above).
-    if r.z ~= nil and math.abs(body.z - r.z) > placeheal.REST then r.n = 0 end
-    r.z = body.z
+    if r.z ~= nil and (math.abs(body.z - r.z) > placeheal.REST
+        or still == true and math.max(math.abs(body.x - r.x), math.abs(body.y - r.y)) > placeheal.REST) then r.n = 0 end
+    r.x, r.y, r.z = body.x, body.y, body.z
     r.n = r.n + 1
     if r.n < placeheal.CONFIRM then return nil, drop end
     local keep = {}
@@ -106,9 +119,9 @@ end
 -- OT3-903: A POSE THAT PUTS A PLACED NPC UNDER ITS OWN SPOT, judged before the body is there
 -- (a grant's snapshot pose, a relayed move): fallen() without the engine's swimming reading, so
 -- a pose under the cell's water counts as a swim there. Returns (under, drop).
-function placeheal.underSpot(pose, placed, water)
+function placeheal.underSpot(pose, placed, water, still)
     if type(pose) ~= 'table' or type(pose.z) ~= 'number' then return false, 0 end
-    return placeheal.fallen(pose, placed, type(water) == 'number' and pose.z < water, water)
+    return placeheal.fallen(pose, placed, type(water) == 'number' and pose.z < water, water, still)
 end
 
 -- OT3-903: WHAT LAST MOVED IT. The drop that OT3-890 heals is in no kept log, and from the code

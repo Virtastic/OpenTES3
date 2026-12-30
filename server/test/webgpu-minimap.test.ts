@@ -104,7 +104,7 @@ test('OT3-982: local map cameras keep their frames until the WebGPU device recor
   srcMatch(lm, /#ifdef OMW_WEBGPU\s*\n[^#]*namespace MWRender::WebGpu\s*\{\s*bool holdOneShotRtt\(\);[^}]*\}\s*#endif/);
   const bridge = read(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'));
   srcMatch(body(bridge, 'bool holdOneShotRtt()'), /return omw::wg::deviceStarting\(\);/);
-  srcMatch(read(join(DIR, 'omw_webgpu.cpp')), /bool deviceStarting\(\)\s*\{\s*return g\.state == State::Requesting;\s*\}/);
+  srcMatch(read(join(DIR, 'omw_webgpu.cpp')), /bool deviceStarting\(\)\s*\{\s*return g\.state == State::Requesting \|\| \(g\.state == State::Running && g\.firstLoad\);\s*\}/);
   srcMatch(read(join(DIR, 'wg_device.hpp')), /bool deviceStarting\(\);/);
   // The exact-type fast path (OT3-983) counts its draws for the "[gpu] rtt pass" line.
   const rec = body(bridge, 'void Recorder::record(osg::RenderInfo& info, const osg::Drawable* drawable)');

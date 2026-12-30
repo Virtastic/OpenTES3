@@ -25,6 +25,7 @@ import { barsOf, cellOf, countOf, relogFresh, toughen } from './_journey.mjs';
 import { scriptMove } from './_contract.mjs';
 import { RETAIL, SCRIPT_CLASSES_RULES, probeAll, scriptClassesEnv, standingExpr } from './_phase.mjs';
 import { aiProbe } from './_companion.mjs';
+import { harm, hurtWithin } from './_parts.mjs';
 import { MARKS, converse, findings, pair, reaches, seam, stageByHook, stageNow, stored, storedStage } from './_trib.mjs';
 
 export const managedPeer = true;
@@ -44,14 +45,6 @@ async function moveTo(ctx, c, from, to, dx = 0) {
   seam(ctx, c, `from "${from.name}" to "${to.name}" by PositionCell (the walk is not played)`);
   await scriptMove(ctx, c, from.via, `Player->PositionCell ${x + dx} ${y} ${z} 0 "${to.name}"`, re(to), `placed in ${to.name}`);
 }
-/** Watches health for `ms`. Returns the largest fall below the first reading. */
-async function hurtWithin(ctx, c, ms) {
-  const first = (await barsOf(c))?.c ?? 0;
-  assert.ok(first > 0, `${c.name}: no health reading`);
-  let worst = 0;
-  for (const until = Date.now() + ms; Date.now() < until; await ctx.sleep(500)) worst = Math.max(worst, first - ((await barsOf(c))?.c ?? first));
-  return worst;
-}
 /** Those of Brerama's side ShishiOdirniranFights calms that are in combat on `c`'s screen. */
 const SIDE = ['brerama selas', 'temis romavel', 'anise romoran'];
 async function sideFights(c) {
@@ -61,18 +54,19 @@ async function sideFights(c) {
 }
 /** A wound beside the allies is finding 620 only when one of them is fighting. */
 async function judged(ctx, f, c, hurt, what) {
-  if (hurt <= 0) return;
+  if (!hurt) return;
   const who = await sideFights(c);
-  if (who.length) f.add(`${c.name} lost ${hurt} health ${what}; in combat: ${who.join(', ')}; around ${c.name}: ${await near(c)}`);
-  else ctx.log(`NOTE: ${c.name} lost ${hurt} health ${what}, and none of ${SIDE.join(', ')} fights (somebody else's blow): ${await near(c)}`);
+  if (who.length) f.add(`${c.name} was struck (${hurt}) ${what}; in combat: ${who.join(', ')}; around ${c.name}: ${await near(c)}`);
+  else ctx.log(`NOTE: ${c.name} was struck (${hurt}) ${what}, and none of ${SIDE.join(', ')} fights (somebody else's blow): ${await near(c)}`);
 }
-/** B's walk in, A beside: both healths until `after` ms past B's first wound, B at half health, or `ms`. */
+/** B's walk in, A beside: B's health and what A lost until `after` ms past B's first wound, B at half health, or `ms`. */
 async function together(ctx, a, b, ms, after) {
   const [a0, b0] = [(await barsOf(a))?.c ?? 0, (await barsOf(b))?.c ?? 0];
   assert.ok(a0 > 0 && b0 > 0, `no health reading (A ${a0}, B ${b0})`);
-  let hurtA = 0, hurtB = 0, first = 0;
+  const lost = harm(a);
+  let hurtA = null, hurtB = 0, first = 0;
   for (const until = Date.now() + ms; Date.now() < until; await ctx.sleep(500)) {
-    hurtA = Math.max(hurtA, a0 - ((await barsOf(a))?.c ?? a0));
+    hurtA ??= await lost() ?? null;
     hurtB = Math.max(hurtB, b0 - ((await barsOf(b))?.c ?? b0));
     if (hurtB > 0 && !first) first = Date.now();
     if (hurtB > b0 / 2 || (first && Date.now() - first > after)) break;
@@ -111,8 +105,8 @@ export default async function run(ctx) {
   await moveTo(ctx, b, HOME, POST, -60);
   const [hurtB, hurtA2] = await together(ctx, a, b, 40_000, 8_000);
   if (hurtB <= 0) f.add(`nobody attacked B, a stranger, in 40 s at Shishi: A's calm holds for everybody (around B: ${await near(b)})`);
-  if (hurtA2 > 0) f.add(`A lost ${hurtA2} health while Brerama's people fought B; around A: ${await near(a)}`);
-  ctx.log(`ok: 3. B lost ${hurtB} health, A ${hurtA2}`);
+  if (hurtA2) f.add(`A was struck (${hurtA2}) while Brerama's people fought B; around A: ${await near(a)}`);
+  ctx.log(`ok: 3. B lost ${hurtB} health, A ${hurtA2 ?? 'nothing'}`);
   // B is not needed again: a B that fell in there after all has woken far from the anchor of the way out.
   if (/^shishi$/i.test(await cellOf(b))) await moveTo(ctx, b, POST, HOME).catch((e) => ctx.log(`NOTE: B did not leave Shishi: ${e.message.split('\n')[0]}`));
 

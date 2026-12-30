@@ -53,21 +53,28 @@ namespace SceneUtil::Pbr
         return 0.25f / std::max(gl * gv, 1e-4f);
     }
 
+    /// OT3-2885: the most a surface reflects at a grazing angle with [Shaders] web dull edge; without, 1.
+    inline float grazing(float f0, float alpha)
+    {
+        return std::max(1.f - std::sqrt(alpha), f0);
+    }
+
     /// Schlick's Fresnel.
-    inline float schlick(float f0, float VdotH)
+    inline float schlick(float f0, float VdotH, float edge = 1.f)
     {
         const float m = 1.f - saturate(VdotH);
         const float m2 = m * m;
-        return f0 + (1.f - f0) * m2 * m2 * m;
+        return f0 + (edge - f0) * (m2 * m2 * m);
     }
 
     /// The specular a light of unit colour adds: pi * D * V * F * NdotL (pi because the engine's
     /// diffuse is albedo * light * NdotL without the 1/pi, so both terms are in one unit).
-    inline float specular(float NdotH, float NdotL, float NdotV, float VdotH, float alpha, float f0)
+    inline float specular(float NdotH, float NdotL, float NdotV, float VdotH, float alpha, float f0, bool dullEdge = false)
     {
         if (NdotL <= 0.f)
             return 0.f;
-        return kPi * ggxD(NdotH, alpha) * smithVis(NdotL, NdotV, alpha) * schlick(f0, VdotH) * NdotL;
+        return kPi * ggxD(NdotH, alpha) * smithVis(NdotL, NdotV, alpha)
+            * schlick(f0, VdotH, dullEdge ? grazing(f0, alpha) : 1.f) * NdotL;
     }
 
     /// G1: alpha widened for a sphere light of kLightRadius at `distance`.

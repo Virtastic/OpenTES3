@@ -16,14 +16,17 @@
 // buffers (cached by the OSG object and its version).
 
 #include "wgpu_scene.hpp"
+#include "wgpu_scene_gen.hpp"
 #include "wg_api.hpp"
 #include "wg_arena.hpp"
 #include "wg_gputime.hpp"
 #include "wg_graveyard.hpp"
 #include "wg_gui.hpp"
 #include "wg_losttrail.hpp"
+#include "wg_split.hpp"
 #include "wg_perf.hpp"
 #include "wg_rtscope.hpp"
+#include "wg_shaderpack.hpp"
 #include "wg_uniforms.hpp"
 
 #include <emscripten/emscripten.h>
@@ -91,6 +94,19 @@ EM_JS(int, omw_wg_pass_replay_js, (const void* passPtr, const void* wordsPtr, in
     }
     return n;
 });
+
+// Finding 2582: asks the browser to say when all that was submitted is done, and tells the engine either answer
+// (omw_wg_work_done below). emdawnwebgpu's wgpuQueueOnSubmittedWorkDone listens for "done" alone: when the browser's
+// graphics process dies the question is refused, which was an uncaught exception on the page, and the engine was never told.
+// 1: done, 0: refused, -1: this browser has no such question (it never said a word against a frame).
+// server/test/gpuworkdone2582.test.ts runs it against a fake queue.
+EM_JS(void, omw_wg_work_done_js, (const void* queuePtr, int asker), {
+    var tell = function(ok) { if (typeof ABORT === "undefined" || !ABORT) _omw_wg_work_done(asker, ok); };
+    var queue = typeof WebGPU === "undefined" ? null : WebGPU.getJsObject(Number(queuePtr));
+    if (!queue) { tell(0); return; }
+    if (!queue.onSubmittedWorkDone) { tell(-1); return; }
+    queue.onSubmittedWorkDone().then(function() { tell(1); }, function() { tell(0); });
+});
 // clang-format on
 
 namespace OmwWgpu
@@ -99,6 +115,22 @@ namespace OmwWgpu
     {
         // OT3-1793: textures the bridge could not convert (Conversion::Unsupported), a running total.
         std::uint64_t gTexSkipped = 0;
+
+        // Finding 2582: who asked for the queue's work to be done; each asks again only after its answer (PieceWatch: always the same words).
+        enum WorkDoneAsker
+        {
+            FrameWatch, // wg_losttrail.hpp
+            GpuTimeEstimate, // wg_gputime.hpp, a device without timestamps
+            PieceWatch, // finding 824: one for each piece of a watched frame but the last
+            WorkDoneAskers,
+        };
+        void (*gWorkDone[WorkDoneAskers])(int ok) = {}; // ok: as omw_wg_work_done_js says it
+
+        void whenWorkDone(WorkDoneAsker asker, void (*tell)(int ok))
+        {
+            gWorkDone[asker] = tell;
+            omw_wg_work_done_js(omw::wg::queue(), asker);
+        }
 
         WGPUStringView sv(const char* s)
         {
@@ -413,6 +445,44 @@ namespace OmwWgpu
             out = ss.str();
             return true;
         }
+
+        // Where link-openmw.sh puts the baked shaders in the engine's own files.
+        constexpr const char* kWgslRoot = "/resources/shaders/wgsl";
+
+        // OT3-1865: the packed modules under `root`, read when the first is asked for: one read, no text is put
+        // together. The page's copy of the file goes then, so its 7 MB are held once. Outside the Scene, because the
+        // file is gone for a second one. No pack, or one that is not whole: said once, and every baked module is
+        // missing, as when its file is.
+        const omw::wg::shaderpack::ShaderPack& shaderPack(const std::string& root)
+        {
+            static omw::wg::shaderpack::ShaderPack pack;
+            static std::string asked;
+            if (asked == root)
+                return pack;
+            asked = root;
+            const std::string path = root + "/modules.pack";
+            std::string bytes, why = "it cannot be read";
+            if (std::FILE* f = std::fopen(path.c_str(), "rb"))
+            {
+                if (std::fseek(f, 0, SEEK_END) == 0)
+                    if (const long size = std::ftell(f); size >= 0 && std::fseek(f, 0, SEEK_SET) == 0)
+                    {
+                        bytes.resize(static_cast<std::size_t>(size));
+                        if (std::fread(bytes.data(), 1, bytes.size(), f) == bytes.size())
+                            why.clear();
+                    }
+                std::fclose(f);
+            }
+            if (why.empty())
+                why = pack.load(std::move(bytes));
+            else
+                pack = {};
+            if (!why.empty())
+                std::printf("[gpu] shader pack %s: %s: no module is read from it\n", path.c_str(), why.c_str());
+            else if (root == kWgslRoot)
+                std::remove(path.c_str());
+            return pack;
+        }
     }
 
     // OT3-1792: outside the Scene so the loading screen can ask without creating one.
@@ -623,6 +693,7 @@ namespace OmwWgpu
             // and the first index the draw starts at (0 in a buffer of its own).
             omw::wg::arena::Range range;
             std::uint32_t firstIndex = 0;
+            std::uint32_t glMode = Gl::TRIANGLES; // OT3-2587: read by GenAccess::mesh only
         };
 
         struct OwnedDepth
@@ -757,6 +828,17 @@ namespace OmwWgpu
         // Finding 1321: which objects moved the epochs (recordEpoch, bindGroupEpoch, texGen): beside each of their
         // increments. ?wgkeepnames=0: any of them refuses every record, as before.
         omw::wg::keep::Moved moved;
+        // OT3-2587: who draws beside the old path from the same textures and buffers, told at the same places by name
+        // (wgpu_scene_gen.hpp). Null in every session without ?wgen=1.
+        GenAccess::Listener* genListener = nullptr;
+        struct Gen;
+        std::unique_ptr<GenAccess> gen;
+        void textureMoved(const void* id)
+        {
+            moved.one(id);
+            if (genListener)
+                genListener->textureGone(id);
+        }
         // In a function: clang takes no EM_ASM in a member's own initialiser (the early bake of 2026-12-23 stopped here).
         static bool keepNamesWanted()
         {
@@ -806,7 +888,7 @@ namespace OmwWgpu
         std::vector<std::uint32_t> keptOffsets;
         std::vector<std::uintptr_t> keptKey;
 
-        std::string wgslRoot = "/resources/shaders/wgsl";
+        std::string wgslRoot = kWgslRoot;
         // OT3-983: dense ids of every reflected uniform and sampler name (DrawInputs::uniformId).
         omw::wg::perf::NameTable names;
         // (OT3-982: missing-texture lines are printed once per (name id, unit, bound source) through
@@ -953,6 +1035,23 @@ namespace OmwWgpu
         // frame state
         bool frameOpen = false;
         WGPUCommandEncoder encoder = nullptr;
+        // Finding 824 (wg_split.hpp): the frame's pieces recorded so far, sent by endFrame before the last one.
+        omw::wg::split::Cutter cutter;
+        std::vector<WGPUCommandBuffer> pieces;
+        std::array<const char*, omw::wg::lost::Trail::kPieces> pieceNames{};
+
+        // Before a pass, with none open: `next` says what it draws.
+        void cutPiece(const char* next)
+        {
+            if (stats.passes == 0)
+                pieceNames[0] = next;
+            if (!cutter.cut(stats.draws, stats.passes))
+                return;
+            pieces.push_back(wgpuCommandEncoderFinish(encoder, nullptr));
+            wgpuCommandEncoderRelease(encoder);
+            encoder = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
+            pieceNames[pieces.size()] = next;
+        }
         WGPURenderPassEncoder pass = nullptr;
         WGPUTexture surfaceTexture = nullptr;
         WGPUTextureView surfaceView = nullptr;
@@ -1030,6 +1129,7 @@ namespace OmwWgpu
         // OT3-1822 (W5): the caps after a render target the GPU could not make (wg_rtguard.hpp).
         omw::wg::rtguard::Caps rtCaps;
         bool rtReady = false; // the guard knows this scene
+        TexFormat postFormat = TexFormat::Undefined; // the scene colour's, for ensurePostWork
         bool postStale = false; // the post targets are made again although the config is the same
         bool passMuted = false; // a cascade pass with shadows off: cleared to lit, never drawn into
         bool postScenePass = false;      // the open pass is the scene camera's, on the post targets
@@ -1394,14 +1494,6 @@ namespace OmwWgpu
                 wgpuBufferUnmap(I.timeRead);
         }
 
-        static void onWorkDone(WGPUQueueWorkDoneStatus status, WGPUStringView, void* u1, void*)
-        {
-            Impl& I = *static_cast<Impl*>(u1);
-            I.gpuDonePending = false;
-            if (status == WGPUQueueWorkDoneStatus_Success)
-                I.gpuWindow.latency(emscripten_get_now() - I.gpuSubmitMs);
-        }
-
         static void onOcclusionMapped(WGPUMapAsyncStatus status, WGPUStringView, void* u1, void* u2)
         {
             Impl& I = *static_cast<Impl*>(u1);
@@ -1594,6 +1686,9 @@ namespace OmwWgpu
                     static_cast<unsigned long long>(cap >> 20), static_cast<unsigned long long>(a.alloc.used() >> 20),
                     a.alloc.allocations(), pipelineStats.warm ? " after warm-up" : "");
             }
+            if (a.buffer && genListener)
+                genListener->buffersMoved();
+            omw::wg::lost::gTrail.made(a.label, cap); // OT3-2107
             a.buffer = grown;
             a.alloc.grow(cap);
             return a.alloc.alloc(size, align);
@@ -1778,17 +1873,27 @@ namespace OmwWgpu
         }
 
         // ---- shader modules -----------------------------------------------------------------
+        // The text of a module or its .reflect, `rel` under the WGSL root: from the pack (OT3-1865), else a file of
+        // its own (templates/). A damaged one is named and counts as missing.
+        bool readShader(const std::string& rel, std::string& out)
+        {
+            using omw::wg::shaderpack::Read;
+            const Read r = shaderPack(wgslRoot).read(rel, out);
+            if (r == Read::Damaged)
+                logOnce("pack:" + rel, "[gpu] shader pack: " + rel + " is damaged: treated as missing");
+            return r == Read::Ok || (r == Read::Absent && readFile(wgslRoot + "/" + rel, out));
+        }
+
         std::shared_ptr<Module> loadModule(const std::string& rel)
         {
             if (auto it = moduleByPath.find(rel); it != moduleByPath.end())
                 return it->second;
             std::string code, reflect;
-            const std::string full = wgslRoot + "/" + rel;
-            if (!readFile(full, code))
+            if (!readShader(rel, code))
                 return nullptr;
             auto m = std::make_shared<Module>();
             std::string error;
-            if (!readFile(full + ".reflect", reflect) || !parseReflection(reflect, m->reflection, error))
+            if (!readShader(rel + ".reflect", reflect) || !parseReflection(reflect, m->reflection, error))
             {
                 logOnce("reflect:" + rel, "[gpu] wgsl module " + rel + ": bad or missing .reflect: " + error);
                 moduleByPath[rel] = nullptr;
@@ -2460,7 +2565,7 @@ namespace OmwWgpu
             if (it != textures.end())
                 releaseTexKeepingBindGroups(it->second);
             if (it != textures.end())
-                moved.one(src->id); // finding 1321: beside releaseTex's texGen: a source may get no texture below
+                textureMoved(src->id); // finding 1321: beside releaseTex's texGen: a source may get no texture below
             Tex t;
             if (src->renderTarget)
             {
@@ -2525,7 +2630,7 @@ namespace OmwWgpu
             Tex& slot = textures[src->id];
             slot = t;
             ++texGen; // OT3-1029: a source binds as another texture now
-            moved.one(src->id);
+            textureMoved(src->id);
             return &slot;
         }
 
@@ -2663,7 +2768,7 @@ namespace OmwWgpu
                     if (auto it = I.textures.find(key); it != I.textures.end())
                     {
                         ++I.texGen;
-                        I.moved.one(key);
+                        I.textureMoved(key);
                         I.releaseTexKeepingBindGroups(it->second);
                         I.textures.erase(it);
                     }
@@ -2712,7 +2817,11 @@ namespace OmwWgpu
             while (!shadowArrays.empty())
                 retireShadowArray(shadowArrays.begin()->first);
             if (!frameOpen)
+            {
                 destroyShadowGraveyard();
+                if (genListener)
+                    genListener->passMapsGone();
+            }
         }
 
         // The layer a cascade pass renders into. The group's array is (re)created when it needs
@@ -2727,7 +2836,7 @@ namespace OmwWgpu
             if (!had || before.group != slot.group || before.layer != slot.layer)
             {
                 ++texGen; // OT3-1029: the source binds another cascade layer (shadowTexture) now
-                moved.one(src.id);
+                textureMoved(src.id);
             }
             // Arrays of groups that emptied (a resolution change moves every cascade) go too.
             for (auto it = shadowArrays.begin(); it != shadowArrays.end();)
@@ -2914,9 +3023,7 @@ namespace OmwWgpu
             wrapPostTexture(post_::UnitSource::SceneColour, post.sceneColour, f, false);
             wrapPostTexture(post_::UnitSource::Depth, post.depth, TexFormat::Depth32Float, true);
             wrapPostTexture(post_::UnitSource::Normals, post.normals, TexFormat::RGBA8Unorm, false);
-            for (int k = 0; k < 3; ++k)
-                wrapPostTexture(static_cast<post_::UnitSource>(static_cast<int>(post_::UnitSource::PingPong0) + k),
-                    post.pingPong[k], f, false);
+            postFormat = f; // the ping-pong textures: ensurePostWork
             return true;
         }
 
@@ -4327,6 +4434,8 @@ namespace OmwWgpu
             if (it != indexBuffers.end() && it->second.version == p.version)
                 return &it->second;
 
+            if (it != indexBuffers.end() && genListener)
+                genListener->geometryGone(p.id);
             scratchIndices.clear();
             std::vector<std::uint32_t> in;
             if (p.indices)
@@ -4344,6 +4453,7 @@ namespace OmwWgpu
 
             IndexBuf b;
             b.version = p.version;
+            b.glMode = p.glMode;
             b.count = static_cast<std::uint32_t>(scratchIndices.size());
             b.format = indexFormatFor(maxIndex);
             std::vector<std::uint8_t> bytes;
@@ -4403,6 +4513,152 @@ namespace OmwWgpu
         }
     };
 
+    // ---- OT3-2587: the door for the new path (wgpu_scene_gen.hpp) -----------------------------------------------------
+    struct Scene::Impl::Gen final : GenAccess
+    {
+        explicit Gen(Impl& scene)
+            : I(scene)
+        {
+        }
+
+        Has texture(const void* id, WGPUTextureView& view) override
+        {
+            const auto it = I.textures.find(id);
+            if (it == I.textures.end() || !it->second.view)
+                return Has::No;
+            const Tex& t = it->second;
+            if (t.shape.dim != static_cast<std::uint32_t>(TextureDim::D2) || t.shape.renderTarget
+                || !sampleTypeAccepts(TextureSample::Float, t.format))
+                return Has::Never;
+            view = t.view;
+            return Has::Yes;
+        }
+        WGPUSampler sampler(const SamplerDesc& d) override { return I.samplerFor(d, false); }
+
+        // As bindResources resolves one texture and one sampler of a group.
+        void passMap(const TextureSource* src, TextureDim dim, TextureSample sample, std::string_view name,
+            WGPUTextureView& view, WGPUSampler& smp) override
+        {
+            const bool compares = sample == TextureSample::Depth;
+            view = nullptr;
+            smp = nullptr;
+            const Tex* tex = nullptr;
+            if (I.usesShadowPath(src, sample))
+            {
+                tex = I.shadowTexture(src, dim, sample, std::string(name));
+                if (compares)
+                {
+                    omw::wg::shadows::CascadeSlot slot;
+                    smp = I.shadowSampler(I.shadowBinding(src, TextureDim::D2, TextureSample::Depth, slot).compare);
+                }
+            }
+            else
+            {
+                tex = I.textureFor(src);
+                if (tex && !sampleTypeAccepts(sample, tex->format))
+                    tex = nullptr;
+                else if (tex && glReadsIncompleteDepth(sample, tex->format, src->shadowCompare, src->sampler))
+                    tex = &I.glIncompleteTexture(dim);
+            }
+            if (!tex)
+                tex = &I.defaultTexture(dim, sample);
+            view = tex->view;
+            if (!smp)
+                smp = I.samplerFor(src ? src->sampler : SamplerDesc(), compares);
+        }
+
+        Has mesh(const void* geometry, std::uint64_t version, const void* primitive, std::uint32_t primitiveVersion,
+            MeshPlace& out) override
+        {
+            const auto v = I.vertexBuffers.find(geometry);
+            const auto n = I.indexBuffers.find(primitive);
+            if (v == I.vertexBuffers.end() || n == I.indexBuffers.end())
+                return Has::No;
+            const VertexBuf& g = v->second;
+            const IndexBuf& b = n->second;
+            if (g.version != version || b.version != primitiveVersion || !(g.buffer || g.range.valid())
+                || !(b.buffer || b.range.valid()))
+                return Has::No;
+            if (!g.layout.perInstance.empty())
+                return Has::Never;
+            out.vertices = I.vertexBufferOf(g);
+            out.vertexStride = g.stride;
+            out.drawStride = g.layout.drawStride;
+            // As Scene::draw binds them.
+            out.baseVertex = g.range.valid() ? omw::wg::arena::baseVertexOf(g.range.offset, g.stride) : 0;
+            out.perDrawOffset = (g.range.valid() ? g.range.offset : 0) + g.perDrawAt;
+            out.indices = I.indexBufferOf(b);
+            out.firstIndex = b.firstIndex;
+            out.indexCount = b.count;
+            out.indexFormat = b.format;
+            out.topology = topologyFor(b.glMode);
+            out.perVertex = &g.layout.perVertex;
+            out.perDraw = &g.layout.perDraw;
+            out.perVertexSlots = &g.layout.perVertexSlots;
+            out.perDrawSlots = &g.layout.perDrawSlots;
+            return out.topology == Topology::Unsupported ? Has::Never : Has::Yes;
+        }
+        WGPUBuffer constantAttribute() const override { return I.constantAttrib; }
+
+        const PassShape& mainPass() const override { return shape; }
+        WGPURenderPassEncoder takePass() override
+        {
+            if (!I.pass || I.passMuted)
+                return nullptr;
+            I.flushPass();
+            const bool same = shape.serial && shape.colors == I.passColor && shape.colorCount == I.passColorCount
+                && shape.opaqueAlpha == I.passOpaqueAlpha && shape.samples == I.passSamples && shape.depth == I.passDepth
+                && shape.conv.reversedZ == I.passConv.reversedZ && shape.conv.flipY == I.passConv.flipY;
+            if (!same)
+            {
+                shape.colors = I.passColor;
+                shape.colorCount = I.passColorCount;
+                shape.opaqueAlpha = I.passOpaqueAlpha;
+                shape.samples = I.passSamples;
+                shape.depth = I.passDepth;
+                shape.conv = I.passConv;
+                ++shape.serial;
+            }
+            shape.width = static_cast<std::uint32_t>(I.passViewport[2]);
+            shape.height = static_cast<std::uint32_t>(I.passViewport[3]);
+            return I.pass;
+        }
+        WGPURenderPassEncoder takeDepthPass(DepthPass& out) override
+        {
+            if (!I.pass || I.passMuted || I.passColorCount != 0 || I.passDepth == TexFormat::Undefined)
+                return nullptr;
+            I.flushPass();
+            out.depth = I.passDepth;
+            out.samples = static_cast<std::uint8_t>(I.passSamples);
+            out.conv = I.passConv;
+            return I.pass;
+        }
+        void givePass() override
+        {
+            I.encState.reset();
+            I.lastBind.invalidate();
+        }
+        void listen(Listener* l) override { I.genListener = l; }
+
+        Impl& I;
+        PassShape shape;
+    };
+
+    GenAccess* Scene::gen(bool make)
+    {
+        if (!mImpl->gen && make)
+            mImpl->gen = std::make_unique<Impl::Gen>(*mImpl);
+        return mImpl->gen.get();
+    }
+
+    WGPUVertexFormat wgpuFormat(VertexFormat f) { return toWgpu(f); }
+    WGPUTextureFormat wgpuFormat(TexFormat f) { return toWgpu(f); }
+    WGPUIndexFormat wgpuFormat(IndexFormat f) { return toWgpu(f); }
+    WGPUCompareFunction wgpuCompare(CompareFunc c) { return toWgpu(c); }
+    WGPUPrimitiveTopology wgpuTopology(Topology t) { return toWgpu(t); }
+    WGPUTextureViewDimension wgpuDimension(TextureDim d) { return toWgpu(d); }
+    WGPUTextureSampleType wgpuSample(TextureSample s) { return toWgpu(s); }
+
     // ---- Scene -----------------------------------------------------------------------------------
     Scene::Scene()
         : mImpl(std::make_unique<Impl>())
@@ -4420,6 +4676,19 @@ namespace OmwWgpu
         return omw::wg::device() != nullptr;
     }
 
+    std::size_t Scene::prepare(std::size_t most)
+    {
+        if (!ready())
+            return 0;
+        PrewarmState& st = prewarmState();
+        mImpl->prewarmTick(); // reads the lists, which sets the limit, and starts a frame's share
+        const std::size_t limit = st.inFlight;
+        st.inFlight = std::max(limit, most);
+        mImpl->prewarmTick();
+        st.inFlight = limit;
+        return st.started;
+    }
+
     bool Scene::drawTimedNext() const
     {
         return mImpl->drawTimes.timedNext();
@@ -4434,6 +4703,8 @@ namespace OmwWgpu
     {
         ++mImpl->texGen;
         mImpl->moved.all();
+        if (mImpl->genListener)
+            mImpl->genListener->samplersChanged();
     }
 
     bool Scene::pictureWaiting() const
@@ -4469,10 +4740,10 @@ namespace OmwWgpu
             bool found = false;
             for (const char* variant : { "", ".clip" })
             {
-                const std::string path = mImpl->wgslRoot + "/" + hash16 + "." + stage + variant + ".wgsl";
+                const std::string rel = hash16 + "." + stage + variant + ".wgsl";
                 std::string code, reflect, error;
                 Reflection r;
-                if (!readFile(path, code) || !readFile(path + ".reflect", reflect) || !parseReflection(reflect, r, error))
+                if (!mImpl->readShader(rel, code) || !mImpl->readShader(rel + ".reflect", reflect) || !parseReflection(reflect, r, error))
                     continue;
                 found = true;
                 namesRead(r, code, out);
@@ -4631,6 +4902,7 @@ namespace OmwWgpu
         I.ensureOcclusion();
         I.occlusion.beginFrame();
         I.encoder = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
+        I.cutter.begin(omw::wg::splitFrames());
         I.beginGpuTiming(); // OT3-1893
         I.cascades.beginFrame();
         I.postSceneThisFrame = I.postDepthResolved = false;
@@ -4683,20 +4955,33 @@ namespace OmwWgpu
         omw::wg::runBeforeSubmitHooks(I.encoder, I.surfaceTexture, static_cast<int>(I.surfaceWidth),
             static_cast<int>(I.surfaceHeight));
         WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(I.encoder, nullptr);
+        const std::size_t pieces = I.pieces.size() + 1;
+        const bool watched = pieces > 1 && omw::wg::lost::gTrail.watchesNext();
+        for (WGPUCommandBuffer piece : I.pieces)
+        {
+            wgpuQueueSubmit(omw::wg::queue(), 1, &piece);
+            wgpuCommandBufferRelease(piece);
+            if (watched)
+                whenWorkDone(PieceWatch, [](int ok) {
+                    if (ok > 0)
+                        omw::wg::lost::gTrail.pieceFinished();
+                });
+        }
+        I.pieces.clear();
         wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);
         omw::wg::rtguard::frameSubmitted(); // OT3-1822
         if (omw::wg::lost::gTrail.submitted({ I.frameSerial, emscripten_get_now(), I.stats.draws, I.stats.passes,
-                I.pipelineStats.created - I.createdAtFrameStart }))
+                I.pipelineStats.created - I.createdAtFrameStart, I.perf.writeBufferBytes + I.perf.writeTextureBytes }))
         {
-            WGPUQueueWorkDoneCallbackInfo done = {};
-            done.mode = WGPUCallbackMode_AllowSpontaneous;
-            done.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void*, void*) {
-                if (status == WGPUQueueWorkDoneStatus_Success)
+            omw::wg::lost::gTrail.pieces(I.pieceNames, pieces);
+            whenWorkDone(FrameWatch, [](int ok) {
+                if (ok > 0)
                     omw::wg::lost::gTrail.finished(emscripten_get_now());
+                else if (ok < 0)
+                    omw::wg::lost::gTrail.notAsked(); // finding 2582
                 else
                     omw::wg::lost::gTrail.gaveUp(); // finding 1319
-            };
-            wgpuQueueOnSubmittedWorkDone(omw::wg::queue(), done);
+            });
         }
         if (const int slot = I.occlusion.submitted(); slot >= 0)
         {
@@ -4713,11 +4998,12 @@ namespace OmwWgpu
         {
             I.gpuDonePending = true;
             I.gpuSubmitMs = emscripten_get_now();
-            WGPUQueueWorkDoneCallbackInfo cb = {};
-            cb.mode = WGPUCallbackMode_AllowSpontaneous;
-            cb.callback = Impl::onWorkDone;
-            cb.userdata1 = &I;
-            wgpuQueueOnSubmittedWorkDone(omw::wg::queue(), cb);
+            whenWorkDone(GpuTimeEstimate, [](int ok) {
+                Impl& scene = *Scene::instance().mImpl;
+                scene.gpuDonePending = false;
+                if (ok > 0)
+                    scene.gpuWindow.latency(emscripten_get_now() - scene.gpuSubmitMs);
+            });
         }
         omw::wg::runAfterSubmitHooks();
         I.destroyShadowGraveyard(); // WG9: arrays replaced this frame, now that its commands are queued
@@ -4732,6 +5018,8 @@ namespace OmwWgpu
         I.surfaceView = nullptr;
         I.surfaceTexture = nullptr;
         I.frameOpen = false;
+        if (I.genListener)
+            I.genListener->submitted();
         I.flushAllUnused(); // OT3-1029 (round 9): this frame's draws' unused names, before the counts are read
         I.last = I.stats;
         I.pictureWaiting = I.pipelineStats.waitingDraws != I.waitingAtFrameStart;
@@ -5028,6 +5316,7 @@ namespace OmwWgpu
         d.depthStencilAttachment = depthView ? &depth : nullptr;
         d.occlusionQuerySet = I.occlusionSet; // WG7: any camera may draw the sun's queries
         d.timestampWrites = I.timePass(omw::wg::gputime::partOf(cascade, t.surface, I.postSceneThisFrame)); // OT3-1893
+        I.cutPiece(cascade ? "shadows" : t.surface ? "the canvas" : t.clipPlane ? "water" : "a texture (maps, land, effects)");
         I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
         I.encState.reset(); // OT3-983: a new encoder has nothing bound
         I.lastBind.invalidate(); // OT3-1514: a pass handle may come back at an earlier one's address
@@ -5209,6 +5498,8 @@ namespace OmwWgpu
         std::int32_t baseVertex = 0; // OT3-1020: the geometry's first vertex in the vertex arena
         // (OT3-1020: a geometry in the vertex arena has no buffer of its own, only its range.)
         const bool upload = draw.dynamic || cached.version != draw.geometryVersion || !(cached.buffer || cached.range.valid());
+        if (upload && I.genListener && !draw.dynamic && (cached.buffer || cached.range.valid())) // OT3-2587
+            I.genListener->geometryGone(draw.geometryId);
         if (upload)
         {
             Impl::GeometryLayout& L = draw.dynamic ? I.scratchLayout : cached.layout;
@@ -5853,7 +6144,7 @@ namespace OmwWgpu
                                 KeptShared::Source& src = sh.sources[i];
                                 src.unpacked = false;
                                 std::uint64_t token = 0;
-                                omw::wg::uniforms::writeAnswer(src.uniform, src.layout, token, src.value.floats,
+                                omw::wg::uniforms::writeAnswer(src.uniform, src.layout, token, src.floats(),
                                     src.value.ints, src.value.count, src.value.token, sh.bytes.data(), b.size,
                                     I.blockScratch.data());
                             }
@@ -6245,6 +6536,7 @@ namespace OmwWgpu
         d.depthStencilAttachment = &depth;
         d.occlusionQuerySet = I.occlusionSet; // WG7: the sun's queries draw in the scene camera's pass
         d.timestampWrites = I.timePass(omw::wg::gputime::Part::Scene); // OT3-1893
+        I.cutPiece("the scene");
         I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
         I.encState.reset(); // OT3-983: a new encoder has nothing bound
         I.lastBind.invalidate(); // OT3-1514: a pass handle may come back at an earlier one's address
@@ -6288,17 +6580,41 @@ namespace OmwWgpu
         I.postDepthResolved = true;
     }
 
-    bool Scene::presentPostScene()
+    bool Scene::postSceneScaled() const
+    {
+        const Impl& I = *mImpl;
+        return I.postCfg.width != I.surfaceWidth || I.postCfg.height != I.surfaceHeight;
+    }
+
+    bool Scene::presentPostScene(int target)
     {
         Impl& I = *mImpl;
         endPass();
         I.postScenePass = false;
-        if (!I.frameOpen || !I.post.sceneColour || !I.surfaceView)
+        const WGPUTexture shown = omw::wg::post::textureFor(I.post, target);
+        if (!I.frameOpen || !shown || !I.surfaceView)
             return false;
-        const bool ok = omw::wg::post::encodeBlit(I.encoder, I.post.sceneColour, I.surfaceView, omw::wg::surfaceFormat());
+        const bool ok = omw::wg::post::encodeBlit(I.encoder, shown, I.surfaceView, omw::wg::surfaceFormat());
         if (ok)
             ++I.stats.passes;
         return ok;
+    }
+
+    void Scene::ensurePostWork(unsigned mask)
+    {
+        namespace post_ = omw::wg::post;
+        Impl& I = *mImpl;
+        // ?lazywork=0: all three at once, as before OT3-3639.
+        static const bool all = std::getenv("OPENMW_ALL_WORK_PICTURES") != nullptr;
+        if (all)
+            mask = post_::kAllWork;
+        for (int k = 0; k < 3; ++k)
+            if ((mask >> k & 1) != 0 && I.post.sceneColour && !I.post.pingPong[k])
+            {
+                post_::createPingPong(I.post, k);
+                I.wrapPostTexture(static_cast<post_::UnitSource>(static_cast<int>(post_::UnitSource::PingPong0) + k),
+                    I.post.pingPong[k], I.postFormat, false);
+            }
     }
 
     const TextureSource* Scene::postTexture(omw::wg::post::UnitSource source)
@@ -6351,6 +6667,11 @@ namespace OmwWgpu
         I.programMemo = Impl::ProgramMemo(); // OT3-983: a new shader may come back at this address
         ++I.recordEpoch; // OT3-1029 (round 8): no kept draw record names what went
         I.moved.one(id);
+        if (I.genListener)
+        {
+            I.genListener->textureGone(id); // (the address says nothing about what it was)
+            I.genListener->geometryGone(id);
+        }
         // WG9: a cascade texture; its array goes when it held the last cascade.
         if (omw::wg::shadows::CascadeSlot slot; I.cascades.find(id, slot))
         {
@@ -6395,6 +6716,13 @@ extern "C"
                                               : st.asyncFailed);
     }
 
+    // Finding 2582: the browser's answer to omw_wg_work_done_js.
+    EMSCRIPTEN_KEEPALIVE void omw_wg_work_done(int asker, int ok)
+    {
+        if (asker >= 0 && asker < OmwWgpu::WorkDoneAskers && OmwWgpu::gWorkDone[asker])
+            OmwWgpu::gWorkDone[asker](ok);
+    }
+
     // Finding 829: MWGui::ScreenFader keeps the screen black while the last frame left something out.
     EMSCRIPTEN_KEEPALIVE int omw_wgpu_picture_waiting()
     {
@@ -6418,6 +6746,9 @@ extern "C"
     // prewarm runs; `heldMs` is how long it has held. Past kPrewarmHoldMs: 0 for good.
     EMSCRIPTEN_KEEPALIVE int omw_wgpu_prewarm_hold(double heldMs)
     {
+        // OT3-3339: the end of the first load is inside main(), where nothing can land: the page's screen waits (finding 1669).
+        if (omw::wg::deviceStarting())
+            return 0;
         return OmwWgpu::prewarmState().holdLoadingScreen(heldMs) ? 1 : 0;
     }
 }

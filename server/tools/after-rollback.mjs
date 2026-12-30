@@ -101,11 +101,11 @@ export function huntsAgain(now) {
   return hunts;
 }
 
-class Refused extends Error {}
-const refuse = (why) => { throw new Refused(why); };
+export class Refused extends Error {}
+export const refuse = (why) => { throw new Refused(why); };
 
 /** players.db with nobody else in it: a server that has it open, busy or not, holds a lock this cannot get past. */
-function takeAlone(path) {
+export function takeAlone(path) {
   const db = new DatabaseSync(path);
   try {
     db.exec('PRAGMA busy_timeout = 0');
@@ -122,7 +122,7 @@ function room(dir, from) {
   const need = 2 * statSync(from).size + 256 * 1024 * 1024, fs = statfsSync(dir), free = Number(fs.bavail) * Number(fs.bsize);
   if (free < need) refuse(`${(free / 1048576).toFixed(0)} MB free on ${dir}, ${(need / 1048576).toFixed(0)} MB wanted (twice the database and 256 MB)`);
 }
-function copyTo(db, from, to) {
+export function copyTo(db, from, to) {
   if (existsSync(to)) refuse(`${to} is there already`);
   mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
   room(dirname(to), from);

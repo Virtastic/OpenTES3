@@ -273,8 +273,10 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
     }
     // Refused here as courtesy feedback; the authoritative ban check is on the RESOLVED
     // account at ticket redemption, in connection.ts.
-    if (bans.isAccountBanned(resolved.accountKey) || (await accounts.get(resolved.accountKey))?.banned)
-      return fail(req, res, 'banned', `banned account ${resolved.accountKey} attempted an SSO login`, ip);
+    const ban = bans.isAccountBanned(resolved.accountKey);
+    if (ban || (await accounts.get(resolved.accountKey))?.banned)
+      return fail(req, res, 'banned', `banned account ${resolved.accountKey} attempted an SSO login`, ip,
+        ban?.until ? `&mpuntil=${Math.ceil(Date.parse(ban.until) / 1000)}` : ''); // finding 2830: the end only, no free text in an address
 
     // OT3-700: THE INVITE IS RECORDED ON THE ACCOUNT, so the hosted-files grant ([content]
     // serveToInvited) can find it ([content] serveToAll, OT3-1011, needs no record at all). A new account that passed the gate above is invited. An

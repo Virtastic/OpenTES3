@@ -66,6 +66,10 @@ int main()
     CHECK(!f.due(control, 111.9));
     CHECK(!f.due(999, 109.9)); // and one player's fine ends nobody else's
     CHECK(f.due(control, 112.0));
+    // Finding 3863: a guard who comes to a fight another guard has with an outlaw of 5000 or more joins it; he opens no window.
+    CHECK(MWMP::joinsTheFight(6000, true) && MWMP::joinsTheFight(5000, true));
+    CHECK(!MWMP::joinsTheFight(6000, false)); // the first one still says his line
+    CHECK(!MWMP::joinsTheFight(4999, true)); // a fine or jail can still end it
     std::printf("%d checks, %d failed\\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }
@@ -103,4 +107,12 @@ test('OT3-1083: actorAttacked asks the prompt before the assault and the fight; 
   assert.ok(opened > 0 && opened < cooldown, 'every arrival opens the window, before the forward cooldown can return');
   const set = puppets.slice(puppets.indexOf('void setAvatarBounty('));
   srcMatch(set.slice(0, set.indexOf('\n    }\n')), /if \(bounty <= 0\)\s*arrestForwards\(\)\.paid\(ref\);/, 'finding 1865: a paid fine must end the wait between two arrests');
+});
+
+test('finding 3863: a guard who sees an outlaw fight another guard joins in, and opens no window', existsSync(MECH) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
+  const actors = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwmechanics', 'actors.cpp'), 'utf8');
+  const body = actors.slice(actors.indexOf('void Actors::updateCrimePursuit('));
+  const joins = body.indexOf('MWMP::joinsTheFight('), attack = body.indexOf('if (joins || bounty >= cutoff * iCrimeThresholdMultiplier)'), arrest = body.indexOf('stack(AiPursue(criminal), ptr)');
+  assert.ok(joins > 0 && attack > joins && arrest > attack, `${joins} ${attack} ${arrest}`);
+  srcMatch(body.slice(0, attack), /const bool joins = bounty >= MWMP::kDeathWarrant && MWMP::isAvatar\(criminal\.getCellRef\(\)\.getRefNum\(\)\)/, 'the local player keeps the original way');
 });

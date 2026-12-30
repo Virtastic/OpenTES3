@@ -11,11 +11,11 @@ const skip = html ? false : 'play/ not present (server-only image build)';
 type P = { id: number; name: string };
 type E = { key: string; p: P; here: boolean };
 type Hand = { down(n: number): void; up(): void; held(n: number): boolean; changing(b: [string, number, number, number, number][], n: number): void; fresh(): void; refuses(x: number, y: number, key: string, n: number): boolean };
-interface Fns { rows(held: E[], l: P[]): E[]; sync(box: Box, rows: { sig: string; build(): Node1 }[]): number; hand(): Hand }
+interface Fns { rows(held: E[], l: P[], gone?: string[]): E[]; spoke(lines: object[], letters: object[], me: string): string[]; sync(box: Box, rows: { sig: string; build(): Node1 }[]): number; hand(): Hand }
 function fns(): Fns {
   const m = /\/\*PLAYERROWS\*\/([\s\S]*?)\/\*END PLAYERROWS\*\//.exec(html);
   assert.ok(m, 'PLAYERROWS block present');
-  return new Function(`${m![1]}; return { rows: omwPlayerRows, sync: omwRowsSync, hand: omwPanelHand };`)() as Fns;
+  return new Function(`${m![1]}; return { rows: omwPlayerRows, spoke: omwSpokeNames, sync: omwRowsSync, hand: omwPanelHand };`)() as Fns;
 }
 class Node1 { at = new Map<string, string>(); constructor(readonly name: string) {}
   setAttribute(k: string, v: string) { this.at.set(k, v); } getAttribute(k: string) { return this.at.get(k) ?? null; } }
@@ -92,4 +92,19 @@ test('1710: the panel uses them', { skip }, () => {
   assert.ok(/!force && hand\.held\(/.test(body) && /omwRowsSync\(rosterBox/.test(body) && /if \(!force\) hand\.changing\(buttonsNow\(\)/.test(body));
   assert.ok(/hand\.refuses\(/.test(html));
   assert.ok(/socialOpen = true; (?:omwPromptSeen\(\); )?rosterHeld = \[\]; hand\.fresh\(\);/.test(html) && /if \(t\[0\] === 'players'\) rosterHeld = \[\]; hand\.fresh\(\);/.test(html), 'in order again when opened');
+});
+
+test('2861: whoever said something and left before the list was opened is still in it, at the end', { skip }, () => {
+  const f = fns(), P = (...n: string[]): P[] => n.map((name, id) => ({ id, name }));
+  const said = [{ channel: 'world', from: 'Zed' }, { channel: 'whisper', from: 'Rude' }, { channel: 'whisper', from: 'Me', to: 'Cid' }, { channel: 'server', from: 'The server' },
+    { channel: 'world', from: 'me' }, { channel: 'say', from: 'Bob' }, { channel: 'world', from: 'zed' }, {}];
+  const gone = f.spoke(said, [{ from: 'Writer' }, { from: 'Cid', returned: true }], 'Me');
+  assert.deepEqual(gone, ['zed', 'Bob', 'Rude', 'Writer'], 'newest first, everybody once');
+  let held = f.rows([], P('Cid', 'Bob'), gone);
+  assert.equal(names(held), 'Bob Cid zed Rude Writer');
+  assert.deepEqual(held.map((e) => e.here), [true, true, false, false, false]);
+  held = f.rows(held, P('Cid', 'Bob', 'Rude'));
+  assert.equal(names(held), 'Bob Cid zed Rude Writer', 'back again: the same row');
+  assert.ok(held[3]!.here);
+  assert.equal(names(f.rows([], [], ['Rude'])), 'Rude', 'also with nobody else here');
 });

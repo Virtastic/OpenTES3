@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// s2167 (finding 1430) against the retail master, without a browser: the two targets, what their deaths write, and the places.
+// s2167 (finding 1430) against the retail master, without a browser: the targets, what their deaths write, and the places.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
@@ -10,10 +10,10 @@ const file = scenarioFile('s2167'), gone = skipWithout(file);
 type P = { x: number; y: number; z: number };
 type Writ = { quest: string; npc: string; cell: string; via: string; at: P };
 
-test('s2167: on the managed peer, under ten minutes, with a JOURNEY.md row', { skip: gone }, async () => {
+test('s2167: on the managed peer, under sixteen minutes, with a JOURNEY.md row', { skip: gone }, async () => {
   const m = await scenarioExports(file!);
   assert.equal(m['managedPeer'], true);
-  assert.ok(Number(m['timeoutMs']) <= 600_000);
+  assert.ok(Number(m['timeoutMs']) <= 960_000);
   srcMatch(journeyText(), journeyRow('s2167'), 'JOURNEY.md has the s2167 row');
 });
 
@@ -49,4 +49,19 @@ test('s2167: the way out begins three frames after the engine has taken the kill
     assert.equal(gone(), true);
     if (then !== m.STAND_STILL) assert.match(sent[1]!, new RegExp(`^mwscript:${yurt!.via}:Player->PositionCell -?\\d+ -?\\d+ -?\\d+ 0 "${m.HOME.cell}"$`));
   }
+});
+
+test('s2167: Brilnosu stands out of doors, and the far spot is in the next cell, farther off than anybody moves', { skip: retailSkip(file) }, async () => {
+  const { db, doors } = await retail();
+  const m = await scenarioExports(file!) as unknown as { ROOF: Writ & { far: P & { cell: string } }; ACTS_WITHIN: number };
+  const w = m.ROOF, at = placesOf(db, w.npc);
+  srcMatch(code(scriptOn(db, w.npc).text), new RegExp(`OnDeath == 1 \\)\\s*if \\( GetJournalIndex "?${w.quest}"? > 0 \\)[\\s\\S]*Journal ${w.quest} 80[\\s\\S]*Journal ${w.quest} 90`, 'i'));
+  assert.deepEqual(at.map((p) => p.cell), [w.cell], 'she stands there and nowhere else');
+  const her = at[0]!.pos!, flat = (p: P): number => Math.hypot(p.x - her[0]!, p.y - her[1]!), cellOf = (p: P): string => `${Math.floor(p.x / 8192)},${Math.floor(p.y / 8192)}`;
+  assert.ok(flat(w.at) < 300, `beside her is ${flat(w.at)} away`);
+  assert.ok(flat(w.far) > m.ACTS_WITHIN + 300, `the far spot is only ${flat(w.far)} away`);
+  assert.deepEqual([cellOf(w.at), cellOf(w.far)], [w.cell, w.far.cell]);
+  const [a, b] = [w.cell, w.far.cell].map((c) => c.split(',').map(Number));
+  assert.ok(Math.max(Math.abs(a![0]! - b![0]!), Math.abs(a![1]! - b![1]!)) === 1, 'the next cell: she is loaded there');
+  assert.ok(doors.some((d) => d.id === w.via && d.cell === w.cell), `${w.via} stands in ${w.cell}`);
 });

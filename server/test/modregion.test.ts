@@ -225,3 +225,46 @@ test('OT3-278: a character holds at most MAX_PERSONAL_REGIONS overrides', () => 
   const o = (h.docs.get('c1') as { weatherOverrides: { modRegions: Record<string, unknown> } }).weatherOverrides;
   assert.equal(Object.keys(o.modRegions).length, 32);
 });
+
+// Finding 2952: the page lets its ChangeWeather go when the shared weather moves on; a later join must not bring it back.
+test('finding 2952: a ChangeWeather the shared weather has moved on from is not said again at a join', async () => {
+  const h = personalHarness();
+  const [a, b, c] = [h.add(1), h.add(2), h.add(3)];
+  const say = async (p: Player, current: number, next?: number) => {
+    h.weather.handleWeather(p, body([['region', 'bitter coast region'], ['current', current], ...(next === undefined ? [] : [['next', next] as [string, unknown]])]));
+    await h.weather.drain();
+  };
+  const held = (p: Player) => { h.weather.sendOverridesTo(p); return named(p, 'WeatherOverrides').at(-1)!.weather; };
+  h.weather.changeRegion(a, body([['region', 'bitter coast region']]));
+  await say(a, 0);
+  h.tick(1000);
+  h.weather.handleScriptWeather(b, body([['region', 'Bitter Coast Region'], ['current', 1]])); // the opening's, as the script spells it
+  h.weather.handleModRegion(c, body([['region', 'Bitter Coast Region'], ['chances', luaArray(BLIGHT)]]));
+  h.weather.handleScriptWeather(c, body([['region', 'Bitter Coast Region'], ['current', 7]]));
+  h.tick(60_000);
+  await say(a, 0); // the same weather, said again
+  assert.deepEqual(held(b), { 'Bitter Coast Region': 1 }, 'it holds while the shared weather is the one it was set over');
+  h.tick(60_000);
+  await say(a, 0, 4); // rain is coming: B's page has let go
+  assert.deepEqual(held(b), {}, 'over');
+  h.tick(60_000);
+  await say(a, 4);
+  assert.deepEqual(held(b), {}, 'and it stays over');
+  assert.deepEqual(held(c), { 'Bitter Coast Region': 7 }, 'a region the quest changed for good follows no shared weather');
+  h.weather.handleScriptWeather(b, body([['region', 'Bitter Coast Region'], ['current', 1]]));
+  assert.deepEqual(held(b), { 'Bitter Coast Region': 1 }, 'a new one holds');
+  assert.equal('movedAt' in named(b, 'WorldWeather').at(-1)!, false, 'the page is told no more than before');
+});
+
+test('finding 2951: who says the region\'s weather has none of their own there any more', async () => {
+  const h = personalHarness();
+  const a = h.add(1);
+  h.weather.changeRegion(a, body([['region', 'bitter coast region']]));
+  await h.weather.drain();
+  h.weather.handleScriptWeather(a, body([['region', 'Bitter Coast Region'], ['current', 1]]));
+  h.tick(40 * 60_000);
+  h.weather.handleWeather(a, body([['region', 'bitter coast region'], ['current', 4]])); // the region has rolled
+  await h.weather.drain();
+  h.weather.sendOverridesTo(a);
+  assert.deepEqual(named(a, 'WeatherOverrides').at(-1), { modRegions: {}, weather: {} });
+});

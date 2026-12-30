@@ -254,3 +254,34 @@ test('a party of four at each hand-in of the three games: all of them or none ar
   assert.deepEqual(wrong.slice(0, 10), []);
   assert.ok(all > 200 && own > 50 && goneOn > 50, `it looked at the hand-ins: ${all} credited to all, ${own} each on their own, ${goneOn} with a next line`);
 });
+
+// OT3-2360: the items the game only hands out are bound (tools/quest-items.mjs `handedOut`), so a friend cannot be given
+// one by the person who has it. They need not be: each has it from the credit, or their own talk is still to come.
+test('a friend beside the one who is handed a bound item is given it too, or can still ask for their own', { skip }, async () => {
+  const { db, scanned } = await retail();
+  // @ts-ignore -- a plain .mjs tool, no types
+  const { newState, collect, finish } = await import('../tools/quest-items.mjs');
+  // @ts-ignore -- a plain .mjs tool, no types
+  const { readRecords } = await import('../tools/esm-reader.mjs');
+  const st = newState();
+  for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(MW!, f))) collect(st, r);
+  const handed = new Set<string>(finish(st).handedOut);
+  const tables = buildEffectTables(scanned as never, scanned.quests as never);
+  const wrong: string[] = [], looked = new Set<string>();
+  let given = 0, asks = 0;
+  for (const { type, infos } of db.dials.values()) for (const { result } of type === 4 ? [] : infos.values()) {
+    const text = String(result ?? '').replace(/;.*$/gm, '');
+    const items = [...text.matchAll(/player"?\s*->\s*additem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi)].map((m) => (m[1] ?? m[2])!.toLowerCase()).filter((i) => handed.has(i));
+    for (const item of items) for (const m of text.matchAll(/^\s*journal[\s,]+"?([\w']+)"?[\s,]+(\d+)/gim)) {
+      const q = m[1]!.toLowerCase(), stage = Number(m[2]);
+      const before = (scanned.quests[q]?.stages ?? []).map(Number).filter((n) => n < stage);
+      const s = creditServer(['writer', 'friend'], tables);
+      if (before.length) for (const who of ['writer', 'friend']) s.setJournal(who, q, Math.max(...before));
+      const friend = s.write('writer', q, stage).friend!;
+      looked.add(item);
+      if (friend.stage !== stage) asks++; else if ((friend.items[item] ?? 0) > 0) given++; else wrong.push(`${q} ${stage}: credited without ${item}`);
+    }
+  }
+  assert.deepEqual(wrong, []);
+  assert.ok(given > 10 && asks > 10 && looked.size > 40, `${given} given with the credit, ${asks} still to ask, ${looked.size} of ${handed.size} items come with a stage`);
+});

@@ -22,7 +22,10 @@
 //      nearest DivineMarker, in its cell, and is still there 15 s later; magicka was spent.
 //   2. From there A casts Almsivi Intervention the same way: A lands beside the nearest
 //      TempleMarker to the Divine one, in its cell, and stays.
-//   3. B, who stood beside A in Seyda Neen, was not moved by either cast.
+//   3. B, who stood beside A in Seyda Neen, was not moved by the first cast.
+//   5. (Finding 2508, OT3-2696) B then waits 200 u from where Almsivi will bring A. B's page is told that A came by an Intervention (`light` in the PlayerCellChange), so that A's copy
+//      stands in the flash A sees round themselves, and it throws no Lua error over it. What it looks like is in harness-out/s464/: three pictures in the first second and a half. OLD BUILD: A
+//      is simply there. The mend is on ot3-jan-items: until it is in this tree the run says so with a SKIP line (_parts.mjs leftOut) and is not counted as passed.
 //   4. The peer-reported bars still flow after each jump, the server logged no refusal,
 //      rubber-band, kick or implausible line for A, and A's stored position is the last landing.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
@@ -32,6 +35,10 @@
 //     placed on open ground by the game's designers).
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { inTree, leftOut } from './_parts.mjs';
 import { prepareCast } from './_spell.mjs';
 import { BOOT, RETAIL, SEYDA } from './_phase.mjs';
 import { STEP, cellOf, dist, docByGlobal, poseOf, srvMatching } from './_journey.mjs';
@@ -40,6 +47,9 @@ import { MARK } from './_contract.mjs';
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
+export const NEEDS = { 2508: ['server/src/net/connection.ts', "body.get('light') === true"] };
+export const { EXTRA } = inTree([2508], NEEDS);
+const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'harness-out', 's464');
 const CELL = 8192;
 const DIVINE = [
   { at: 'Pelagiad', x: 5738, y: -56059, z: 1795 }, { at: 'Ebonheart', x: 8703, y: -100602, z: 1384 },
@@ -110,6 +120,21 @@ async function landedAt(ctx, c, marker, what) {
   return p;
 }
 
+/** Runs in B's page: keeps every PlayerCellChange that comes in from now on, as [ms, does it name a light]. Event frames: u16 type, u32 seq, u8 length, name. */
+export function hearArrivals(w) {
+  const s = w.__omwSock, name = 'PlayerCellChange', L = w.__s464 = [];
+  if (!s) return 'the page keeps no socket';
+  s.addEventListener('message', (e) => {
+    if (!(e.data instanceof ArrayBuffer)) return;
+    const u = new Uint8Array(e.data);
+    if (u[6] !== name.length || ![...name].every((ch, i) => u[7 + i] === ch.charCodeAt(0))) return;
+    let text = '';
+    for (let i = 7 + name.length; i < u.length; i++) text += String.fromCharCode(u[i]);
+    L.push([Math.round(w.performance.now()), text.includes('light')]);
+  });
+  return 'ok';
+}
+
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer(SEYDA)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
@@ -132,18 +157,35 @@ export default async function run(ctx) {
   await castAway(ctx, a, SEYDA, 'Divine Intervention');
   const p1 = await landedAt(ctx, a, divine, 'Divine Intervention');
 
-  // --- 2. Almsivi Intervention from the Divine marker.
+  // --- 3. B was not moved.
+  assert.equal(await cellOf(b), SEYDA, `B was moved by A's cast (cell "${await cellOf(b)}")`);
+  assert.ok(dist(await poseOf(b), bHome) < 600, "B was moved by A's cast");
+
+  // --- 2. Almsivi Intervention from the Divine marker, where (5) B waits for A.
   await a.cmd('learnspell:almsivi intervention'); // selects it (s452's Recall)
   await a.cmd('stance:spell');
   await a.waitFor('window.omw.state.stance === "spell"', 10_000, 'the spell stance is up');
   const temple = nearest(TEMPLE, p1);
   ctx.log(`A casts Almsivi Intervention at ${Math.round(p1.x)},${Math.round(p1.y)}: the nearest TempleMarker is ${temple.at} (${gridOf(temple)}, ${Math.round(dist(temple, p1))} u)`);
+  await b.cmd(`snapto:${temple.x + 200},${temple.y},${temple.z + 20}`);
+  await b.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(gridOf(temple))}`, 120_000, `B waits in ${gridOf(temple)}`);
+  await ctx.sleep(8_000);
+  await b.cmd(`face:${temple.x},${temple.y},${temple.z + 60}`);
+  mkdirSync(OUT, { recursive: true });
+  assert.equal(await b.eval(`(${hearArrivals})(window)`), 'ok');
+  const eyes = (async () => { // the pictures begin with the word of it
+    for (const until = Date.now() + 90_000; Date.now() < until; await ctx.sleep(100)) if (Number(await b.eval('window.__s464.length')) > 0) break;
+    for (let i = 0; i < 3; i++) { await b.screenshot(join(OUT, `arrival-${i}.png`)).catch(() => {}); await ctx.sleep(300); }
+  })();
   await castAway(ctx, a, gridOf(divine), 'Almsivi Intervention');
   const p2 = await landedAt(ctx, a, temple, 'Almsivi Intervention');
 
-  // --- 3. B was not moved.
-  assert.equal(await cellOf(b), SEYDA, `B was moved by A's casts (cell "${await cellOf(b)}")`);
-  assert.ok(dist(await poseOf(b), bHome) < 600, "B was moved by A's casts");
+  // --- 5. B saw A come out of the light.
+  await eyes;
+  const heard = JSON.parse(await b.eval('JSON.stringify(window.__s464)'));
+  ctx.log(`B heard of ${heard.length} arrival(s), with the light: ${heard.filter((h) => h[1]).length}`);
+  assert.ok(heard.length > 0, 'B never heard of A at the temple');
+  if (!EXTRA.length) assert.ok(heard.some((h) => h[1]), "B's page was not told that A came by an Intervention: A is simply there");
 
   // --- 4. the server: quiet, and A's stored position is the last landing.
   const noise = srvMatching(ctx, NOISE).slice(noise0).filter((e) => !e.name || e.name === a.name || e.player === a.name);
@@ -156,4 +198,5 @@ export default async function run(ctx) {
   assert.ok(pos && inGrid(pos.cellKey, gridOf(temple)) && Math.hypot(pos.x - p2.x, pos.y - p2.y) < 1000, `A's stored position is ${JSON.stringify(pos)}, not the Almsivi landing ${JSON.stringify(p2)} in ${gridOf(temple)}`);
   for (const c of [a, b]) assert.equal(c.luaErrors().length, 0, `${c.name}: Lua errors:\n` + c.luaErrors().join('\n'));
   ctx.log(`PASS: Divine Intervention (${divine.at}) and Almsivi Intervention (${temple.at}), cast with the real use key, moved A across cells to the nearest marker, it stuck, B stayed, and the server kept the landing`);
+  leftOut(ctx, EXTRA, NEEDS);
 }

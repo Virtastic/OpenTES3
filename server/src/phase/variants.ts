@@ -42,6 +42,7 @@
 // subscribe them to the variant's K tag set, see stream.ts).
 import { steadyNow } from '../core/clock';
 import { BASE_PHASE } from './peertags';
+import type { EscortOrder } from './walkend';
 
 /** The event field that names the variant (its phase key) between the server and the peer. */
 export const VARIANT_FIELD = 'vphase';
@@ -67,6 +68,11 @@ export interface Variant {
   combat?: number;
   /** The bars the peer last reported: a restarted peer stands the variant up with them. */
   stats?: VariantStats;
+  /** OT3-3405: which of them the peer has reported of this copy; not here: they are what it was asked for with. */
+  heard?: Set<keyof VariantStats>;
+  /** OT3-3405: the whole health it was asked for with, and what the orders kept for it (core/scriptmade.ts) take from that, by script. */
+  askedHp?: number;
+  taken?: Map<string, number>;
   deathNo?: number;
   since: number;
   /** OT3-271: the ORIGINAL's home cell when the variant stands in another one (`cellKey`): a
@@ -76,12 +82,15 @@ export interface Variant {
   pose?: { x: number; y: number; z: number; rotZ: number };
   /** Finding 745: where the holder last streamed an escort's copy in this cell: stood up there again. */
   seenAt?: { x: number; y: number; z: number; rotZ: number };
+  /** Finding 2461: where the holder last streamed a copy at rest: only the start of a walk with a player (server.ts onEscortOrder). A
+   *  quest's AiTravel takes it anywhere in its cell, and its `pose` stays the place the quest last filed. */
+  restAt?: { x: number; y: number; z: number; rotZ: number };
   /** Finding 1491: a quest's walk made it, so its place is kept (`seenAt`) as an escort's is. */
   walks?: boolean;
   /** OT3-271: an escort in progress (escort.ts): the player id it follows, and AiEscort's
    *  destination when the order was an escort. The sweep leaves escort variants to escort.ts. */
   follow?: number;
-  escortTo?: { x: number; y: number; z: number; duration: number };
+  escortTo?: EscortOrder;
   kind?: 'rest' | 'escort';
   /** OT3-547: the player whose withheld first blow forked this fight (fork.ts, a blow only; a
    *  script-ordered fight, OT3-358, has none). The peer notes the fork assault only for them, so
@@ -114,6 +123,8 @@ export interface Variant {
   /** Finding 740: it was stood up with one character's pack, and this is what the NPC itself had: what
    *  the holder reads off this body is not anybody else's to be handed. */
   ownThings?: { id: string; n: number }[];
+  /** Finding 2594: what players had sold to a trader while the holder was told of his copy (worldstate.ts soldBeside). */
+  sold?: { items: { id: string; n: number }[]; own: Record<string, number> };
   /** Finding 765, a copy at rest: the characters who see it, and where their quest put it. When a quest
    *  effect gives them another key, the body goes with them (worldstate.ts rekeyRest). */
   viewers?: Set<string>;
@@ -139,6 +150,8 @@ export interface VariantDeath {
   witnesses: number[];
   /** Finding 1180: who stood by with their own story with the dead unfinished: they see it, it is not theirs. */
   spared?: number[];
+  /** Finding 2265: of the witnesses, who only walked along and struck it: the death is theirs all the same. */
+  struck?: number[];
   deathNo: number;
   /** OT3-678: the original's home cell when the copy stood in another one (a relocated NPC). */
   from?: string;
@@ -229,9 +242,21 @@ export class VariantRegistry {
     v.seen = seen;
   }
 
-  noteStats(cellKey: string, refKey: string, phase: string, stats: VariantStats): void {
+  /** `asked` (OT3-3405): not the peer's word, but what the copy is to be stood up with. */
+  noteStats(cellKey: string, refKey: string, phase: string, stats: VariantStats, asked = false): void {
     const v = this.get(cellKey, refKey, phase);
-    if (v) v.stats = { ...v.stats, ...stats };
+    if (!v) return;
+    v.stats = { ...v.stats, ...stats };
+    if (!asked) hear(v, stats); else if (stats.hp) v.askedHp = stats.hp.b;
+  }
+
+  /** The health a copy has, and how much of it the kept orders have taken so far (OT3-3405): a copy made from it is given them again. */
+  health(cellKey: string, refKey: string, phase: string): (Bar & { taken?: number }) | undefined {
+    const v = this.get(cellKey, refKey, phase), hp = v?.stats?.hp;
+    if (!v || !hp) return undefined;
+    const orders = [...(v.taken?.values() ?? [])].reduce((a, b) => a + b, 0);
+    const taken = v.askedHp === undefined ? orders : Math.min(orders, Math.max(0, v.askedHp - hp.b)); // told, and not done yet: it has it still
+    return taken > 0 ? { ...hp, taken } : hp;
   }
 
   /** The peer says the variant died. False for a duplicate (same or older deathNo) or an unknown variant. */
@@ -252,6 +277,7 @@ export class VariantRegistry {
     if (!v) return false;
     v.state = 'live';
     delete v.deathNo; // finding 864: a new life; the peer counts from 1 again on a new body
+    delete v.taken; // OT3-3405: and all its health
     return true;
   }
 
@@ -273,7 +299,7 @@ export class VariantRegistry {
     v.phase = toPhase;
     if (home !== toCell) v.from = home; else delete v.from;
     if (pose) v.pose = pose;
-    if (fromCell !== toCell) delete v.seenAt;
+    if (fromCell !== toCell) { delete v.seenAt; delete v.restAt; }
     let cell = this.cells.get(toCell);
     if (!cell) this.cells.set(toCell, (cell = new Map()));
     cell.set(slot(refKey, toPhase), v);
@@ -308,18 +334,24 @@ export interface ForeignOpts {
   from?: string;
   pose?: { x: number; y: number; z: number; rotZ: number };
   follow?: number;
-  escortTo?: { x: number; y: number; z: number; duration: number };
+  escortTo?: EscortOrder;
   kind?: 'rest' | 'escort';
   walks?: boolean; // finding 1491
+  forGood?: boolean; // finding 1064: it follows, and to no place any more
   stats?: VariantStats; // finding 745: the bars it had
+}
+
+function hear(v: Variant, stats: VariantStats): void {
+  for (const k of ['hp', 'mp', 'ft'] as const) if (stats[k]) (v.heard ??= new Set()).add(k);
 }
 
 function applyForeign(v: Variant, o: ForeignOpts): void {
   if (o.from !== undefined && o.from !== v.cellKey) v.from = o.from;
   if (o.pose) v.pose = o.pose;
-  if (o.stats) v.stats = { ...o.stats };
+  if (o.stats) { v.stats = { ...o.stats }; hear(v, o.stats); }
   if (o.follow !== undefined) v.follow = o.follow;
   if (o.escortTo) v.escortTo = o.escortTo;
+  else if (o.forGood) delete v.escortTo;
   if (o.kind) v.kind = o.kind;
   if (o.walks) v.walks = true;
 }
@@ -347,7 +379,9 @@ export interface PeerVariantRow { ref: string; phase: string; combat?: number; s
    *  it up at; an escort's player and AiEscort destination (re-applied by any peer that stands
    *  it up: a region handoff or a peer restart keeps the escort going). */
   from?: string; pose?: { x: number; y: number; z: number; rotZ: number };
-  follow?: number; escort?: { x: number; y: number; z: number; duration: number } }
+  follow?: number; escort?: { x: number; y: number; z: number; duration: number };
+  /** Finding 2533: at home, but no fight (an escort, one at rest): it is filed where it goes. A fight's copy stays its fight's cell's. */
+  roams?: true }
 
 /**
  * Lays the cell's variants over the PEER's body, after withPeerPhases. `activeKeys` are the cell's
@@ -401,7 +435,7 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
         ...(v.pose ? { pose: v.pose } : {}), ...lastSeen(v),
         ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}), ...(v.weaken ? { weaken: v.weaken } : {}),
         ...(v.follow !== undefined ? { follow: v.follow, ...(v.seenAt ?? v.pose ? { pose: v.seenAt ?? v.pose } : {}) } : {}), // finding 745: not at its post
-        ...(v.escortTo ? { escort: v.escortTo } : {}) });
+        ...(v.escortTo ? { escort: v.escortTo } : {}), ...(v.kind !== undefined ? { roams: true as const } : {}) });
     }
   }
   if (inForce.length === 0) return [];

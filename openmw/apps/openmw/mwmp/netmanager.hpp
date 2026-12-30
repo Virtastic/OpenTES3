@@ -92,6 +92,7 @@ namespace MWMP
             int32_t mContentFile; // ref: RefNum contentFile
             float mX, mY, mZ, mYaw, mPitch, mAnimVel;
             uint8_t mFlags;
+            float mStride; // OT3-3165 (stride.hpp), -1: none
         };
         bool sendActorMoveBatch(uint32_t epoch, const std::vector<ActorMoveEntry>& entries);
         // Session tier: one JSON object per text frame.

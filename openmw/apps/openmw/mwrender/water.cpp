@@ -4,6 +4,10 @@
 
 #include <sstream>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <osg/ClipNode>
 #include <osg/Depth>
 #include <osg/Fog>
@@ -22,6 +26,7 @@
 #include <components/resource/scenemanager.hpp>
 
 #include <components/sceneutil/depth.hpp>
+#include <components/sceneutil/pbrlite.hpp>
 #include <components/sceneutil/rtt.hpp>
 #include <components/sceneutil/shadow.hpp>
 #include <components/sceneutil/lightmanager.hpp>
@@ -36,13 +41,17 @@
 
 #include <components/shader/shadermanager.hpp>
 
+#include <components/terrain/heightcull.hpp>
+
 #include <components/esm3/loadcell.hpp>
 
 #include <components/fallback/fallback.hpp>
 
 #include <components/settings/values.hpp>
 
+#include "../mwmechanics/actorutil.hpp"
 #include "../mwworld/cellstore.hpp"
+#include "../mwworld/refdata.hpp"
 
 #include "renderbin.hpp"
 #include "ripples.hpp"
@@ -90,10 +99,14 @@ namespace MWRender
         public:
             /// @param cullPlane The culling plane (in world space).
             /// @param maxDistance Cull what is farther than this in front of the eye (0 = no limit).
+            /// @param distancePerHeight OT3-1529: with a limit, how much further for each unit the eye is on the side
+            /// the plane culls; no limit from the other side (0 = the limit alone, from either side).
             /// @param hiddenMask Node masks left out while the eye is on the side the plane culls (0 = none).
-            PlaneCullCallback(const osg::Plane* cullPlane, const float* maxDistance, const unsigned int* hiddenMask)
+            PlaneCullCallback(const osg::Plane* cullPlane, const float* maxDistance, const float* distancePerHeight,
+                const unsigned int* hiddenMask)
                 : mCullPlane(cullPlane)
                 , mMaxDistance(maxDistance)
+                , mDistancePerHeight(distancePerHeight)
                 , mHiddenMask(hiddenMask)
             {
             }
@@ -111,8 +124,10 @@ namespace MWRender
                     plane.flip();
 
                 cv->getProjectionCullingStack().back().getFrustum().add(plane);
-                if (*mMaxDistance > 0.f) // in eye space; the sky takes only the frustum's own planes
-                    cv->getProjectionCullingStack().back().getFrustum().add(osg::Plane(0.0, 0.0, 1.0, *mMaxDistance));
+                const float maxDistance = WaterLook::waterPictureDistance(
+                    *mMaxDistance, *mDistancePerHeight, static_cast<float>(-mCullPlane->distance(eyePoint)));
+                if (maxDistance > 0.f) // in eye space; the sky takes only the frustum's own planes
+                    cv->getProjectionCullingStack().back().getFrustum().add(osg::Plane(0.0, 0.0, 1.0, maxDistance));
 
                 const auto traversalMask = cv->getTraversalMask();
                 if (*mHiddenMask != 0 && mCullPlane->distance(eyePoint) < 0)
@@ -127,6 +142,7 @@ namespace MWRender
         private:
             const osg::Plane* mCullPlane;
             const float* mMaxDistance;
+            const float* mDistancePerHeight;
             const unsigned int* mHiddenMask;
         };
 
@@ -195,7 +211,7 @@ namespace MWRender
     public:
         ClipCullNode()
         {
-            addCullCallback(new PlaneCullCallback(&mPlane, &mMaxDistance, &mHiddenMask));
+            addCullCallback(new PlaneCullCallback(&mPlane, &mMaxDistance, &mDistancePerHeight, &mHiddenMask));
 
             mClipNodeTransform = new osg::Group;
             mClipNodeTransform->addCullCallback(new FlipCallback(&mPlane, &mPublishWebClip));
@@ -223,7 +239,11 @@ namespace MWRender
         /// `clipPlane` uniform each cull (webShaderClipPlane). No effect on desktop.
         void setPublishWebClip(bool publish) { mPublishWebClip = publish; }
 
-        void setMaxDistance(float distance) { mMaxDistance = distance; }
+        void setMaxDistance(float distance, float perHeight = 0.f)
+        {
+            mMaxDistance = distance;
+            mDistancePerHeight = perHeight;
+        }
 
         void setHiddenMask(unsigned int mask) { mHiddenMask = mask; }
 
@@ -234,6 +254,7 @@ namespace MWRender
         osg::Plane mPlane;
         bool mPublishWebClip = false;
         float mMaxDistance = 0.f;
+        float mDistancePerHeight = 0.f;
         unsigned int mHiddenMask = 0;
     };
 
@@ -326,15 +347,65 @@ namespace MWRender
         Water::Look mLook;
     };
 
-    class Refraction : public SceneUtil::RTTNode
+    /// OT3-3577: what the mirror and the refraction have in common: neither is drawn in a frame that shows no water. They
+    /// hang behind the land in the scene, so its cull has answered for this very frame; where it has not (rooms, another
+    /// kind of land, another order), or while the switch is off, they are drawn.
+    class WaterPicture : public SceneUtil::RTTNode
     {
     public:
-        Refraction(uint32_t rttSize)
-            : RTTNode(rttSize, rttSize, 0, false, 1, StereoAwareness::Aware, shouldAddMSAAIntermediateTarget())
+        using RTTNode::RTTNode;
+
+        void setSight(Terrain::HeightCullCallback* sight) { mSight = sight; }
+
+        bool isNeeded(unsigned int frameNumber) override
+        {
+            const bool needed = mFresh > 0 || !Settings::water().mWebSkipUnseen || !mSight
+                || mSight->getSight().mayBeSeen(frameNumber);
+            if (mFresh > 0)
+                --mFresh;
+#ifdef __EMSCRIPTEN__
+            count(needed);
+#endif
+            return needed;
+        }
+
+    private:
+        osg::ref_ptr<Terrain::HeightCullCallback> mSight;
+        // A new picture is drawn for its first frames in any case: the water's surface is culled by the loose test only,
+        // and WebGPU counts (and leaves out) a draw whose texture nobody has drawn to yet.
+        int mFresh = 30;
+
+#ifdef __EMSCRIPTEN__
+        // globalThis.__omwWaterPictures: running totals of both, for the page's [telemetry] line.
+        static void count(bool needed)
+        {
+            static int sDrawn = 0;
+            static int sSkipped = 0;
+            ++(needed ? sDrawn : sSkipped);
+            if ((sDrawn + sSkipped) % 16 != 0)
+                return;
+            EM_ASM(
+                {
+                    var s = {};
+                    s.drawn = $0;
+                    s.skipped = $1;
+                    globalThis.__omwWaterPictures = s;
+                },
+                sDrawn, sSkipped);
+        }
+#endif
+    };
+
+    class Refraction : public WaterPicture
+    {
+    public:
+        Refraction(uint32_t rttSize, bool isInterior)
+            : WaterPicture(rttSize, rttSize, 0, false, 1, StereoAwareness::Aware, shouldAddMSAAIntermediateTarget())
             , mNodeMask(Refraction::sDefaultCullMask)
         {
             setDepthBufferInternalFormat(GL_DEPTH24_STENCIL8);
             mClipCullNode = new ClipCullNode;
+            setInterior(isInterior);
             // OT3-2486: seen from above, the water's own colour covers every pixel of the sky in here. What no
             // land covers keeps the clear colour, which is the fog's (inherited from the main camera).
             if (!Settings::water().mWebRefractionSky)
@@ -368,6 +439,7 @@ namespace MWRender
             camera->getOrCreateStateSet()->addUniform(new osg::Uniform("osg_Fog_start", 10000000.f), force);
             camera->getOrCreateStateSet()->addUniform(new osg::Uniform("osg_Fog_end", 10000000.f), force);
             camera->getOrCreateStateSet()->addUniform(new osg::Uniform("osg_Fog_scale", 0.f), force);
+            camera->getOrCreateStateSet()->addUniform(new osg::Uniform("osg_Fog_density", 0.f), force); // OT3-1209
             camera->getOrCreateStateSet()->addUniform(
                 new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f)), force);
 #endif
@@ -375,7 +447,7 @@ namespace MWRender
             // OT3-2556: everything in this picture lies under the surface, where no rain falls: dry, and else as
             // RenderingManager::updatePbrLite tells the scene.
             camera->getOrCreateStateSet()->addUniform(new osg::Uniform("pbrState",
-                osg::Vec4f(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, 0.f,
+                osg::Vec4f(SceneUtil::pbrHighlightState(), 0.f,
                     Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f)));
 
             camera->addChild(mClipCullNode);
@@ -407,6 +479,14 @@ namespace MWRender
             mClipCullNode->addChild(scene);
         }
 
+        /// OT3-1529: outdoors the floor and the feet of what stands in the water are drawn only so far; what is left
+        /// out is under the water's own colour there. The height is asked for in the cull, where the eye is known.
+        void setInterior(bool isInterior)
+        {
+            mClipCullNode->setMaxDistance(
+                isInterior ? 0.f : Settings::water().mWebRefractionDistance.get(), WaterLook::kRefractionPerHeight);
+        }
+
         void setWaterLevel(float waterLevel)
         {
             const float refractionScale = Settings::water().mRefractionScale;
@@ -434,11 +514,11 @@ namespace MWRender
         unsigned int mNodeMask;
 
         static constexpr unsigned int sDefaultCullMask = Mask_Effect | Mask_Scene | Mask_Object | Mask_Static
-            | Mask_Terrain | Mask_Actor | Mask_ParticleSystem | Mask_Sky | Mask_Sun | Mask_Player | Mask_Lighting
+            | Mask_Claimed | Mask_Terrain | Mask_Actor | Mask_ParticleSystem | Mask_Sky | Mask_Sun | Mask_Player | Mask_Lighting
             | Mask_Groundcover;
     };
 
-    class Reflection : public SceneUtil::RTTNode
+    class Reflection : public WaterPicture
     {
     public:
         Reflection(uint32_t rttSize, bool isInterior)
@@ -446,7 +526,7 @@ namespace MWRender
             // samples>0 is a no-op (no multisample textures), and the alpha-to-coverage MSAA-intermediate
             // path is coverage-AA only (alpha-test edges, not opaque geometry). The reflected-edge aliasing
             // is instead smoothed in water.frag with a small multi-tap blur on the reflection sample.
-            : RTTNode(rttSize, rttSize, 0, false, 0, StereoAwareness::Aware, shouldAddMSAAIntermediateTarget())
+            : WaterPicture(rttSize, rttSize, 0, false, 0, StereoAwareness::Aware, shouldAddMSAAIntermediateTarget())
         {
             mClipCullNode = new ClipCullNode;
             setInterior(isInterior);
@@ -485,6 +565,9 @@ namespace MWRender
 
             SceneUtil::ShadowManager::instance().disableShadowsForStateSet(*camera->getOrCreateStateSet());
 
+            camera->getOrCreateStateSet()->addUniform(
+                mSkyCurve, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE); // OT3-1209
+
             if (mDistance > 0.f)
             {
                 const auto force = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE;
@@ -516,6 +599,14 @@ namespace MWRender
             mFogStart->set(start);
             mFogEnd->set(end);
             mFogScale->set(end - start > 1e-4f ? 1.f / (end - start) : 0.f);
+        }
+
+        /// OT3-1209: below zero, because the shaders find the sky by the main camera's matrix, which has it below here.
+        void setSkyCurve(float number)
+        {
+            float was = 0.f;
+            if (!mSkyCurve->get(was) || was != -number)
+                mSkyCurve->set(-number);
         }
 
         void setInterior(bool isInterior)
@@ -564,7 +655,7 @@ namespace MWRender
                 extraMask |= Mask_Player | Mask_Actor;
             if (reflectionDetail >= 5)
                 extraMask |= Mask_Groundcover;
-            return Mask_Scene | Mask_Sky | Mask_Lighting | extraMask;
+            return Mask_Scene | Mask_Sky | Mask_Lighting | Mask_Claimed | extraMask;
         }
 
         osg::ref_ptr<ClipCullNode> mClipCullNode;
@@ -577,6 +668,7 @@ namespace MWRender
         osg::ref_ptr<osg::Uniform> mFogStart{ new osg::Uniform("osg_Fog_start", 0.f) };
         osg::ref_ptr<osg::Uniform> mFogEnd{ new osg::Uniform("osg_Fog_end", 100000.f) };
         osg::ref_ptr<osg::Uniform> mFogScale{ new osg::Uniform("osg_Fog_scale", 0.f) };
+        osg::ref_ptr<osg::Uniform> mSkyCurve{ new osg::Uniform("osg_Fog_density", 0.f) };
     };
 
     /// DepthClampCallback enables GL_DEPTH_CLAMP for the current draw, if supported.
@@ -646,27 +738,20 @@ namespace MWRender
             ico->add(mWaterNode);
     }
 
-    void Water::setCullCallback(osg::Callback* callback)
+    void Water::setCullCallback(Terrain::HeightCullCallback* callback)
     {
         if (mCullCallback)
-        {
             mWaterNode->removeCullCallback(mCullCallback);
-            if (mReflection)
-                mReflection->removeCullCallback(mCullCallback);
-            if (mRefraction)
-                mRefraction->removeCullCallback(mCullCallback);
-        }
 
         mCullCallback = callback;
 
         if (callback)
-        {
             mWaterNode->addCullCallback(callback);
-            if (mReflection)
-                mReflection->addCullCallback(callback);
-            if (mRefraction)
-                mRefraction->addCullCallback(callback);
-        }
+        // OT3-3577: not added to the pictures, whose own cull callback never calls the next one: they ask.
+        if (mReflection)
+            mReflection->setSight(callback);
+        if (mRefraction)
+            mRefraction->setSight(callback);
     }
 
     void Water::updateWaterMaterial()
@@ -718,17 +803,15 @@ namespace MWRender
             mReflection = new Reflection(reflectionRttSize, mInterior);
             mReflection->setWaterLevel(mTop);
             mReflection->setScene(mSceneRoot);
-            if (mCullCallback)
-                mReflection->addCullCallback(mCullCallback);
+            mReflection->setSight(mCullCallback);
             mParent->addChild(mReflection);
 
             if (Settings::water().mRefraction)
             {
-                mRefraction = new Refraction(rttSize);
+                mRefraction = new Refraction(rttSize, mInterior);
                 mRefraction->setWaterLevel(mTop);
                 mRefraction->setScene(mSceneRoot);
-                if (mCullCallback)
-                    mRefraction->addCullCallback(mCullCallback);
+                mRefraction->setSight(mCullCallback);
                 mParent->addChild(mRefraction);
             }
 
@@ -843,6 +926,10 @@ namespace MWRender
                 osg::Uniform::FLOAT_VEC4, "waterLights", static_cast<int>(SceneUtil::WaterLamps::sMaxLamps)));
             stateset->addUniform(new osg::Uniform(
                 osg::Uniform::FLOAT_VEC4, "waterLightColors", static_cast<int>(SceneUtil::WaterLamps::sMaxLamps)));
+            // OT3-1257: where waterfalls land. 0: the stock path.
+            stateset->addUniform(new osg::Uniform("fallFoamCount", 0));
+            stateset->addUniform(
+                new osg::Uniform(osg::Uniform::FLOAT_VEC4, "fallFoam", static_cast<int>(FallFoot::sFoams)));
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override
@@ -861,9 +948,34 @@ namespace MWRender
             }
             stateset->getUniform("nodePosition")->set(osg::Vec3f(mWater->getPosition()));
             updateLamps(stateset, cv);
+            updateFalls(stateset, cv);
         }
 
     private:
+        void updateFalls(osg::StateSet* stateset, osgUtil::CullVisitor* cv)
+        {
+            std::size_t count = 0;
+            if (Settings::water().mWebFallFoam && !mWater->getWaterfalls().empty())
+            {
+                const osg::Vec3d eye
+                    = osg::Matrixd::inverse(*cv->getCurrentRenderStage()->getInitialViewMatrix()).getTrans();
+                FallFoot::Foams foams(static_cast<float>(eye.x()), static_cast<float>(eye.y()), mWater->getWaterLevel(),
+                    FallFoot::sFoamFrom, FallFoot::sFoamTo);
+                for (const auto& waterfall : mWater->getWaterfalls())
+                    foams.add(waterfall.mFall);
+                count = foams.finish();
+                osg::Uniform* places = stateset->getUniform("fallFoam");
+                for (std::size_t i = 0; i < count; ++i)
+                {
+                    const FallFoot::Foams::Entry& found = foams.at(i);
+                    places->setElement(static_cast<unsigned int>(i),
+                        osg::Vec4f(
+                            found.mFall.mX, found.mFall.mY, found.mFall.mHalf * FallFoot::sFoamRadius, found.mShare));
+                }
+            }
+            stateset->getUniform("fallFoamCount")->set(static_cast<int>(count));
+        }
+
         void updateLamps(osg::StateSet* stateset, osgUtil::CullVisitor* cv)
         {
             using namespace SceneUtil::WaterLamps;
@@ -1053,6 +1165,8 @@ namespace MWRender
         }
         if (mInterior != wasInterior && mReflection)
             mReflection->setInterior(mInterior);
+        if (mInterior != wasInterior && mRefraction)
+            mRefraction->setInterior(mInterior);
 #ifdef __EMSCRIPTEN__
         // OT3-1692: the reflection size and the blur define depend on interior/exterior; rebuild on the
         // switch (a load screen, never per frame).
@@ -1094,11 +1208,37 @@ namespace MWRender
             mRainSettingsUpdater->setRainIntensity(rainIntensity);
     }
 
+    // OT3-1248: every frame, as a swimmer does; the ripple map takes them at its next step, and none lets it sleep.
+    template <std::size_t Most>
+    void Water::stirWaterfalls()
+    {
+        const osg::Vec3f player = MWMechanics::getPlayer().getRefData().getPosition().asVec3(); // the map's middle
+        FallFoot::Nearest<Most> falls(player.x(), player.y(), mTop, FallFoot::sRingFrom, FallFoot::sRingTo);
+        for (const Waterfall& waterfall : mWaterfalls)
+            falls.add(waterfall.mFall);
+        const std::size_t count = falls.finish();
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const FallFoot::Fall& fall = falls.at(i).mFall;
+            const RippleBody::Stamp stamp
+                = FallFoot::ring(fall, falls.at(i).mShare, mFallTime, mRipples->mRipples->getWorldScaleFactor());
+            mRipples->emit(osg::Vec3f(fall.mX, fall.mY, 0.f), stamp.mRadius, stamp.mStrength);
+        }
+    }
+
     void Water::update(float dt, bool paused)
     {
         if (!paused)
         {
             mSimulation->update(dt);
+            if (mRipples && Settings::water().mWebFallRipples && !mWaterfalls.empty())
+            {
+                mFallTime += dt;
+                if (mRipples->mRipples->getRTTSize() <= 512)
+                    stirWaterfalls<FallFoot::sRingsLow>();
+                else
+                    stirWaterfalls<FallFoot::sRings>();
+            }
         }
 
         if (mRipples)
@@ -1117,6 +1257,7 @@ namespace MWRender
             mReflection->setNodeMask(visible ? Mask_RenderToTexture : 0u);
         if (mRipples)
             mRipples->setNodeMask(visible ? Mask_RenderToTexture : 0u);
+        mSimulation->setWaterShown(visible); // OT3-1207
     }
 
     bool Water::toggle()
@@ -1155,11 +1296,37 @@ namespace MWRender
     void Water::emitRipple(const osg::Vec3f& pos)
     {
         mSimulation->emitRipple(pos);
+        mSimulation->splashAt(BodySplash::kArrow, pos); // OT3-1207
+    }
+
+    void Water::boltMoved(const osg::Vec3f& before, const osg::Vec3f& after)
+    {
+        const float way = BodySplash::through(before.z(), after.z(), mSimulation->getWaterHeight());
+        if (way >= 0.f)
+            mSimulation->splashAt(BodySplash::kBolt, before + (after - before) * way);
     }
 
     void Water::removeCell(const MWWorld::CellStore* store)
     {
         mSimulation->removeCell(store);
+        std::erase_if(mWaterfalls, [&](const Waterfall& waterfall) { return waterfall.mPtr.getCell() == store; });
+    }
+
+    void Water::addWaterfall(const MWWorld::Ptr& ptr, std::string_view model)
+    {
+        if (!Settings::water().mWebFallFoam && !Settings::water().mWebFallRipples)
+            return;
+        const FallFoot::Foot* foot = FallFoot::find(model);
+        if (foot == nullptr)
+            return;
+        const ESM::Position& at = ptr.getRefData().getPosition();
+        mWaterfalls.push_back(
+            { ptr, FallFoot::place(*foot, at.pos[0], at.pos[1], at.pos[2], at.rot[2], ptr.getCellRef().getScale()) });
+    }
+
+    void Water::removeWaterfall(const MWWorld::Ptr& ptr)
+    {
+        std::erase_if(mWaterfalls, [&](const Waterfall& waterfall) { return waterfall.mPtr == ptr; });
     }
 
     void Water::clearRipples()
@@ -1171,6 +1338,12 @@ namespace MWRender
     {
         if (mReflection)
             mReflection->setSceneFog(start, end, color);
+    }
+
+    void Water::setSkyCurve(float number)
+    {
+        if (mReflection)
+            mReflection->setSkyCurve(number);
     }
 
     void Water::showWorld(bool show)

@@ -33,6 +33,8 @@ export interface ResumeTicket {
   system?: true;
   /** Finding 1562: their last key or action (0: none). The builds before 2026-12-25 do not write it. */
   activeAt?: number;
+  /** Finding 2585: came into the Arena Pit for a quest's fight. Same cell, so the door is not asked again, and after the win it would say no. */
+  arenaQuest?: true;
 }
 
 const HERE_MS = 60 * 60_000; // finding 1562: a file older than that is not of the evening the server was started again

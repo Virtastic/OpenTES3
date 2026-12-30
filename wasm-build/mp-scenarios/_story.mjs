@@ -387,7 +387,7 @@ export async function playStory(ctx, spec) {
     ctx.log(`PASS, SHORT FORM ONLY: ${spec.steps.length} beats in ${mins()} min; the rest of the story was not played`);
     return;
   }
-  if (spec.finale) await spec.finale(S).catch((e) => S.find(`the end: ${first(e)}`));
+  if (spec.finale) try { await spec.finale(S); } catch (e) { S.find(`the end: ${first(e)}`); } // s2066's says it at once, without a promise
   await Promise.all(S.both.map((c) => closeAll(c).catch(() => {})));
 
   // --- the end, live: each friend at least where the beats left them, with the items.

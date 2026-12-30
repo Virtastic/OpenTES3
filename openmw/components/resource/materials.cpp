@@ -145,9 +145,14 @@ namespace Resource
         return lower(path);
     }
 
-    MaterialTable MaterialTable::parse(std::string_view yaml)
+    MaterialTable MaterialTable::parse(std::string_view yaml, bool agedIron)
     {
         MaterialTable t;
+        t.mHash = 2166136261u; // FNV-1a
+        for (const char c : yaml)
+            t.mHash = (t.mHash ^ static_cast<unsigned char>(c)) * 16777619u;
+        if (agedIron) // another table: the generated gloss maps carry its roughness
+            t.mHash = (t.mHash ^ 1u) * 16777619u;
         t.mDefault.mWet = true; // built-in default: today's look, and it wets
         const YAML::Node root = YAML::Load(std::string(yaml));
         if (!root || root.IsNull())
@@ -178,22 +183,27 @@ namespace Resource
                 throw std::runtime_error(where + ": unknown class " + c);
         };
 
+        auto readRule = [&](const YAML::Node& r, const std::string& where) {
+            if (!r["class"] || !r["match"])
+                throw std::runtime_error(where + ": needs class and match");
+            Rule rule{ lower(r["class"].as<std::string>()), readNames(r["match"], where + " match") };
+            known(rule.mClass, where);
+            if (rule.mGlobs.empty())
+                throw std::runtime_error(where + ": empty match");
+            return rule;
+        };
+        if (const YAML::Node aged = root["aged-iron"]) // OT3-3645: read and checked always, counted with the switch
+        {
+            Rule rule = readRule(aged, "aged-iron");
+            if (agedIron)
+                t.mRules.push_back(std::move(rule));
+        }
         if (const YAML::Node rules = root["rules"])
         {
             if (!rules.IsSequence())
                 throw std::runtime_error("materials: rules is not a list");
             for (std::size_t i = 0; i < rules.size(); ++i)
-            {
-                const YAML::Node r = rules[i];
-                const std::string where = "rule " + std::to_string(i);
-                if (!r["class"] || !r["match"])
-                    throw std::runtime_error(where + ": needs class and match");
-                Rule rule{ lower(r["class"].as<std::string>()), readNames(r["match"], where + " match") };
-                known(rule.mClass, where);
-                if (rule.mGlobs.empty())
-                    throw std::runtime_error(where + ": empty match");
-                t.mRules.push_back(std::move(rule));
-            }
+                t.mRules.push_back(readRule(rules[i], "rule " + std::to_string(i)));
         }
         t.mPaintedExcept = readNames(root["painted-except"], "painted-except");
         t.mGrit = readNames(root["grit"], "grit");

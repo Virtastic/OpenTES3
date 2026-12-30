@@ -1,11 +1,16 @@
 #include "riggeometry.hpp"
 
+#include <algorithm>
+#include <string>
+#include <unordered_map>
+
 #include <osg/MatrixTransform>
 
 #include <osgUtil/CullVisitor>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/strings/algorithm.hpp>
+#include <components/misc/strings/lower.hpp>
 #include <components/resource/scenemanager.hpp>
 
 #include "skeleton.hpp"
@@ -13,6 +18,34 @@
 
 namespace SceneUtil
 {
+    namespace
+    {
+        /// Where every bone below a node stands, by its name in lower case, as Skeleton::getBone finds it.
+        class CollectBonesVisitor : public osg::NodeVisitor
+        {
+        public:
+            std::unordered_map<std::string, osg::Matrixf> mBones;
+
+            CollectBonesVisitor()
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+            {
+            }
+
+            void apply(osg::MatrixTransform& node) override
+            {
+                const osg::Matrixf parent = mCurrent;
+                mCurrent = osg::Matrixf(node.getMatrix()) * parent;
+                mBones.emplace(Misc::StringUtils::lowerCase(node.getName()), mCurrent);
+                traverse(node);
+                mCurrent = parent;
+            }
+
+        private:
+            osg::Matrixf mCurrent;
+        };
+
+        const osg::Matrixf sNoBone(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
 
     RigGeometry::RigGeometry()
     {
@@ -160,31 +193,36 @@ namespace SceneUtil
 
         mSkeleton->updateBoneMatrices(traversalNumber);
 
-        // skinning
+        // Reused member, not a fresh vector each frame (see mBoneMatrices).
+        mBoneMatrices.resize(mNodes.size());
+        for (std::size_t i = 0; i < mNodes.size(); ++i)
+            mBoneMatrices[i] = mNodes[i] == nullptr
+                ? sNoBone
+                : mData->mBones[i].mInvBindMatrix * mNodes[i]->mMatrixInSkeletonSpace;
+
+        skin(mBoneMatrices, mSkinToSkelMatrix.get(), geom);
+
+        geom.osg::Drawable::dirtyGLObjects();
+
+        nv->pushOntoNodePath(&geom);
+        nv->apply(geom);
+        nv->popFromNodePath();
+    }
+
+    void RigGeometry::skin(
+        const std::vector<osg::Matrixf>& boneMatrices, const osg::RefMatrix* skinToSkel, osg::Geometry& target) const
+    {
         const osg::Vec3Array* positionSrc = static_cast<osg::Vec3Array*>(mSourceGeometry->getVertexArray());
         const osg::Vec3Array* normalSrc = static_cast<osg::Vec3Array*>(mSourceGeometry->getNormalArray());
         const osg::Vec4Array* tangentSrc = mSourceTangents;
 
-        osg::Vec3Array* positionDst = static_cast<osg::Vec3Array*>(geom.getVertexArray());
-        osg::Vec3Array* normalDst = static_cast<osg::Vec3Array*>(geom.getNormalArray());
-        osg::Vec4Array* tangentDst = static_cast<osg::Vec4Array*>(geom.getTexCoordArray(7));
-
-        // Reused member, not a fresh vector each frame (see mBoneMatrices).
-        std::vector<osg::Matrixf>& boneMatrices = mBoneMatrices;
-        boneMatrices.assign(mNodes.size(), osg::Matrixf());
-        std::vector<Bone*>::const_iterator bone = mNodes.begin();
-        std::vector<BoneInfo>::const_iterator boneInfo = mData->mBones.begin();
-        for (osg::Matrixf& boneMat : boneMatrices)
-        {
-            if (*bone != nullptr)
-                boneMat = boneInfo->mInvBindMatrix * (*bone)->mMatrixInSkeletonSpace;
-            ++bone;
-            ++boneInfo;
-        }
+        osg::Vec3Array* positionDst = static_cast<osg::Vec3Array*>(target.getVertexArray());
+        osg::Vec3Array* normalDst = static_cast<osg::Vec3Array*>(target.getNormalArray());
+        osg::Vec4Array* tangentDst = static_cast<osg::Vec4Array*>(target.getTexCoordArray(7));
 
         osg::Matrixf transform;
-        if (mSkinToSkelMatrix)
-            transform = (*mSkinToSkelMatrix) * mData->mTransform;
+        if (skinToSkel)
+            transform = (*skinToSkel) * mData->mTransform;
         else
             transform = mData->mTransform;
 
@@ -194,8 +232,6 @@ namespace SceneUtil
 
             for (const auto& [index, weight] : influences)
             {
-                if (mNodes[index] == nullptr)
-                    continue;
                 const float* boneMatPtr = boneMatrices[index].ptr();
                 float* resultMatPtr = resultMat.ptr();
                 // The weighted accumulate touches the 3x4 block and skips the homogeneous column
@@ -234,12 +270,49 @@ namespace SceneUtil
             normalDst->dirty();
         if (tangentDst)
             tangentDst->dirty();
+    }
 
-        geom.osg::Drawable::dirtyGLObjects();
+    osg::ref_ptr<osg::Geometry> RigGeometry::createPosedCopy(const osg::NodePath& path) const
+    {
+        if (!mData || !mSourceGeometry)
+            return nullptr;
+        // The nearest one, as in initFromParentSkeleton.
+        const auto found = std::find_if(
+            path.rbegin(), path.rend(), [](osg::Node* node) { return dynamic_cast<Skeleton*>(node) != nullptr; });
+        if (found == path.rend())
+            return nullptr;
+        osg::Node* const skeleton = *found;
 
-        nv->pushOntoNodePath(&geom);
-        nv->apply(geom);
-        nv->popFromNodePath();
+        CollectBonesVisitor collect;
+        skeleton->accept(collect);
+        std::vector<osg::Matrixf> boneMatrices;
+        boneMatrices.reserve(mData->mBones.size());
+        for (const BoneInfo& info : mData->mBones)
+        {
+            const auto bone = collect.mBones.find(Misc::StringUtils::lowerCase(info.mName));
+            boneMatrices.push_back(bone == collect.mBones.end() ? sNoBone : info.mInvBindMatrix * bone->second);
+        }
+        osg::ref_ptr<osg::RefMatrix> skinToSkel;
+        accumulateSkinToSkel(path, skeleton, skinToSkel);
+
+        // Everything but what skin() writes stays shared with the source: its state too, so that the copy is drawn and
+        // merged with the state it always had. The new arrays get a buffer of their own (see setSourceGeometry).
+        osg::ref_ptr<osg::Geometry> posed = new osg::Geometry(*mSourceGeometry, osg::CopyOp::SHALLOW_COPY);
+        osg::ref_ptr<osg::VertexBufferObject> vbo = new osg::VertexBufferObject;
+        const auto own = [&](const osg::Array* array) {
+            osg::ref_ptr<osg::Array> copy = static_cast<osg::Array*>(array->clone(osg::CopyOp::DEEP_COPY_ALL));
+            copy->setVertexBufferObject(vbo);
+            return copy;
+        };
+        posed->setVertexArray(own(mSourceGeometry->getVertexArray()));
+        if (const osg::Array* normals = mSourceGeometry->getNormalArray())
+            posed->setNormalArray(own(normals), osg::Array::BIND_PER_VERTEX);
+        if (mSourceTangents)
+            posed->setTexCoordArray(7, own(mSourceTangents), osg::Array::BIND_PER_VERTEX);
+
+        skin(boneMatrices, skinToSkel.get(), *posed);
+        posed->dirtyBound();
+        return posed;
     }
 
     void RigGeometry::updateBounds(osg::NodeVisitor* nv)
@@ -300,7 +373,13 @@ namespace SceneUtil
     {
         if (mSkinToSkelMatrix)
             mSkinToSkelMatrix->makeIdentity();
-        auto skeletonRoot = std::find(nodePath.begin(), nodePath.end(), mSkeleton);
+        accumulateSkinToSkel(nodePath, mSkeleton, mSkinToSkelMatrix);
+    }
+
+    void RigGeometry::accumulateSkinToSkel(
+        const osg::NodePath& nodePath, const osg::Node* skeleton, osg::ref_ptr<osg::RefMatrix>& result) const
+    {
+        auto skeletonRoot = std::find(nodePath.begin(), nodePath.end(), skeleton);
         if (skeletonRoot == nodePath.end())
             return;
         skeletonRoot++;
@@ -318,7 +397,8 @@ namespace SceneUtil
         }
         else
             skinRoot++;
-        for (auto it = skeletonRoot; it != skinRoot; ++it)
+        // OpenMW !5930: not !=. Directly below a skeleton of the same name (none, say) the skin's root is one before.
+        for (auto it = skeletonRoot; it < skinRoot; ++it)
         {
             const osg::Node* node = *it;
             if (const osg::Transform* trans = node->asTransform())
@@ -326,9 +406,9 @@ namespace SceneUtil
                 const osg::MatrixTransform* matrixTrans = trans->asMatrixTransform();
                 if (matrixTrans && matrixTrans->getMatrix().isIdentity())
                     continue;
-                if (!mSkinToSkelMatrix)
-                    mSkinToSkelMatrix = new osg::RefMatrix;
-                trans->computeWorldToLocalMatrix(*mSkinToSkelMatrix, nullptr);
+                if (!result)
+                    result = new osg::RefMatrix;
+                trans->computeWorldToLocalMatrix(*result, nullptr);
             }
         }
     }

@@ -19,8 +19,12 @@
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/unrefqueue.hpp>
+#include <components/sceneutil/wgen.hpp>
 
+#include "../mwbase/environment.hpp"
+#include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
+#include "../mwworld/esmstore.hpp"
 #include "../mwworld/ptr.hpp"
 
 #include "animation.hpp"
@@ -28,6 +32,7 @@
 #include "esm4npcanimation.hpp"
 #include "npcanimation.hpp"
 #include "vismask.hpp"
+#include "windowlights.hpp"
 
 namespace MWRender
 {
@@ -105,6 +110,30 @@ namespace MWRender
     }
 #endif
 
+    namespace
+    {
+        // OT3-1245: Mournhold's streets are an interior: not paged, every window an object of its own. Outside, ObjectPaging
+        // lights them.
+        void lightWindows(const MWWorld::Ptr& ptr, const std::string& mesh)
+        {
+            WindowLights* const lights = WindowLights::get();
+            osg::Group* const node = ptr.getRefData().getBaseNode();
+            if (lights == nullptr || !ptr.getCell()->isQuasiExterior() || !lights->hasPanes(mesh, *node))
+                return;
+            const auto& cells = MWBase::Environment::get().getESMStore()->get<ESM::Cell>();
+            std::vector<SceneUtil::WindowGlow::Door> doors;
+            for (const auto& door : ptr.getCell()->getReadOnlyDoors().mList)
+            {
+                const ESM::Cell* const room = door.mRef.getTeleport() ? cells.search(door.mRef.getDestCell()) : nullptr;
+                if (room == nullptr || room->isExterior() || (room->mData.mFlags & ESM::Cell::QuasiEx) != 0)
+                    continue;
+                const ESM::Position& at = door.mRef.getPosition();
+                doors.push_back({ at.pos[0], at.pos[1], at.pos[2], room->mName });
+            }
+            lights->light(*node, mesh, ptr.getRefData().getPosition().asVec3(), doors);
+        }
+    }
+
     Objects::Objects(Resource::ResourceSystem* resourceSystem, const osg::ref_ptr<osg::Group>& rootNode,
         SceneUtil::UnrefQueue& unrefQueue)
         : mRootNode(rootNode)
@@ -115,6 +144,8 @@ namespace MWRender
 
     Objects::~Objects()
     {
+        if (auto* wgen = SceneUtil::WGen::hooks())
+            wgen->clear();
         mObjects.clear();
 
         for (CellMap::iterator iter = mCellSceneNodes.begin(); iter != mCellSceneNodes.end(); ++iter)
@@ -172,8 +203,11 @@ namespace MWRender
 
         osg::ref_ptr<ObjectAnimation> anim(
             new ObjectAnimation(ptr, animationMesh, mResourceSystem, animated, allowLight));
+        lightWindows(ptr, mesh);
 
         mObjects.emplace(ptr.mRef, std::move(anim));
+        if (auto* wgen = SceneUtil::WGen::hooks())
+            wgen->offer(*ptr.getRefData().getBaseNode());
     }
 
     void Objects::insertCreature(const MWWorld::Ptr& ptr, const std::string& mesh, bool weaponsShields)
@@ -239,6 +273,8 @@ namespace MWRender
         const auto iter = mObjects.find(ptr.mRef);
         if (iter != mObjects.end())
         {
+            if (auto* wgen = SceneUtil::WGen::hooks())
+                wgen->drop(*ptr.getRefData().getBaseNode());
             iter->second->removeFromScene();
             mUnrefQueue.push(std::move(iter->second));
             mObjects.erase(iter);
@@ -273,6 +309,8 @@ namespace MWRender
                     ptr.getClass().getContainerStore(ptr).setContListener(nullptr);
                 }
 
+                if (auto* wgen = SceneUtil::WGen::hooks(); wgen && ptr.getRefData().getBaseNode())
+                    wgen->drop(*ptr.getRefData().getBaseNode());
                 iter->second->removeFromScene();
                 mUnrefQueue.push(std::move(iter->second));
                 iter = mObjects.erase(iter);

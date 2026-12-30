@@ -13,9 +13,10 @@
 // arrangement already proven in production here rather than a new bet.
 import { DatabaseSync } from 'node:sqlite';
 import { closeSync, existsSync, fdatasyncSync, fsyncSync, mkdirSync, openSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { log } from '../log';
+import { guardedTimeout } from '../core/beat';
 import { envValue } from '../envnames';
 
 type Migration = {
@@ -149,8 +150,72 @@ function openDbInner(path: string, migrations: Migration[]): DatabaseSync {
   // OT3-278: a NEW file's directory entry is durable only once the directory is fsynced; a
   // power cut right after creation could otherwise lose the whole file, not just a commit.
   if (created) fsyncDir(dirname(path));
-  if (path !== ':memory:') { dbPaths.set(db, path); diskWorker.watch(path); }
+  if (path !== ':memory:') { dbPaths.set(db, path); diskWorker.watch(path); timeWrites(db, basename(path)); }
   return db;
+}
+
+// ---------------------------------------------------------------------------------------------
+// OT3-3495: A SLOW WRITE SAYS ITS NAME. Commits are made on the event loop, without an fsync (OT3-954), but a plain write
+// waits as long as the file system does, and server.loop_stalled cannot say for what. So everything that can write to the
+// disk on a connection of openDb is timed: COMMIT and END, RELEASE (a savepoint that no transaction is round is one, and its
+// RELEASE is the commit: a room saved on its own, cellstore.ts writeKey), BEGIN (IMMEDIATE waits for another process's lock)
+// and each INSERT, UPDATE and DELETE (outside a transaction it is a commit itself; inside a large one it may spill). The line has the database, the
+// kind of statement and the time; never the statement or its values, which can hold names.
+
+/** One write of at least this long is logged (sqlite.slow_commit). The same as persist/atomic.ts SLOW_COMMIT_MS. */
+export const SLOW_WRITE_MS = 500;
+/** One line per database in this time; the others are counted into the next one. */
+const SLOW_LINE_MS = 10_000;
+const WRITES = /^\s*(COMMIT|END|RELEASE|BEGIN|INSERT|UPDATE|DELETE|REPLACE)\b/i;
+
+export class SlowWrites {
+  private readonly dbs = new Map<string, { until: number; more: number; worst: number }>();
+  constructor(private readonly write: (fields: Record<string, unknown>) => void,
+    private readonly clock: () => number = () => performance.now(),
+    private readonly later: (fn: () => void, ms: number) => void = (fn, ms) => { guardedTimeout('slowWriteLine', fn, ms).unref(); }) {}
+
+  /** Never throws: it runs after a commit that has landed, and nobody may take that for a failed one. */
+  private say(fields: Record<string, unknown>): void { try { this.write(fields); } catch { /* only the line is lost */ } }
+
+  note(db: string, op: string, ms: number): void {
+    if (ms < SLOW_WRITE_MS) return;
+    const now = this.clock(), d = this.dbs.get(db);
+    if (d && now < d.until) {
+      if (d.more++ === 0) this.later(() => this.rest(db), d.until - now);
+      d.worst = Math.max(d.worst, ms);
+      return;
+    }
+    // Counted ones still waiting: this one came before their timer (the loop stood still).
+    this.dbs.set(db, { until: now + SLOW_LINE_MS, more: 0, worst: 0 });
+    this.say({ db, op: d?.more ? 'several' : op, ms: Math.round(Math.max(ms, d?.worst ?? 0)), n: 1 + (d?.more ?? 0) });
+  }
+
+  /** The ones that were only counted, once their time is up. */
+  private rest(db: string): void {
+    const d = this.dbs.get(db);
+    if (!d || d.more === 0) return;
+    this.say({ db, op: 'several', ms: Math.round(d.worst), n: d.more });
+    this.dbs.set(db, { until: this.clock() + SLOW_LINE_MS, more: 0, worst: 0 });
+  }
+}
+const slowWrites = new SlowWrites((f) => log('warn', 'sqlite.slow_commit', f));
+
+function timeWrites(db: DatabaseSync, name: string): void {
+  const timed = <T>(op: string, fn: () => T): T => {
+    const t0 = performance.now();
+    try { return fn(); } finally { slowWrites.note(name, op, performance.now() - t0); }
+  };
+  const kind = (sql: string): string | undefined => WRITES.exec(sql)?.[1]!.toUpperCase();
+  const exec = db.exec.bind(db), prepare = db.prepare.bind(db);
+  db.exec = (sql) => { const op = kind(sql); if (op) timed(op, () => exec(sql)); else exec(sql); };
+  db.prepare = (...a: Parameters<DatabaseSync['prepare']>) => {
+    const st = prepare(...a), op = kind(a[0]);
+    if (op) {
+      const run = st.run.bind(st) as unknown as (...v: unknown[]) => ReturnType<typeof st.run>;
+      (st as { run: unknown }).run = (...v: unknown[]) => timed(op, () => run(...v));
+    }
+    return st;
+  };
 }
 
 /** OT3-954: the file a database openDb opened lives in (undefined for :memory:). */

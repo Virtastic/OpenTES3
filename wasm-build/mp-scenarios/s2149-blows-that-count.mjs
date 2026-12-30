@@ -17,6 +17,7 @@
 // NEEDS retail data, managed peer, TEST_HOOKS, phase tables. Peer with OT3-1832 and OT3-2134, server with OT3-2115, engine of the
 // same build. One client, one start, about 8 minutes. Unrun.
 import assert from 'node:assert/strict';
+import { closeAll, goodbye } from './_dialogue.mjs';
 import { aiProbe } from './_companion.mjs';
 import { hasExpr, storedDocs, toughen } from './_journey.mjs';
 import { BOOT, RETAIL, STEP, peerLines, realTables, resolveRef, rowOf, srvEvents } from './_phase.mjs';
@@ -190,7 +191,11 @@ export default async function run(ctx) {
       await a.waitFor(hasExpr('journalEngine', QUEST, STAGE), STEP, `the journal reads ${QUEST} ${STAGE}`);
       let gift = null;
       for (const until = Date.now() + 45_000; !gift && Date.now() < until; await ctx.sleep(1_500)) gift = giftIn(await storedDocs(ctx), key);
+      // The hold given back does not close the talk window, and an open window takes the mouse: 25 swings, no press (r-s2149).
+      await goodbye(a).catch(() => {});
       await a.cmd('dlg:release');
+      await closeAll(a).catch(() => {});
+      await a.waitFor('!/dialogue/i.test(String(window.omw.state.uiMode||""))', 20_000, 'the talk window is closed: nothing was tested behind it');
       ctx.log(`the server's fact on Duma (${key}): ${JSON.stringify(gift)}`);
       const n0 = srvEvents(ctx, 'phase.fork').length, mark = peerLines(ctx).length;
       const forked = () => srvEvents(ctx, 'phase.fork').slice(n0).some((e) => String(e.refId ?? '').toLowerCase() === DUMA || e.refKey === key);

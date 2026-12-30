@@ -81,6 +81,10 @@ namespace SceneUtil
         /// Apply any state specific to the Right view. Default implementation does nothing. Called after apply()
         virtual void applyRight(osg::Camera* camera) {}
 
+        /// OT3-3577: false leaves the picture of this frame out; what it shows is then the last one that was drawn.
+        /// A callback added behind this node's own cull callback cannot do that: it is never called.
+        virtual bool isNeeded(unsigned int frameNumber) { return true; }
+
         void cull(osgUtil::CullVisitor* cv);
 
         uint32_t width() const { return mTextureWidth; }

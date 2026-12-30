@@ -13,7 +13,7 @@
 - **How to see it:** two members of House Redoran in one party bring Varvur to his father. One asks after him; look at the rank of the other, then ask with the other.
 - **Fix:** an ending where one line gives standing and another gives none is each friend's own to take, as where the lines give different things (finding [504](504-friend-past-a-picked-reward.md)). The friend asks
   Athyn Sarethi and hears the line that is theirs. Lines that give more or less of it (`HH_TheExterminator` 100: 10 or 5) are credited with the least as before.
-- **How it was looked for:** every stage of the three games whose lines give unlike standing, rank or reputation was listed: 13. These two are the only endings where the least is no standing with a faction at all.
+- **How it was looked for:** every stage of the three games whose lines give unlike standing, rank or reputation was listed: 13. These two were the only endings where the least is no standing with a faction at all and the friend was credited all the same; a third, `HR_HlaanoSlanders` 100, was each friend's own already, by its shield (504).
 - **Left:** `B7_TelvanniHort` 70. Aryon adds 4 to the player's own reputation when his is the last vote, and none when the title came first. A friend credited from before the title goes without the 4 (low).
 - **Proof:** `questscan.test.ts` "finding 2684"; `sarethi2684.test.ts` on the retail files through the server's credit code; the count in `questaudit-sides.test.ts`. Written, not run. Not played.
 - **Not repaired:** who already ended it without the rank does not get it.

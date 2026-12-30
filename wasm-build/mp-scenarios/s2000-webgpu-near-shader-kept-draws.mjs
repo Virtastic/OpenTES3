@@ -53,20 +53,33 @@ export function withoutNormalMaps(text) {
   return { drop: Object.keys(drop), index: rows.filter(function(r){ return !drop[r[1]]; }).map(function(r){ return r.join('\t') + '\n'; }).join('') };
 }
 
+/** Takes the modules of those hashes out of the engine's shader pack (wg_shaderpack.hpp), in place: under a name nobody
+ *  asks for, one letter off, so the list stays in order. Returns how many. Runs inside the page too. Pure. */
+export function dropFromPack(pack, drop) {
+  var at = 36, end = at + new DataView(pack.buffer, pack.byteOffset).getUint32(24, true), n = 0;
+  for (var from = at + 1; from < end; from = to + 1) {
+    var to = pack.indexOf(10, from), name = String.fromCharCode.apply(null, pack.subarray(from, to));
+    if (drop.indexOf(name.split('.')[0]) < 0) continue;
+    pack[from + name.indexOf('.wgsl') + 4] = 107; n++;
+  }
+  return n;
+}
+
 export const DROP_FLAG = 'omwTestDropNormals';
 export const WGSL_DIR = '/resources/shaders/wgsl';
 /** Before the page: once the engine's files are there and long before its first scene frame. */
 export const DROP_SCRIPT = `(function(){
   try { if (sessionStorage.getItem('${DROP_FLAG}') !== '1') return; } catch (e) { return; }
-  var cut = ${withoutNormalMaps.toString()};
+  var cut = ${withoutNormalMaps.toString()}, dropFrom = ${dropFromPack.toString()};
   var t = setInterval(function(){
     if (!window.Module || !Module.__omwRuntimeUp || typeof FS === 'undefined') return;
     clearInterval(t);
     var r = { dropped: 0, files: 0, error: '' };
     try {
-      var c = cut(FS.readFile('${WGSL_DIR}/fallback.idx', { encoding: 'utf8' })), names = FS.readdir('${WGSL_DIR}');
+      var c = cut(FS.readFile('${WGSL_DIR}/fallback.idx', { encoding: 'utf8' })), pack = FS.readFile('${WGSL_DIR}/modules.pack');
       r.dropped = c.drop.length;
-      names.forEach(function(n){ if (c.drop.indexOf(n.split('.')[0]) >= 0) { FS.unlink('${WGSL_DIR}/' + n); r.files++; } });
+      r.files = dropFrom(pack, c.drop);
+      FS.writeFile('${WGSL_DIR}/modules.pack', pack);
       FS.writeFile('${WGSL_DIR}/fallback.idx', c.index);
     } catch (e) { r.error = String(e && e.message || e); }
     window.__omwDropped = r;

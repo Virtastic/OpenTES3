@@ -18,6 +18,11 @@
 #     types, isolation headers and brotli, ?nomw without a redirect, no retail data for an
 #     anonymous visitor. SP_GATE=0 skips it;
 #   - <apex-host> 301s to https://<public-host>, keeping path and query, on http and https.
+#
+# OT3-3655: a gate that saw nothing must not say ok. EXPECT_ENGINE (12 hex, the build just deployed) is compared with the one the
+# page names, for up to EXPECT_WAIT seconds (default 30). Asked past the CDN's copies (a query of its own) another build is a FAIL;
+# only at the plain address it is the CDN's old copy: a WARN, for a purge mends that and going back does not. EXPECT_PAGE (sha256
+# of the image's index.html) finds a page of another build of the same engine; it only warns, a CDN may write into a page.
 # curl verifies certificates by default, so an expired or missing cert fails here too.
 set -uo pipefail
 
@@ -37,17 +42,38 @@ H=$($CURL -s -D- -o /dev/null --max-time 20 "https://$HOST/index.html")
 grep -qi 'cross-origin-opener-policy: *same-origin' <<<"$H" && pass "COOP same-origin through the edge" || fail "COOP" "the edge dropped it; the engine cannot start"
 grep -qi 'cross-origin-embedder-policy: *require-corp' <<<"$H" && pass "COEP require-corp through the edge" || fail "COEP" "the edge dropped it; the engine cannot start"
 
+# Everything else here is just as true of the build from before: is it this one?
+if [ -n "${EXPECT_ENGINE:-}" ]; then
+  end=$((SECONDS + ${EXPECT_WAIT:-30}))
+  names() { $CURL -s --max-time 20 "https://$HOST/index.html$1" | python3 -I "$(dirname "$0")/../../deploy/mp-health.py" --page-engine 2>/dev/null; }   # OT3-3671
+  while :; do
+    V=$(names "?gate=$$$SECONDS") E=$(names "")
+    [ "$V$E" != "$EXPECT_ENGINE$EXPECT_ENGINE" ] && [ "$SECONDS" -lt "$end" ] || break
+    sleep 5
+  done
+  if [ "$V" != "$EXPECT_ENGINE" ]; then fail "the public page" "it names engine '${V:-none}', not $EXPECT_ENGINE: this is not the build just deployed"
+  elif [ "$E" != "$EXPECT_ENGINE" ]; then echo "  WARN PLAYERS STILL GET THE OLD PAGE (engine '${E:-none}') from the CDN: purge https://$HOST/index.html there NOW; the site itself serves $EXPECT_ENGINE"
+  else pass "players get the page of build $EXPECT_ENGINE"; fi
+  if [ -n "${EXPECT_PAGE:-}" ]; then
+    G=$($CURL -s --max-time 20 "https://$HOST/index.html?gate=$$$SECONDS" | sha256sum | cut -d' ' -f1)
+    [ "$G" = "$EXPECT_PAGE" ] && pass "index.html is the image's, byte for byte" || echo "  WARN index.html is not byte for byte the image's (same engine): an older page of this engine, or the CDN wrote into it"
+  fi
+else echo "  WARN the build the public page names was NOT compared (no EXPECT_ENGINE): every line here can be true of the version from before"; fi
+
 # The sign-in page moved to /play when "/" became the chooser (OT3-293); it is the gateway's.
 S=$($CURL -s --max-time 20 "https://$HOST/play")
 grep -q 'id="options"' <<<"$S" && pass "/play is the sign-in page (gateway, same origin)" || fail "/play" "not the sign-in page: ${S:0:120}"
 
 P=$($CURL -s --max-time 20 "https://$HOST/auth/providers")
-grep -q '"providers"' <<<"$P" && pass "/auth/providers reaches the gateway" || fail "/auth/providers" "got: ${P:0:120}"
+if ! grep -q '"providers"' <<<"$P"; then fail "/auth/providers" "got: ${P:0:120}"
+elif tr -d ' ' <<<"$P" | grep -q '"providers":\[\]'; then fail "/auth/providers" "the list is empty: nobody can sign in"
+else pass "/auth/providers reaches the gateway, and offers a sign-in"; fi
 
 # Sign-in must come back to THIS host over https (X-Forwarded-Proto survives every hop).
 R=$($CURL -s -o /dev/null -w '%{redirect_url}' --max-time 20 "https://$HOST/auth/nosuchprovider/start")
 case "$R" in
-  "https://$HOST/"*|"") pass "sign-in returns to https://$HOST${R:+ ($R)}" ;;
+  "https://$HOST/"*) pass "sign-in returns to https://$HOST ($R)" ;;
+  "") fail "sign-in return URL" "no answer, or one that sends the player nowhere" ;;
   *) fail "sign-in return URL" "points at $R, not https://$HOST" ;;
 esac
 
@@ -63,12 +89,12 @@ if [ -n "$APEX" ]; then
       [ "$fin" = "$want" ] && pass "$scheme://$APEX ends at $want" || fail "$scheme://$APEX redirect" "ended at '$fin' ($out)"
     fi
   done
-fi
+else echo "  --   no apex host given: its redirect was not looked at"; fi
 
 # OT3-293: single player, through the edge. Same script deploy-test.sh runs on the test host.
 if [ "${SP_GATE:-1}" != 0 ]; then
   CURL="$CURL" bash "$(dirname "$0")/sp-gate.sh" "https://$HOST" || FAILED=$((FAILED+1))
-fi
+else echo "  WARN single player was NOT looked at (SP_GATE=0)"; fi
 
 [ "$FAILED" -eq 0 ] && { echo "==> host gate passed"; exit 0; }
 echo "==> host gate: $FAILED check(s) failed"; exit 1

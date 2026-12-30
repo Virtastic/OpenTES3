@@ -136,7 +136,7 @@ test('finding 661: the prefetch asks the renderer how far the terrain reads, and
   srcMatch(qt, /return Log2\(static_cast<unsigned int>\(dist \/ \(cellSize \* minSize \* factor\)\)\);/);
   srcMatch(qt, /mMinSize\(ESM::isEsm4Ext\(worldspace\) \? 1 \/ 2\.f : 1 \/ 8\.f\)/);
   srcMatch(qt, /int size = Misc::nextPowerOfTwo\(std::max\(origSizeX, origSizeY\)\);/);
-  srcMatch(qt, /\(mMinX \+ mMaxX\) \/ 2\.f \+ \(size - origSizeX\) \/ 2\.f/);
+  srcMatch(qt, /\(land\.mMinX \+ land\.mMaxX\) \/ 2\.f \+ \(size - origSizeX\) \/ 2\.f/);
 });
 
 test('finding 661: a door\'s area is named a few cells a tick, not all its cells in one frame', { skip: existsSync(MWMP) ? false : 'openmw/ is not part of the server image' }, () => {

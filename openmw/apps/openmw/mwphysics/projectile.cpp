@@ -9,15 +9,34 @@
 #include "collisiontype.hpp"
 #include "mtphysics.hpp"
 #include "object.hpp"
+#include "phasefilter.hpp"
 #include "projectile.hpp"
 
 namespace MWPhysics
 {
+    namespace
+    {
+        /// OT3-3496: what a shot still needs of a caster whose body is gone. Never in the collision world.
+        class FormerCaster final : public PtrHolder
+        {
+        public:
+            explicit FormerCaster(const PtrHolder& caster)
+                : PtrHolder(MWWorld::Ptr(), osg::Vec3f())
+            {
+                mCollisionObject = std::make_unique<btCollisionObject>();
+                mCollisionObject->setUserPointer(static_cast<PtrHolder*>(this));
+                setPhaseMask(caster.getPhaseMask());
+                setRoom(caster.getRoom());
+            }
+        };
+    }
+
     Projectile::Projectile(const MWWorld::Ptr& caster, const osg::Vec3f& position, float radius,
         PhysicsTaskScheduler* scheduler, PhysicsSystem* physicssystem)
         : PtrHolder(MWWorld::Ptr(), position)
         , mHitWater(false)
         , mActive(true)
+        , mCasterColObj(nullptr)
         , mHitTarget(nullptr)
         , mPhysics(physicssystem)
         , mTaskScheduler(scheduler)
@@ -60,6 +79,7 @@ namespace MWPhysics
 
     void Projectile::hit(const btCollisionObject* target, btVector3 pos, btVector3 normal)
     {
+        std::scoped_lock lock(mMutex);
         bool active = true;
         if (!mActive.compare_exchange_strong(active, false, std::memory_order_relaxed) || !active)
             return;
@@ -71,6 +91,9 @@ namespace MWPhysics
     MWWorld::Ptr Projectile::getTarget() const
     {
         assert(!mActive);
+        std::scoped_lock lock(mMutex);
+        if (mHitTarget == nullptr)
+            return MWWorld::Ptr();
         auto* target = static_cast<PtrHolder*>(mHitTarget->getUserPointer());
         return target ? target->getPtr() : MWWorld::Ptr();
     }
@@ -82,8 +105,7 @@ namespace MWPhysics
 
     void Projectile::setCaster(const MWWorld::Ptr& caster)
     {
-        mCaster = caster;
-        mCasterColObj = [this, &caster]() -> const btCollisionObject* {
+        const btCollisionObject* const body = [this, &caster]() -> const btCollisionObject* {
             const Actor* actor = mPhysics->getActor(caster);
             if (actor)
                 return actor->getCollisionObject();
@@ -92,6 +114,32 @@ namespace MWPhysics
                 return object->getCollisionObject();
             return nullptr;
         }();
+        std::scoped_lock lock(mMutex);
+        mCaster = caster;
+        // OT3-3496, OT3-3497: without a body, or with one in another room, the shot keeps the room and the phases it has.
+        if (body != nullptr && (mCasterColObj == nullptr || sameRoom(mCasterColObj, body)))
+            mCasterColObj = body;
+    }
+
+    void Projectile::forgetBody(const btCollisionObject* body, std::shared_ptr<const PtrHolder>& kept)
+    {
+        {
+            std::scoped_lock lock(mMutex);
+            if (mHitTarget == body)
+                mHitTarget = nullptr;
+        }
+        leaveCaster(body, kept);
+    }
+
+    void Projectile::leaveCaster(const btCollisionObject* body, std::shared_ptr<const PtrHolder>& kept)
+    {
+        std::scoped_lock lock(mMutex);
+        if (mCasterColObj != body)
+            return;
+        if (kept == nullptr)
+            kept = std::make_shared<const FormerCaster>(*static_cast<const PtrHolder*>(body->getUserPointer()));
+        mFormerCaster = kept;
+        mCasterColObj = kept->getCollisionObject();
     }
 
     void Projectile::setValidTargets(const std::vector<MWWorld::Ptr>& targets)

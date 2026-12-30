@@ -49,7 +49,7 @@ test('1258: a player in line reads the words of the server, not "The server is r
   let up = true;
   const ctx = vm.createContext({ window: { omw: { state }, __omwLoading: { show: (a: string, b: string) => { up = true; shown.push(`${a}: ${b}`); }, up: () => up, hide: () => { up = false; } } },
     uiHold() {}, setStatus: (s: string) => shown.push(s), everJoinedOnce: false, m: { state: 'Reconnecting' }, String });
-  vm.runInContext(cut("  var lineShown = '';", 'words); }'), ctx); vm.runInContext('var netHold = false;', ctx);
+  vm.runInContext(cut('/*DOWNWORDS*/', '/*END DOWNWORDS*/') + cut("  var lineShown = '';", 'words); }'), ctx); vm.runInContext('var netHold = false;', ctx);
   const poll = cut("    var mpSt = (m.state || '');", "state.worldQueue = ''; } catch (e) {} }\n      }\n    }");
   const tick = (s: string) => { (ctx as { m: { state: string } }).m.state = s; vm.runInContext(poll, ctx); };
   tick('Reconnecting'); tick('Connecting');
@@ -59,6 +59,30 @@ test('1258: a player in line reads the words of the server, not "The server is r
   tick('Joined'); assert.equal(up, false); assert.equal(state['worldQueue'], '');
   state['serverRestarting'] = '1'; tick('Reconnecting');
   assert.match(shown.at(-1)!, /server is restarting/, 'a restart still says so');
+});
+
+test('2831: what keeps a player out has its own words, renewed while they wait; only a restart is called one', opts, () => {
+  const shown: string[] = [], state: Record<string, string> = {};
+  const ctx = vm.createContext({ window: { omw: { state }, __omwLoading: { show: (a: string, b: string) => shown.push(`${a}: ${b}`), up: () => true, hide: () => shown.push('gone') } },
+    uiHold() {}, setStatus: (s: string) => shown.push(s), everJoinedOnce: true, m: { state: 'Joined' }, String });
+  vm.runInContext(cut('/*DOWNWORDS*/', '/*END DOWNWORDS*/') + cut("  var lineShown = '';", 'words); }') + '\nvar netHold = false;', ctx);
+  const poll = cut("    var mpSt = (m.state || '');", "state.worldQueue = ''; } catch (e) {} }\n      }\n    }");
+  const tick = (s: string) => { (ctx as { m: { state: string } }).m.state = s; vm.runInContext(poll, ctx); };
+  // net.lua's mirrors: a passing refusal sets serverRestarting, and serverRecovering where the server says so.
+  const told = (lastError: string, recovering = '') => Object.assign(state, { lastError, serverRestarting: '1', serverRecovering: recovering });
+  told('SHUTDOWN server shutting down'); tick('Reconnecting'); tick('Connecting');
+  told('SHUTDOWN maintenance: Back at nine, New York time', '1'); tick('Reconnecting'); tick('Connecting'); tick('Reconnecting');
+  told('SHUTDOWN maintenance', '1'); tick('Reconnecting');
+  told('IP_CAP too many connections from your address'); tick('Reconnecting');
+  tick('Joined');
+  assert.deepEqual(shown, ['The server is restarting: Putting you back in…',
+    'Closed for maintenance: Back at nine, New York time. You will be let in automatically when the server opens again.',
+    'Closed for maintenance: You will be let in automatically when the server opens again.',
+    'Too many games at once: Too many games are open from your internet address. Close one of them, and this one goes on by itself.', 'gone']);
+  shown.length = 0;
+  told('BACKLOG outbound buffer overflow (client is not reading)'); tick('Reconnecting'); assert.match(shown.at(-1)!, /^Reconnecting: /); tick('Joined');
+  told('SHUTDOWN the world is recovering', '1'); tick('Reconnecting'); assert.match(shown.at(-1)!, /^The world is recovering: /);
+  told('SHUTDOWN maintenance: later', '1'); tick('Reconnecting'); assert.match(shown.at(-1)!, /^Closed for maintenance: later\. /);
 });
 
 test('1718: back after ten minutes: only a refusal is a refusal, and nobody is told they change world', opts, async () => {
@@ -89,6 +113,7 @@ test('1830: while the connection is away its screen takes the clicks, not a butt
   const ctx = vm.createContext({ window: { omw: { state: { serverRestarting: '1' } }, __omwLoading: { show() {}, up: () => true, hide() {} } }, uiHold() {}, setStatus() {}, everJoinedOnce: true, netHold: false, m: { state: 'Reconnecting' }, lineShown: '', String,
     document: { getElementById: (id: string) => ({ classList: { toggle: (c: string, on: boolean) => { assert.equal(id, 'loading'); if (on) cls.add(c); else cls.delete(c); } } }) } });
   const poll = cut("    var mpSt = (m.state || '');", "state.worldQueue = ''; } catch (e) {} }\n      }\n    }");
+  vm.runInContext('function showDown() {}', ctx);
   vm.runInContext(poll, ctx); assert.deepEqual([...cls], ['held']);
   (ctx as { m: { state: string } }).m.state = 'Joined'; vm.runInContext(poll, ctx); assert.deepEqual([...cls], [], 'and lets go when the player is back');
   const css = readFileSync(PAGE, 'utf8'), at = (t: string) => { const i = css.indexOf(t); assert.ok(i > 0, t); return i; };

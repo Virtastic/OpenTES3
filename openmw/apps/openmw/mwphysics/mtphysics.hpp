@@ -77,6 +77,8 @@ namespace MWPhysics
         void setCollisionFilterMask(btCollisionObject* collisionObject, int collisionFilterMask);
         void addCollisionObject(btCollisionObject* collisionObject, int collisionFilterGroup, int collisionFilterMask);
         void removeCollisionObject(btCollisionObject* collisionObject);
+        /// OT3-3497: a body is carried into another room (phasefilter.hpp sameRoom); its shots stay behind.
+        void changeRoom(PtrHolder& body, std::uint32_t room);
         void updateSingleAabb(const std::shared_ptr<PtrHolder>& ptr, bool immediate = false);
         bool getLineOfSight(const std::shared_ptr<Actor>& actor1, const std::shared_ptr<Actor>& actor2);
         void debugDraw();
@@ -107,6 +109,7 @@ namespace MWPhysics
         std::unique_ptr<WorldFrameData> mWorldFrameData;
         std::vector<Simulation>* mSimulations = nullptr;
         std::unordered_set<const btCollisionObject*> mCollisionObjects;
+        std::unordered_set<const btCollisionObject*> mShots; // those of them that are projectiles
         float mDefaultPhysicsDt;
         float mPhysicsDt;
         float mTimeAccum;

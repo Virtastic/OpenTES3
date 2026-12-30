@@ -65,9 +65,9 @@
   <section class="im-sec" aria-labelledby="im-pick">
     <h2 id="im-pick">Your .omwsave files</h2>
     <div class="drop" id="im-drop">
-      <span>Drop your <code>.omwsave</code> files here, or</span>
+      <span>Drop your <code>.omwsave</code> files or the <code>.zip</code> of all of them here, or</span>
       <label class="mw-button mw-button-primary" for="im-file">Choose files</label>
-      <input id="im-file" type="file" accept=".omwsave" multiple hidden>
+      <input id="im-file" type="file" accept=".omwsave,.zip" multiple hidden>
     </div>
     <p class="note" id="im-note" role="status" aria-live="polite"></p>
     <ul class="res" id="im-res" aria-label="Imported files"></ul>
@@ -90,6 +90,7 @@
     <p>The list for each file you import is shown above.</p>
   </section>
 </main>
+<script src="spmods.js"></script><!-- finding 2822: its zip reader -->
 <script src="spsaves.js"></script>
 <script>
  // IMPORT-SAVE PAGE (OT3-1063). Reads the picked or dropped files in this tab and writes them
@@ -150,11 +151,18 @@
      var ok = 0, bad = 0;
      say('');
      while (queue.length) {
-       var f = queue.shift(), r = row(f.name), res, info = null, bytes = null;
+       var f = queue.shift(), picked = f instanceof Blob, res, info = null, bytes = null;
+       if (picked) { // a file as it was picked: itself, or every save of a zip
+         var inside;
+         try { inside = await S.savesIn(f); } catch (err) { inside = { ok: false, why: String(err && err.message || err) }; }
+         if (inside.ok) { queue = inside.saves.concat(queue); continue; }
+       }
+       var r = row(f.name);
        try {
-         bytes = await f.arrayBuffer();
+         if (picked) throw new Error(inside.why);
+         bytes = await f.bytes();
          info = S.parseSave(new Uint8Array(bytes));
-         res = info.ok ? await S.importSave(bytes, cleanName(f.name, info.player)) : { ok: false, why: info.why };
+         res = info.ok ? await S.importSave(bytes, cleanName(f.name, info.player), undefined, f) : { ok: false, why: info.why };
        } catch (err) { res = { ok: false, why: String(err && err.message || err) }; }
        if (res && res.ok) {
          ok++;

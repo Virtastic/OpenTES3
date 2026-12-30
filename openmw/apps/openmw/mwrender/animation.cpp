@@ -6,6 +6,7 @@
 #include <set>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 #include <osg/BlendFunc>
@@ -47,7 +48,9 @@
 #include <components/vfs/pathutil.hpp>
 #include <components/vfs/recursivedirectoryiterator.hpp>
 
+#include <components/nifosg/matrixtransform.hpp>
 #include <components/nifosg/particle.hpp>
+#include <components/nifosg/plumewind.hpp>
 
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/ghostshell.hpp>
@@ -61,6 +64,7 @@
 #include <components/sceneutil/util.hpp>
 #include <components/sceneutil/visitor.hpp>
 #include <components/sceneutil/webclamps.hpp>
+#include <components/sceneutil/wgen.hpp>
 
 #include <components/settings/values.hpp>
 
@@ -71,18 +75,28 @@
 #include "../mwworld/class.hpp"
 #include "../mwworld/containerstore.hpp"
 #include "../mwworld/esmstore.hpp"
+#include "../mwworld/scene.hpp"
 
 #include "../mwmechanics/character.hpp" // FIXME: for MWMechanics::Priority
 #include "../mwmechanics/weapontype.hpp"
 #include "../mwmp/puppetgesture.hpp"
 
 #include "actorutil.hpp"
+#include "gridease.hpp"
+#include "renderbin.hpp"
 #include "rotatecontroller.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
 
 namespace
 {
+    /// For the new WebGPU path (?wgen=1): what is about to happen here is something it does not draw.
+    void tellWGen(const osg::ref_ptr<osg::Group>& base, SceneUtil::WGen::Change why)
+    {
+        if (auto* wgen = SceneUtil::WGen::hooks(); wgen && base)
+            wgen->change(*base, why);
+    }
+
     /// Removes all particle systems and related nodes in a subgraph.
     class RemoveParticlesVisitor : public osg::NodeVisitor
     {
@@ -511,7 +525,7 @@ namespace MWRender
 #endif
         }
 
-        void apply(osg::StateSet* stateset, osg::NodeVisitor* /*nv*/) override
+        void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override
         {
             osg::Material* material
                 = static_cast<osg::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL));
@@ -520,9 +534,32 @@ namespace MWRender
             if (osg::Uniform* u = stateset->getUniform("osg_FrontMaterial_diffuse"))
                 u->set(osg::Vec4f(1, 1, 1, mAlpha));
 #endif
+            const osg::StateSet* own = nv->getNodePath().back()->getStateSet();
+            keepOutOfDepth(*stateset, mAlpha, own && own->getBinNumber() == RenderBin_FirstPerson);
         }
 
     private:
+        // OT3-2752: a see-through body stays out of the depth of the screen effects when less than half of it is there.
+        // Desktop has that rule in TransparentDepthBinCallback (transparentpass.cpp), which draws the see-through things
+        // a second time into a depth of their own; the web gives the effects the scene's one depth, so here the body
+        // leaves none in it. Its parts are drawn the farthest first and still stop at what stands before them.
+        // Only the attribute, not the mode: a part without a depth test stays without.
+        // One's own arms in first person keep their depth: their bin does not sort by distance, so it is what orders arm,
+        // sleeve and weapon, and desktop too leaves them in the depth of the effects however faint they are.
+        static void keepOutOfDepth(osg::StateSet& stateset, float alpha, bool ownArms)
+        {
+            constexpr float solidEnough = 0.5f;
+            const bool wanted = alpha < solidEnough && !ownArms;
+            if (wanted == (stateset.getAttribute(osg::StateAttribute::DEPTH) != nullptr))
+                return;
+            static const osg::ref_ptr<SceneUtil::AutoDepth> noWrite
+                = new SceneUtil::AutoDepth(osg::Depth::LEQUAL, 0.0, 1.0, false);
+            if (wanted)
+                stateset.setAttribute(noWrite, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+            else
+                stateset.removeAttribute(osg::StateAttribute::DEPTH);
+        }
+
         struct GhostStates
         {
             osg::ref_ptr<osg::Uniform> mLook = new osg::Uniform("ghostLook", osg::Vec2f(0.f, 1.f));
@@ -676,7 +713,8 @@ namespace MWRender
         }
     }
 
-    class ResetAccumRootCallback : public SceneUtil::NodeCallback<ResetAccumRootCallback, osg::MatrixTransform*>
+    class ResetAccumRootCallback : public SceneUtil::NodeCallback<ResetAccumRootCallback, osg::MatrixTransform*>,
+                                   public RootOutOfPicture
     {
     public:
         void operator()(osg::MatrixTransform* transform, osg::NodeVisitor* nv)
@@ -707,6 +745,14 @@ namespace MWRender
         }
 
         void hideWay() { mShowsWay = false; }
+
+        osg::Vec3f getTakenOff() const override
+        {
+            osg::Vec3f off;
+            for (int i = 0; i < 3; ++i)
+                off[i] = MWMP::rootTakenOff(mFirst[i], mResetAxes[i] == 0.f, mShowsWay);
+            return off;
+        }
 
     private:
         osg::Vec3f mResetAxes;
@@ -1136,6 +1182,8 @@ namespace MWRender
                 state.mGroupname = groupname;
                 state.mStartKey = start;
                 state.mStopKey = stop;
+                // Not an idle that begins again at its end to go on from there: it loops.
+                state.mPutThere = startpoint >= 1.f && loops == 0;
                 mStates[std::string{ groupname }] = state;
 
                 if (state.mPlaying)
@@ -1238,6 +1286,16 @@ namespace MWRender
                 state.mLoopStartTime = key->first;
             else if (equalsParts(key->second, groupname, ": loop stop"))
                 state.mLoopStopTime = key->first;
+        }
+
+        state.mTurnStart = startkey->first;
+        state.mTurnStop = stopkey->first;
+        for (key = groupend; key != startkey && key != keys.rend(); ++key)
+        {
+            if (equalsParts(key->second, groupname, ": loop start"))
+                state.mTurnStart = key->first;
+            else if (equalsParts(key->second, groupname, ": loop stop"))
+                state.mTurnStop = key->first;
         }
 
         return true;
@@ -1362,6 +1420,7 @@ namespace MWRender
 
     void Animation::resetActiveGroups()
     {
+        tellWGen(mInsert, SceneUtil::WGen::Change::Script);
         // remove all previous external controllers from the scene graph
         for (auto it = mActiveControllers.begin(); it != mActiveControllers.end(); ++it)
         {
@@ -1399,7 +1458,9 @@ namespace MWRender
             {
                 std::shared_ptr<AnimSource> animsrc = active->second.mSource;
                 const AnimBlendStateData stateData
-                    = { .mGroupname = active->second.mGroupname, .mStartKey = active->second.mStartKey };
+                    = { .mGroupname = active->second.mGroupname,
+                          .mStartKey = active->second.mStartKey,
+                          .mPutThere = active->second.mPutThere };
 
                 for (AnimSource::ControllerMap::iterator it = animsrc->mControllerMap[blendMask].begin();
                      it != animsrc->mControllerMap[blendMask].end(); ++it)
@@ -1504,6 +1565,20 @@ namespace MWRender
             return -1.f;
 
         return iter->second.getTime();
+    }
+
+    bool Animation::getLoopPhase(std::string_view groupname, float& phase, float& length) const
+    {
+        const auto iter = mStates.find(groupname);
+        if (iter == mStates.end())
+            return false;
+        const AnimState& state = iter->second;
+        length = state.mTurnStop - state.mTurnStart;
+        if (!(length > 0.f))
+            return false;
+        phase = (state.getTime() - state.mTurnStart) / length;
+        phase -= std::floor(phase);
+        return true;
     }
 
     void Animation::disable(std::string_view groupname)
@@ -1711,26 +1786,28 @@ namespace MWRender
         float yawOffset = 0;
         if (mRootController)
         {
-            bool enable = std::abs(mLegsYawRadians) > epsilon || std::abs(mBodyPitchRadians) > epsilon;
+            const float legs = mLegsYawRadians + mPictureLegsYaw;
+            bool enable = std::abs(legs) > epsilon || std::abs(mBodyPitchRadians) > epsilon;
             mRootController->setEnabled(enable);
             if (enable)
             {
-                osg::Quat legYaw = osg::Quat(mLegsYawRadians, osg::Vec3f(0, 0, 1));
+                osg::Quat legYaw = osg::Quat(legs, osg::Vec3f(0, 0, 1));
                 mRootController->setRotate(legYaw * osg::Quat(mBodyPitchRadians, osg::Vec3f(1, 0, 0)));
-                yawOffset = mLegsYawRadians;
-                // When yawing the root, also update the accumulated movement.
-                movement = legYaw * movement;
+                yawOffset = legs;
+                // When yawing the root, also update the accumulated movement. Not by what is the picture's alone.
+                movement = osg::Quat(mLegsYawRadians, osg::Vec3f(0, 0, 1)) * movement;
             }
         }
         if (mSpineController)
         {
-            float yaw = mUpperBodyYawRadians - yawOffset;
+            const float chest = mUpperBodyYawRadians + mPictureChestYaw;
+            float yaw = chest - yawOffset;
             bool enable = std::abs(yaw) > epsilon;
             mSpineController->setEnabled(enable);
             if (enable)
             {
                 mSpineController->setRotate(osg::Quat(yaw, osg::Vec3f(0, 0, 1)));
-                yawOffset = mUpperBodyYawRadians;
+                yawOffset = chest;
             }
         }
         if (mHeadController)
@@ -1846,6 +1923,7 @@ namespace MWRender
 
     void Animation::setObjectRoot(const std::string& model, bool forceskeleton, bool baseonly, bool isCreature)
     {
+        tellWGen(mInsert, SceneUtil::WGen::Change::Children);
         osg::ref_ptr<osg::StateSet> previousStateset;
         if (mObjectRoot)
         {
@@ -1874,8 +1952,16 @@ namespace MWRender
         mNodeMap.clear();
         mNodeMapCreated = false;
         mActiveControllers.clear();
+        // OT3-2571: their keys are the bones of the old skeleton, and kept all of it for as long as the body was there: one more
+        // at each change between first and third person or into a werewolf. handleBlendTransform makes new ones.
+        mAnimBlendControllers.clear();
+        mBoneAnimBlendControllers.clear();
         mAccumRoot = nullptr;
         mAccumCtrl = nullptr;
+        // OT3-3581 (OpenMW !5899): what stood behind it on the old root bone, the turn of the whole body, still hangs on it and
+        // would come along to the new one, where nobody takes it off again: one more at every change between first and third
+        // person. The next one is made in resetActiveGroups, and told there what it has to show (updateRootInPicture).
+        mResetAccumRootCallback = nullptr;
 
         std::string defaultSkeleton;
         bool inject = false;
@@ -1986,6 +2072,7 @@ namespace MWRender
 
     void Animation::addSpellCastGlow(const osg::Vec4f& color, float glowDuration)
     {
+        tellWGen(mInsert, SceneUtil::WGen::Change::Look);
         if (!mGlowUpdater || (mGlowUpdater->isDone() || (mGlowUpdater->isPermanentGlowUpdater() == true)))
         {
             if (mGlowUpdater && mGlowUpdater->isDone())
@@ -2003,6 +2090,7 @@ namespace MWRender
 
     void Animation::addExtraLight(osg::ref_ptr<osg::Group> parent, const SceneUtil::LightCommon& esmLight)
     {
+        tellWGen(mInsert, SceneUtil::WGen::Change::Children);
         bool exterior = mPtr.isInCell() && mPtr.getCell()->getCell()->isExterior();
 
         mExtraLightSource = SceneUtil::addLight(parent, esmLight, Mask_Lighting, exterior);
@@ -2014,6 +2102,7 @@ namespace MWRender
     {
         if (!mObjectRoot.get())
             return;
+        tellWGen(mInsert, SceneUtil::WGen::Change::Look);
 
         // Early out if we already have this effect
         FindVfxCallbacksVisitor visitor(effectId);
@@ -2110,6 +2199,7 @@ namespace MWRender
 
     void Animation::removeEffect(std::string_view effectId)
     {
+        tellWGen(mInsert, SceneUtil::WGen::Change::Look);
         RemoveCallbackVisitor visitor(effectId);
         mInsert->accept(visitor);
         visitor.remove();
@@ -2151,6 +2241,7 @@ namespace MWRender
 
         // TODO: objects without animation still will have
         // transformation nodes with finished callbacks
+        tellWGen(mInsert, SceneUtil::WGen::Change::Look);
         RemoveFinishedCallbackVisitor visitor;
         mInsert->accept(visitor);
         visitor.remove();
@@ -2183,6 +2274,7 @@ namespace MWRender
     {
         if ((alpha == mAlpha && ghost == mGhost && ghostFade == mGhostFade) || !mObjectRoot)
             return;
+        tellWGen(mInsert, SceneUtil::WGen::Change::Look);
         mAlpha = alpha;
         mGhost = ghost;
         mGhostFade = ghostFade;
@@ -2214,6 +2306,7 @@ namespace MWRender
         {
             if (mGlowLight)
             {
+                tellWGen(mInsert, SceneUtil::WGen::Change::Children);
                 mInsert->removeChild(mGlowLight);
                 mGlowLight = nullptr;
             }
@@ -2227,6 +2320,7 @@ namespace MWRender
 
             if (!mGlowLight || (radius * cutoffMult) != mGlowLight->getRadius())
             {
+                tellWGen(mInsert, SceneUtil::WGen::Change::Children);
                 if (mGlowLight)
                 {
                     mInsert->removeChild(mGlowLight);
@@ -2321,6 +2415,30 @@ namespace MWRender
 
         if (mObjectRoot != nullptr)
             mInsert->removeChild(mObjectRoot);
+
+        if (mGroundTilt != nullptr)
+            mInsert->removeChild(mGroundTilt);
+    }
+
+    void Animation::setGroundTilt(const osg::Quat& tilt)
+    {
+        if (mObjectRoot == nullptr || (mGroundTilt == nullptr && tilt.zeroRotation()))
+            return;
+        if (mGroundTilt == nullptr)
+        {
+            mGroundTilt = new osg::MatrixTransform;
+            mGroundTilt->setDataVariance(osg::Object::DYNAMIC);
+            mInsert->addChild(mGroundTilt);
+        }
+        // A new skeleton (setObjectRoot) stands beside it and takes the old one out of it.
+        if (mInsert->containsNode(mObjectRoot))
+        {
+            mGroundTilt->addChild(mObjectRoot);
+            mInsert->removeChild(mObjectRoot);
+        }
+        const osg::Matrix matrix = osg::Matrix::rotate(tilt);
+        if (matrix != mGroundTilt->getMatrix()) // or the bounds of all above it are worked out anew each frame
+            mGroundTilt->setMatrix(matrix);
     }
 
     void Animation::animationEnded(AnimState& state) const
@@ -2391,6 +2509,119 @@ namespace MWRender
 
     // --------------------------------------------------------------------------------
 
+    namespace
+    {
+        /// OT3-1408: shows the part of an object's movement that GridEase allows, the rest is the pose of its file, which the
+        /// paged copy has. On the object's root, after everything below it was updated. A part that moves is set anew by its
+        /// own controller every frame while its animation plays, and one that never moves is not touched. If the animation
+        /// ends while the share is under one, the part slides to the file's pose; the idle of banners and striders loops.
+        class EaseToFilePose : public SceneUtil::NodeCallback<EaseToFilePose, osg::Node*>
+        {
+        public:
+            EaseToFilePose(osg::Node& root, const osg::Vec3f& position)
+                : mPosition(position)
+                , mCell(static_cast<int>(std::floor(position.x() / GridEase::sCell)),
+                      static_cast<int>(std::floor(position.y() / GridEase::sCell)))
+            {
+                Collect collect(mParts);
+                root.accept(collect);
+            }
+
+            void operator()(osg::Node* node, osg::NodeVisitor* nv)
+            {
+                traverse(node, nv);
+                const float share = shown(nv->getFrameStamp()->getSimulationTime());
+                if (share >= 1.f)
+                    return;
+                for (const Part& part : mParts)
+                {
+                    NifOsg::MatrixTransform& now = *part.mNode;
+                    if (part.mTurns && !same(now.mRotationScale, part.mRotation))
+                    {
+                        osg::Quat turn;
+                        turn.slerp(share, part.mTurn, turnOf(now.mRotationScale));
+                        now.setRotation(turn);
+                    }
+                    if (now.mScale != part.mScale)
+                        now.setScale(part.mScale + (now.mScale - part.mScale) * share);
+                    const osg::Vec3f place = now.getMatrix().getTrans();
+                    if (place != part.mPlace)
+                        now.setTranslation(part.mPlace + (place - part.mPlace) * share);
+                }
+            }
+
+        private:
+            struct Part
+            {
+                NifOsg::MatrixTransform* mNode; // below the root, which owns this callback; a reference would be a circle
+                Nif::Matrix3 mRotation;
+                osg::Quat mTurn;
+                osg::Vec3f mPlace;
+                float mScale;
+                bool mTurns; // the file's rotation is one: no mirror and no scale in it
+            };
+
+            struct Collect : osg::NodeVisitor
+            {
+                std::vector<Part>& mParts;
+
+                explicit Collect(std::vector<Part>& parts)
+                    : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+                    , mParts(parts)
+                {
+                }
+
+                void apply(osg::MatrixTransform& node) override
+                {
+                    if (auto* nif = dynamic_cast<NifOsg::MatrixTransform*>(&node))
+                        mParts.push_back({ nif, nif->mRotationScale, turnOf(nif->mRotationScale),
+                            nif->getMatrix().getTrans(), nif->mScale, isTurn(nif->mRotationScale) });
+                    traverse(node);
+                }
+            };
+
+            static osg::Quat turnOf(const Nif::Matrix3& rotation) { return rotation.toOsgMatrix().getRotate(); }
+
+            static bool same(const Nif::Matrix3& a, const Nif::Matrix3& b)
+            {
+                return std::equal(&a.mValues[0][0], &a.mValues[0][0] + 9, &b.mValues[0][0]);
+            }
+
+            static bool isTurn(const Nif::Matrix3& rotation)
+            {
+                const auto& m = rotation.mValues;
+                const osg::Vec3f x(m[0][0], m[0][1], m[0][2]), y(m[1][0], m[1][1], m[1][2]), z(m[2][0], m[2][1], m[2][2]);
+                return ((x ^ y) - z).length2() < 1e-4f && std::abs(x.length2() - 1.f) < 1e-3f
+                    && std::abs(y.length2() - 1.f) < 1e-3f && std::abs(z.length2() - 1.f) < 1e-3f;
+            }
+
+            float shown(double now)
+            {
+                const ESM::Position& player
+                    = MWBase::Environment::get().getWorld()->getPlayerPtr().getRefData().getPosition();
+                if (!mBegun)
+                {
+                    mBegun = true;
+                    mStart = GridEase::cameWithItsCell(mPosition.x() - player.pos[0], mPosition.y() - player.pos[1])
+                        ? now
+                        : now - GridEase::sSeconds;
+                }
+                const osg::Vec2i middle = MWBase::Environment::get().getWorldScene()->getCurrentGridCenter();
+                const auto staying = [&](int axis) {
+                    return GridEase::staying(
+                        mCell[axis] - middle[axis], player.pos[axis] - (middle[axis] + 0.5f) * GridEase::sCell);
+                };
+                return std::min({ GridEase::coming(now - mStart), staying(0), staying(1) });
+            }
+
+            std::vector<Part> mParts;
+            const osg::Vec3f mPosition;
+            const osg::Vec2i mCell;
+            double mStart = 0;
+            bool mBegun = false;
+        };
+    }
+
     ObjectAnimation::ObjectAnimation(const MWWorld::Ptr& ptr, const std::string& model,
         Resource::ResourceSystem* resourceSystem, bool animated, bool allowLight)
         : Animation(ptr, osg::ref_ptr<osg::Group>(ptr.getRefData().getBaseNode()), resourceSystem)
@@ -2421,6 +2652,16 @@ namespace MWRender
         if (mObjectRoot && Settings::shaders().mWebPlumeLight && SceneUtil::WebClamps::isPlume(model)
             && (ptr.getCell()->isExterior() || ptr.getCell()->isQuasiExterior()))
             NifOsg::lightPlume(*mObjectRoot);
+        // OT3-1337: indoors there is no wind.
+        if (mObjectRoot && Settings::shaders().mWebPlumeWind && SceneUtil::WebClamps::isPlume(model)
+            && (ptr.getCell()->isExterior() || ptr.getCell()->isQuasiExterior()))
+            NifOsg::windPlume(*mObjectRoot);
+
+        // OT3-1408: before the idle starts, so what is read here is the pose of the file.
+        if (mObjectRoot && Settings::terrain().mObjectPagingEaseMotion && Settings::terrain().mObjectPaging
+            && Settings::terrain().mDistantTerrain && GridEase::isCloth(model) && ptr.getCell()->isExterior())
+            mObjectRoot->addUpdateCallback(
+                new EaseToFilePose(*mObjectRoot, ptr.getRefData().getPosition().asVec3()));
 
         if (Settings::game().mDayNightSwitches && SceneUtil::hasUserDescription(mObjectRoot, Constants::NightDayLabel))
         {
@@ -2440,6 +2681,7 @@ namespace MWRender
         const MWWorld::ContainerStore& store = ptr.getClass().getContainerStore(ptr);
         if (!store.hasVisibleItems())
         {
+            tellWGen(mInsert, SceneUtil::WGen::Change::Look);
             HarvestVisitor visitor;
             mObjectRoot->accept(visitor);
         }

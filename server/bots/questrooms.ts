@@ -21,7 +21,7 @@ const nap = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 const refOf = (key: string): Row => { const m = /^c:(\d+):(\d+)$/.exec(key)!; return { __refnum: { index: Number(m[1]), contentFile: Number(m[2]) } }; };
 
 const { values: v } = parseArgs({ options: { 'data-dir': { type: 'string' }, tables: { type: 'string' }, built: { type: 'string' }, plans: { type: 'string', default: '' }, players: { type: 'string', default: '24' },
-  spread: { type: 'string', default: '20' }, fight: { type: 'string', default: '15' }, patience: { type: 'string', default: '150' }, scale: { type: 'string', default: '30' }, log: { type: 'string' }, trace: { type: 'string' }, late: { type: 'boolean' }, target: { type: 'string', default: 'leader' } } });
+  spread: { type: 'string', default: '20' }, fight: { type: 'string', default: '15' }, patience: { type: 'string', default: '150' }, scale: { type: 'string', default: '30' }, log: { type: 'string' }, trace: { type: 'string' }, late: { type: 'boolean' }, target: { type: 'string', default: 'leader' }, rules: { type: 'string', default: '{}' } } });
 const write = process.stdout.write.bind(process.stdout), say = (s: string): void => { write(s + '\n'); };
 const events = new Map<string, number>(), file = v.log ? fs.createWriteStream(v.log) : null;
 process.stdout.write = ((s: string, ...r: never[]) => (typeof s === 'string' && s.startsWith('{"ts"') ? true : write(s, ...r))) as typeof process.stdout.write;
@@ -33,7 +33,7 @@ const built = v.built ? JSON.parse(fs.readFileSync(v.built, 'utf8')) : libs.plan
 Object.assign(libs.s710.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 10, poll: 10 });
 const ids = v.plans ? (built.plans as Plan[]).filter((p) => new RegExp(v.plans!, 'i').test(p.id) && !p.id.includes('+') && p.steps.length).map((p) => lc(p.id)) : MAIN;
 const order = v.plans ? ids.sort((a, b) => (MAIN.indexOf(a) + 1 || 99) - (MAIN.indexOf(b) + 1 || 99)) : MAIN;
-const w = await openWorld(built.plans, v['data-dir']!, v.tables!, { libs, scriptClasses: true, scale: Number(v.scale), rules: { partyTarget: v.target } });
+const w = await openWorld(built.plans, v['data-dir']!, v.tables!, { libs, scriptClasses: true, scale: Number(v.scale), rules: { partyTarget: v.target, ...JSON.parse(v.rules!) as Row } });
 const srv = w.server as Any, awake = (c: ModelClient): void => { const p = srv.roster.get(c.playerId); if (p) p.lastInputAt = Date.now(); };
 
 // ---- fights that last: the stand-in's one blow that kills, with time between the first blow and the death

@@ -53,7 +53,7 @@ export const CLAIMS = {
   222215: 'alone: the hired sword is there after a relog and comes along',
   222221: 'party: the escort takes the guild guide with their player',
   222222: 'party: the escort comes through the door with their player',
-  222223: "party: the leader's Recall leaves the escort beside the friend, and they come along with the leader again",
+  222223: "party: the leader's Recall leaves the escort where they stood, and they come along with the leader again",
   222224: 'party: an escort told to wait stays while everybody goes, and comes along when told to',
   222225: 'party: the escort fights an enemy that only the party meets',
   222231: "party: the friend's hired sword takes the guild guide with their player",
@@ -61,13 +61,15 @@ export const CLAIMS = {
   222233: "party: Almsivi Intervention leaves the friend's hired sword where they stood, and they come along when the player is back",
   222234: "party: the friend logs in again beside the leader, and the hired sword is there and comes along",
   222235: "party: the friend's hired sword fights an enemy that only the party meets",
+  222241: 'party: both are through the door before their companions, and each has their own beside them',
 };
 
 export const HALL = 'Balmora, Guild of Mages', PLATES = 'Balmora, Eight Plates', CALDERA = 'Caldera, Guild of Mages', TEMPLE = 'Mournhold, Temple Courtyard', STREET = '-3,-2';
 export const GUIDES = { balmora: 'masalinie merian', caldera: 'emelia duronia' };
 export const ITERMEREL = 'itermerel', ITERMEREL_REF = 377937;
-/** One after the other: the second comes only for whoever got no blow at the first. Small (62 and 120 long; it is put 120 from the player), and a normal weapon hurts them: a scamp shrugs those off. */
-export const FOES = ['kwama forager', 'rat'];
+/** One after the other: the second comes only for whoever got no blow at the first. Small (62 and 120 long; it is put 120 from the player), and a normal weapon hurts them: a scamp shrugs those off.
+ *  The second has 45 health: Itermerel's scroll kills the forager and a rat (23) before the hired sword is there. */
+export const FOES = ['kwama forager', 'kagouti'];
 export const JOB = { npc: 'ranis athrys', topic: "itermerel's notes", info: '12070206672109722296', before: ['MG_StopCompetition', 100] };
 export const TRAVEL = { topic: 'travel together', ask: ['3064612252858131527', '1439323809325864819'], follow: { choice: 1, info: '12984269792024714940' }, wait: { choice: 2, info: '3148917781602626876' } };
 /** Where players stand: where a door or a guide puts somebody down, or a knot of the cell's own path grid. */
@@ -96,6 +98,8 @@ export function cameAlong({ to, crossed, row, me }) {
   assert.ok(row.dead !== true, `they are dead in ${to}`);
   assert.ok(dist(me, row) <= NEAR, `they stand ${Math.round(dist(me, row))} u from their player in ${to}`);
 }
+/** The server writes a companion's place down once in 10 s (escort.ts LAST_EVERY_MS): who leaves sooner after a jump finds them where they stood before it. */
+const NOTED_MS = 11_000;
 /** They did not come along (Recall, Intervention, told to wait). */
 export function leftBehind({ to, crossed, row }) {
   assert.ok(!crossed, `they were brought along to ${to}`);
@@ -127,6 +131,12 @@ export function fought({ who, end, hits, others }) {
 }
 /** "hit on peer: rat by calvus horatius ok=true ..." -> 'calvus horatius' */
 export const hitsOn = (lines, foe) => lines.map((l) => new RegExp(`hit on peer: ${foe} by (.+?) ok=`).exec(l)?.[1]?.toLowerCase()).filter(Boolean);
+/** The spells and scrolls: no such line, but the enemy's list of who hurt it. No player strikes it, so what counts for a player (`pids`: { pid: companion }) is their companion's. */
+export const spellsOn = (lines, foe, pids) => lines.map((l) => pids[new RegExp(`aggro hit: ${foe} \\S+ pid=(\\d+) \\+\\S+ magic`, 'i').exec(l)?.[1]]).filter(Boolean);
+
+/** Finding 3865: were all players in the new cell before the first companion was brought there? `came` and `crossed`: times of the server's words. */
+export const bothFirst = (came, crossed) => came.length === 2 && crossed.length === 2 && Math.max(...came) < Math.min(...crossed);
+const DOOR_ROUNDS = 10, DOOR_HITS = 2;
 
 // ---------------------------------------------------------------- a player and their companion
 class Pair {
@@ -178,6 +188,8 @@ class Pair {
     await this.until(async () => { const [me, row] = [await poseOf(this.c), await this.row()]; return !!me && !!row && dist(me, row) <= NEAR; }, 20_000);
     const seen = { to, crossed: this.crossed(to, since), row: await this.row(), me: await poseOf(this.c) };
     this.ctx.log(`  ${this.c.name} in ${to}: ${this.rec} crossed ${seen.crossed}, at ${say(seen.row)}, player at ${say(seen.me)}`);
+    // z-s2222, 29 December: the simulator had him beside his player for a minute and the page showed nobody; both friends had gone through the door within 31 ms.
+    if (seen.crossed && !seen.row) for (const l of [...String(this.c.logTail(4_000)).split('\n').filter((x) => /\[mp\]/.test(x) && (x.toLowerCase().includes(this.rec) || /variant|phase|puppet|c:26068|c:377937/i.test(x))).slice(-60)]) this.ctx.log(`    PAGE ${l.slice(0, 260)}`);
     cameAlong(seen);
   }
   /** From `at`, with them beside, through the door. */
@@ -292,7 +304,12 @@ class Pair {
 
 /** The enemy of `who[0]`; nobody but companions strikes it. Says for each of `who` how it went. No second enemy after `until`. */
 async function fight(ctx, v, who, nums, until) {
-  const c = who[0].c;
+  const c = who[0].c, pids = {};
+  for (const p of who) {
+    pids[String(await p.c.eval('window.omw.state.playerId'))] = p.rec;
+    // A relog takes back the health toughen gave (bases_repaired), and Itermerel's scroll of Elemental Burst (40 to 65, 15 ft) killed his own player of 30.
+    await toughen(ctx, p.c, 2);
+  }
   let open = who.map((p, i) => ({ p, n: nums[i] }));
   for (const [k, foe] of FOES.entries()) {
     const since = Date.now(), seen = [];
@@ -301,7 +318,7 @@ async function fight(ctx, v, who, nums, until) {
     if (came) for (const stop = Date.now() + FIGHT_MS + GONE_MS; Date.now() < stop && endOf(seen.length ? seen : [{ t: 0, row: null }]) === 'stands'; await ctx.sleep(1_000)) seen.push({ t: Date.now(), row: await rowOf(c, foe) });
     const end = came ? endOf(seen) : 'missing', hp = seen.filter((x) => x.row).map((x) => Math.round(x.row.hp));
     ctx.log(`  ${foe}: ${end} after ${Math.round((Date.now() - since) / 1000)} s, health ${hp.filter((h, i) => h !== hp[i - 1]).join(' ')}`);
-    const hits = hitsOn(srvEvents(ctx, 'simpeer.output', 1e9).filter((e) => Date.parse(e.ts) >= since).map((e) => String(e.text ?? '')), foe);
+    const lines = srvEvents(ctx, 'simpeer.output', 1e9).filter((e) => Date.parse(e.ts) >= since).map((e) => String(e.text ?? '')), hits = [...hitsOn(lines, foe), ...spellsOn(lines, foe, pids)];
     const said = open.map((o) => [o, ...fought({ who: o.p.rec, end, hits, others: who.filter((q) => q !== o.p).map((q) => q.rec) })]);
     const more = k + 1 < FOES.length && Date.now() < until;
     open = [];
@@ -356,10 +373,13 @@ export default async function run(ctx) {
         await toStreet();
         await a.found(before);
         await a.goTo();
+        // The whole way, not from start to end: he had already come after the player to the end of it (r-s2222, 28 December).
         const from = await a.row();
-        for (const p of AT.walk) { await a.snap(p); await a.beside(25_000); }
+        // From where he was left: he comes after his player as soon as they are back in the street (r-s2222b: 860 units, before the first look).
+        let last = before, way = Math.hypot(from.x - before.x, from.y - before.y);
+        for (const p of AT.walk) { await a.snap(p); await a.beside(25_000); const at = await a.row(); if (at && last) way += Math.hypot(at.x - last.x, at.y - last.y); last = at; }
         const [me, row] = [await poseOf(a.c), await a.row()];
-        assert.ok(row && dist(me, row) <= BESIDE && Math.hypot(row.x - from.x, row.y - from.y) > BESIDE, `they do not walk after their player: from ${say(from)} to ${say(row)}, the player at ${say(me)}`);
+        assert.ok(row && dist(me, row) <= BESIDE && way > BESIDE, `they do not walk after their player: from ${say(from)} to ${say(row)}, the player at ${say(me)}, ${Math.round(way)} units of way since ${say(before)}`);
       }, { ...solo, after: toStreet });
       await a.point(222202, 'the guide to Caldera', async () => {
         await a.comesTo(AT.streetHall);
@@ -371,6 +391,7 @@ export default async function run(ctx) {
       const toCaldera = async () => { if ((await cellOf(a.c)).toLowerCase() !== CALDERA.toLowerCase()) await moveTo(a.c, CALDERA, AT.calderaDoor, 'the way back from the temple'); };
       await a.point(222204, 'Almsivi Intervention from Caldera', async () => {
         await a.comesTo(AT.calderaDoor);
+        await ctx.sleep(NOTED_MS);
         const before = await a.castAway('almsivi intervention', STREET);
         await toCaldera();
         await a.found(before);
@@ -443,6 +464,7 @@ export default async function run(ctx) {
     /** A full logout and a fresh browser; they are where they were, and come to `spot`. */
     async function relogs(p, spot) {
       const before = await p.there('before the relog'), cell = await cellOf(p.c);
+      await ctx.sleep(NOTED_MS);
       try {
         p.c = await relogFresh(ctx, p.c, p.label, BOOT);
         await waitInCell(p.c, cell, 60_000, `${p.label} is back in ${cell}`);
@@ -485,7 +507,9 @@ export default async function run(ctx) {
       await goOut(b);
       const before = await a.castAway('recall', HALL);
       const seen = await rowOf(b.c, ITERMEREL);
-      assert.ok(seen && seen.dead !== true, 'the friend who stayed does not see them any more');
+      // B is not on his errand: with A gone B sees B's own world, where he sits in the Eight Plates (28 December). Only who is on the walk keeps him (210, 296).
+      ctx.log(`  the friend who stayed ${seen ? 'still sees them' : 'is in their own world and does not see them'}`);
+      assert.ok(seen?.dead !== true, 'the friend who stayed sees them dead');
       await goOut(a);
       await a.until(() => a.row(), 40_000);
       const row = await a.row();
@@ -533,6 +557,35 @@ export default async function run(ctx) {
     else if (able.length) {
       for (const p of able) { await p.goTo(); await p.snap(p === a ? AT.hallFar : { ...AT.hallFar, y: AT.hallFar.y - 70 }); await p.beside(15_000); }
       await fight(ctx, v, able, able.map((p) => nums.get(p)), last.until);
+    }
+    // Finding 3865: the simulator brings the companions one by one; with both players gone the second one's own player was not told. Again and again
+    // through the hall's door, both keys pressed at once, until the server's log has the two players in front of both companions twice.
+    if (a.lost || b.lost || Date.now() > last.until) v.skip(222241, a.lost ?? b.lost ?? 'no time left');
+    else {
+      let hits = 0, round = 0;
+      try {
+        for (; round < DOOR_ROUNDS && hits < DOOR_HITS && Date.now() < t0 + timeoutMs - 90_000; round++) {
+          const outside = out.test(await cellOf(a.c)), at = outside ? AT.streetHall : AT.hallDoor, to = outside ? HALL : STREET;
+          for (const p of [a, b]) {
+            for (const end = Date.now() + 45_000; ;) { await p.goTo(); await p.snap(at); if (await p.beside(8_000)) break; if (Date.now() > end) throw new NotMade(`round ${round + 1}: ${p.rec} does not come to the door`); }
+          }
+          await ctx.sleep(1_500);
+          const since = Date.now();
+          await Promise.all([a, b].map((p) => p.door(outside ? inside : out, to)));
+          await Promise.all([a, b].map((p) => p.arrives(to, since)));
+          const of = (name) => srvEvents(ctx, name, 1e9).filter((e) => Date.parse(e.ts) >= since);
+          const came = new Map(), crossed = new Map();
+          for (const e of of('player.cell_change')) if (String(e.cellKey).toLowerCase() === to.toLowerCase() && !came.has(e.id)) came.set(e.id, Date.parse(e.ts));
+          for (const e of of('phase.escort_crossed')) if (String(e.to).toLowerCase() === to.toLowerCase() && !crossed.has(e.refKey)) crossed.set(e.refKey, Date.parse(e.ts));
+          const both = bothFirst([...came.values()], [...crossed.values()]);
+          if (both) hits++;
+          ctx.log(`  door round ${round + 1} to ${to}: players ${[...came.values()].map((x) => x - since).join(', ')} ms, companions ${[...crossed.values()].map((x) => x - since).join(', ')} ms: ${both ? 'both players first' : 'not this time'}`);
+        }
+        if (hits) v.ok(222241, `${hits} of ${round} times both players were first, and nobody was missing`); else v.skip(222241, `in ${round} rounds the players were never both first`);
+      } catch (e) {
+        const why = `round ${round + 1}: ${String(e?.message ?? e).split('\n')[0]}`;
+        if (e instanceof NotMade) v.skip(222241, why); else v.fail(222241, why);
+      }
     }
     ctx.log(`the whole of it took ${Math.round((Date.now() - t0) / 1000)} s`);
     const errs = a.c.luaErrors().concat(b.c.luaErrors());

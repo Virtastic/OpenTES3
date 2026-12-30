@@ -24,7 +24,7 @@ function answers(w: GroupWorld, onBody: () => Item[], hold = false): { release()
       const v = e.value as Body;
       if (e.name === 'ActorAuthorityGrant' && v['cellKey'] === CELL) w.epoch = v['epoch'] as number;
       if (e.name !== 'ContainerSeedAsk') continue;
-      const say = (): void => w.peer.sendEvent('ContainerOpen', { cellKey: v['cellKey'] as string, ref, ...(v['vphase'] !== undefined ? { vphase: v['vphase'] as string } : {}), contents: onBody() });
+      const say = (): void => w.peer.sendEvent('ContainerOpen', { cellKey: v['cellKey'] as string, ref, ...(v['vphase'] !== undefined ? { vphase: v['vphase'] as string } : {}), ...(v['corpse'] !== undefined ? { corpse: v['corpse'] as number } : {}), contents: onBody() });
       if (hold) kept.push(say); else say();
     }
   });
@@ -123,4 +123,49 @@ test('finding 1425: a quest names the NPC and the friend has not got it: nothing
   await dies(w, a);
   assert.deepEqual(await search(a), bag(GEAR));
   assert.equal(doc(w, b)?.followerPacks?.[X], undefined);
+});
+
+test('OT3-2641: their page is told that the body is not theirs to search, and gets no list that would undress it', async (t) => {
+  const w = await groupWorld(t, {}, REFS_Q);
+  answers(w, () => GEAR);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.server.playerStore.update(a.charId, (d) => { (d.journal ??= {})['pilgrimage'] = 10; }, 'soon');
+  w.party(a, b);
+  await settle(300);
+  await hire(w, a);
+  await dies(w, a);
+  const looks = async (f: Friend): Promise<string[]> => {
+    f.c.inbox.events.length = 0;
+    f.c.sendEvent('ContainerOpen', { cellKey: CELL, ref, contents: GEAR });
+    const heard = (): string[] => f.c.inbox.events.filter((e) => /^Container(State|NotYours)$/.test(e.name)).map((e) => e.name);
+    await until(() => heard().length > 0, `${f.name} is answered`, 4000);
+    await settle(300);
+    return heard();
+  };
+  assert.deepEqual(await looks(b), ['ContainerNotYours'], 'the friend');
+  assert.deepEqual(await looks(a), ['ContainerState'], 'whose quest it is');
+});
+
+test('OT3-2641: the right to the body is written a moment after the friend has opened it: its things come unasked, once', async (t) => {
+  const w = await groupWorld(t, {}, REFS_Q);
+  answers(w, () => GEAR);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.server.playerStore.update(a.charId, (d) => { (d.journal ??= {})['pilgrimage'] = 10; }, 'soon');
+  w.party(a, b);
+  await settle(300);
+  await hire(w, a);
+  await dies(w, a);
+  b.c.inbox.events.length = 0;
+  b.c.sendEvent('ContainerOpen', { cellKey: CELL, ref, contents: GEAR });
+  await b.c.waitEvent('ContainerNotYours', undefined, 4000);
+  const states = (): Body[] => b.c.inbox.events.filter((e) => e.name === 'ContainerState').map((e) => e.value as Body);
+  await settle(300);
+  assert.equal(states().length, 0, 'nothing for them yet');
+  // As a death that is credited to them late: a body of their own, and their own word that he is dead.
+  w.server.world['seedCopyCorpse'](CELL, X, [b.charId], 'hired sword');
+  assert.ok(w.server.world.writeFact!(b.charId, CELL, X, { t: 'dead' }));
+  await until(() => states().length > 0, 'the window hears of it', 4000);
+  await settle(300);
+  assert.equal(states().length, 1, 'once');
+  assert.deepEqual(bag(states()[0]!['items'] as Item[]), bag(GEAR));
 });

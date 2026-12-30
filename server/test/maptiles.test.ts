@@ -115,3 +115,57 @@ test('finding 707: a map goes out as fast as the line takes it, not all at once'
   assert.equal(new Set(got).size, 400, 'every cell');
   assert.equal(got.length, 400, 'once');
 });
+
+// Finding 2820: how far a room's own map was walked. Only the room's name was kept, and at the next login its whole map lay open.
+type Rooms = { rooms?: { cellKey: string; walked: string }[]; last?: boolean };
+const walked = (pieces: number, fill: number) => Buffer.alloc(28 + 258 * pieces, fill).toString('base64');
+async function askRooms(c: TestClient): Promise<{ parts: number; rooms: Record<string, string> }> {
+  c.inbox.events.length = 0;
+  c.sendEvent('RoomsWalkedGet', {});
+  const last = await c.waitEvent('RoomsWalked', (v) => (v as Rooms).last === true, 3000);
+  const got = [...c.inbox.events.filter((e) => e.name === 'RoomsWalked').map((e) => e.value as Rooms), last.value as Rooms];
+  const rooms: Record<string, string> = {};
+  for (const g of got) for (const x of Object.values(g.rooms ?? {})) rooms[x.cellKey] = x.walked;
+  return { parts: got.length, rooms };
+}
+
+test('finding 2820: how far a room was walked comes back at the next login, to that character alone, apart from the world map', async (t) => {
+  const { join } = await boot(t);
+  let a = await join('Alessia');
+  assert.deepEqual((await askRooms(a)).rooms, {}, 'nothing yet, and the page is told so');
+  a.sendEvent('WorldMapExplored', { cellKeys: ['1,1'] });
+  a.sendEvent('WorldMapTiles', { tiles: [{ cellKey: '1,1', px: px('A') }] });
+  a.sendEvent('RoomsWalked', { rooms: [{ cellKey: 'addamasartus', walked: walked(2, 1) }, { cellKey: 'balmora, guild of mages', walked: walked(1, 2) }] });
+  a.sendEvent('RoomsWalked', { rooms: [{ cellKey: 'addamasartus', walked: walked(3, 3) }] }); // walked further
+  await fence(a, 'sent');
+  a.close(); await a.closed;
+  a = await join('Alessia', true);
+  assert.deepEqual((await askRooms(a)).rooms, { addamasartus: walked(3, 3), 'balmora, guild of mages': walked(1, 2) });
+  assert.deepEqual((await askTiles(a)).tiles, { '1,1': px('A') }, 'no room among the pictures');
+  const b = await join('Bosmer');
+  assert.deepEqual((await askRooms(b)).rooms, {});
+});
+
+test('finding 2820: only what can be a walked room is kept, and many arrive in parts', async (t) => {
+  const { join } = await boot(t);
+  const a = await join('Alessia');
+  for (const rooms of [
+    [{ cellKey: '1,1', walked: walked(1, 1) }],                               // a place outside is no room
+    [{ cellKey: '', walked: walked(1, 1) }],
+    [{ cellKey: 'x'.repeat(129), walked: walked(1, 1) }],
+    [{ cellKey: 'a', walked: walked(0, 1) }],
+    [{ cellKey: 'a', walked: walked(65, 1) }],
+    [{ cellKey: 'a', walked: Buffer.alloc(300, 1).toString('base64') }],      // no whole piece
+    [{ cellKey: 'a', walked: '<' }],
+    Array.from({ length: 5 }, (_, i) => ({ cellKey: `r${i}`, walked: walked(1, 1) })),
+    [],
+  ]) a.sendEvent('RoomsWalked', { rooms });
+  a.sendEvent('RoomsWalked', {});
+  await fence(a, 'junk');
+  assert.deepEqual((await askRooms(a)).rooms, {});
+  for (let i = 0; i < 40; i += 4) a.sendEvent('RoomsWalked', { rooms: [0, 1, 2, 3].map((k) => ({ cellKey: `room ${i + k}`, walked: walked(4, 5) })) });
+  await fence(a, 'good');
+  const got = await askRooms(a);
+  assert.equal(Object.keys(got.rooms).length, 40, 'every room, and the session goes on');
+  assert.ok(got.parts > 1, 'in one message');
+});

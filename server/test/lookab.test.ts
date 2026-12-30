@@ -60,11 +60,11 @@ function pageSettings(search: string): Cfg {
 test('look-ab plan: every ticket, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
   const m = await lib();
   const p = m.buildPlan();
-  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104', 'OT3-1126', 'OT3-1175', 'OT3-1110', 'OT3-1110-dusk', 'OT3-1110-night', 'OT3-1131', 'OT3-1185', 'OT3-1192', 'OT3-1157', 'OT3-1199', 'OT3-1216', 'OT3-1186', 'OT3-1186-dusk', 'OT3-1186-dawn', 'OT3-2489', 'OT3-1115', 'OT3-1306', 'OT3-1335', 'OT3-1170', 'OT3-1174', 'OT3-1260']);
+  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104', 'OT3-1126', 'OT3-1175', 'OT3-1110', 'OT3-1110-dusk', 'OT3-1110-night', 'OT3-1131', 'OT3-1185', 'OT3-2612', 'OT3-1192', 'OT3-1157', 'OT3-1199', 'OT3-1216', 'OT3-1186', 'OT3-1186-dusk', 'OT3-1186-dawn', 'OT3-2489', 'OT3-1115', 'OT3-1306', 'OT3-1335', 'OT3-1170', 'OT3-1174', 'OT3-1260']);
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
-  assert.equal(p.runs.length, 80); // OT3-2489: ?volfog=1 on low (+1); // OT3-1192's base is ?ssao=0 since SSAO is on by default (+1); OT3-1110 (+4) and OT3-1170 (+2) on top of the Group C plan; // + OT3-1131 part 2: ?meshmerge=0, ?meshrepair=0, ?meshfoliage=1; + OT3-1175: Overcast x2 and Clear ?wxlight=0 (the Clear default is the noon base boot); + OT3-1185's two; + OT3-1192's ?ssao=1 (its Overcast base is OT3-1175's Overcast default boot); + OT3-1157's two; + OT3-1199's three (its bases shared) and OT3-1216's five rain boots; + OT3-1186's eight (ash x4, dusk x2, dawn x2) and OT3-1115's two; + OT3-1306 (9) and OT3-1335 (4), the realistic water on against off; + OT3-1170's two
+  assert.equal(p.runs.length, 83); // OT3-2612's two (+2); OT3-1123: ?meshsmooth=1 (+1); OT3-2489: ?volfog=1 on low (+1); // OT3-1192's base is ?ssao=0 since SSAO is on by default (+1); OT3-1110 (+4) and OT3-1170 (+2) on top of the Group C plan; // + OT3-1131 part 2: ?meshmerge=0, ?meshrepair=0, ?meshfoliage=1; + OT3-1175: Overcast x2 and Clear ?wxlight=0 (the Clear default is the noon base boot); + OT3-1185's two; + OT3-1192's ?ssao=1 (its Overcast base is OT3-1175's Overcast default boot); + OT3-1157's two; + OT3-1199's three (its bases shared) and OT3-1216's five rain boots; + OT3-1186's eight (ash x4, dusk x2, dawn x2) and OT3-1115's two; + OT3-1306 (9) and OT3-1335 (4), the realistic water on against off; + OT3-1170's two
   // The default page on high at the scenario's hour is the baseline of five tickets, and boots once
   // (OT3-925's base is the same page at the sun's hour: another boot).
   const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear' && r.hour === null);
@@ -135,7 +135,7 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.deepEqual(q.runs.map((r: Any) => r.uses.map((u: Any) => `${u.ticket}:${u.variant}`).join(' ')), ['OT3-956:mid-objshadow', 'OT3-956:mid-base']);
   const asIs = m.buildPlan({ weatherOn: false });
   for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : r.uses[0].ticket === 'OT3-1175' ? r.uses[0].variant.includes('overcast') ? 'overcast' : 'clear' : r.uses[0].ticket === 'OT3-1192' ? 'overcast' : r.uses[0].ticket === 'OT3-1216' ? 'rain' : r.uses[0].ticket === 'OT3-1186' ? 'ash' : r.uses[0].ticket === 'OT3-1186-dawn' ? 'foggy' : r.uses[0].ticket === 'OT3-1260' ? 'ash' : null);
-  assert.equal(asIs.runs.length, 81, 'OT3-1175 names its weather per variant, so its Clear default is not the as-is base boot');
+  assert.equal(asIs.runs.length, 84, 'OT3-1175 names its weather per variant, so its Clear default is not the as-is base boot');
   for (const r of m.buildPlan({ tickets: ['958'], fogWeather: 'ash' }).runs) assert.equal(r.weather, 'ash');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /unknown ticket "999"/);
   assert.throws(() => m.queryOf('ultra', {}), /unknown tier/);
@@ -238,16 +238,18 @@ test('look-ab variants through the page: each switch writes its engine key, and 
     floatscene: ['Shaders/web lamp ambient'] };
   for (const r of p.runs) {
     const cfg = pageSettings(`?stream${r.query}`);
-    for (const e of m.expectedSettings(r.params)) assert.equal(cfg.get(`${e.section}/${e.key}`), e.value, `${r.name} ${r.query}: [${e.section}] ${e.key}`);
+    for (const e of m.expectedSettings(r.params)) assert.equal(cfg.get(`${e.section}/${e.key}`) ?? '(absent)', e.value, `${r.name} ${r.query}: [${e.section}] ${e.key}`);
     const base = pageSettings(`?stream&tier=${r.tier}`);
     const moved = [...new Set([...cfg.keys(), ...base.keys()])].filter((k) => cfg.get(k) !== base.get(k)).sort();
     // A switch whose value is the tier's default moves nothing (OT3-985 made object shadows the mid/high
     // default, so s990's historical OT3-956 objshadow=1 variants now equal their base): every other moves its key.
     const want = Object.entries(r.params).filter(([k]) => !(k in m.PAGE_ONLY))
-      .filter(([k, v]) => base.get(`${m.SETTING_OF[k][0]}/${m.SETTING_OF[k][1]}`) !== m.SETTING_OF[k][2](v))
+      .filter(([k, v]) => (base.get(`${m.SETTING_OF[k][0]}/${m.SETTING_OF[k][1]}`) ?? '(absent)') !== m.SETTING_OF[k][2](v))
       // An ALSO key moves with its switch unless the base page already writes it (rows 33/34, maintainer
       // 2026-12-10: the default high page writes PBR-lite's parts and the generated maps' budget itself).
       .flatMap(([k]) => [`${m.SETTING_OF[k][0]}/${m.SETTING_OF[k][1]}`, ...(ALSO[k] ?? []).filter((a) => base.get(a) === undefined || cfg.get(a) !== base.get(a))]);
+    // OT3-1197: low's storm fog goes where the haze is asked for (never both).
+    if (String(r.params.volfog) === '1' && base.get('Fog/web storm fog') === 'true') want.push('Fog/web storm fog');
     assert.deepEqual(moved, [...new Set(want)].sort(), `${r.name} ${r.query}: the keys that differ from the default ${r.tier} page`);
   }
   // The baselines are what the tickets decided: sky-only water, object shadows on mid and high (OT3-985,
@@ -263,7 +265,7 @@ test('look-ab variants through the page: each switch writes its engine key, and 
   assert.equal(high.get('Terrain/composite map level'), undefined);
   assert.equal(high.get('Terrain/composite map resolution'), '1024', 'OT3-2065: distant land on high');
   assert.equal(pageSettings('?stream&tier=high&distland=0').get('Terrain/composite map resolution'), undefined, '?distland=0');
-  assert.equal(high.get('Terrain/vertex lod mod'), '-1');
+  assert.equal(high.get('Terrain/vertex lod mod'), '0', 'OT3-1128: distant hills keep their shape (the maintainer, 2026-12-27)');
   assert.equal(pageSettings('?stream&tier=mid').get('Fog/distant land fog end'), '24576');
   assert.equal(low.get('Shadows/maximum shadow map distance'), '512');
   // Real water per tier (maintainer 2026-12-09, REALWATER_TIER_DEFAULTS): mid and high on, low only the
@@ -271,7 +273,7 @@ test('look-ab variants through the page: each switch writes its engine key, and 
   const water = (q: string) => ['web caustics', 'web water colour', 'web shore foam'].map((k) => pageSettings(`?stream${q}`).get(`Water/${k}`));
   assert.deepEqual(water('&tier=high'), ['true', '2', 'true']);
   assert.deepEqual(water('&tier=mid'), ['true', '2', 'true']);
-  assert.deepEqual(water('&tier=low'), ['false', '1', 'false']);
+  assert.deepEqual(water('&tier=low'), ['false', '2', 'false']); // the shore tint brings the free colour (OT3-2489)
   for (const t of ['low', 'mid', 'high']) assert.deepEqual(water(`&tier=${t}&caustics=0&uwcolor=0&foam=0`), ['false', '0', 'false'], t);
 });
 
@@ -621,11 +623,12 @@ test('OT3-1131: ?meshalpha=0 against the default page, both counting GL calls, o
   const m = await lib();
   const p = m.buildPlan({ tickets: ['1131'] });
   assert.deepEqual(p.tickets, ['OT3-1131']);
-  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.asserts]), [['&tier=high&glcount=1&meshalpha=0', []], ['&tier=high&glcount=1', ['nif']], ['&tier=high&glcount=1&meshmerge=0', []], ['&tier=high&glcount=1&meshrepair=0', []], ['&tier=high&glcount=1&meshfoliage=1', []]]);
+  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.asserts]), [['&tier=high&glcount=1&meshalpha=0', []], ['&tier=high&glcount=1', ['nif']], ['&tier=high&glcount=1&meshmerge=0', []], ['&tier=high&glcount=1&meshrepair=0', []], ['&tier=high&glcount=1&meshfoliage=1', []], ['&tier=high&glcount=1&meshsmooth=1', []]]);
   assert.deepEqual([...new Set(p.pairs.map((d: Any) => d.view))], ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed', 'rr-colony', 'ash-trees']);
   // Part 2: the node collapse's before (?meshmerge=0) is diffed against the default page (after).
-  assert.deepEqual([...new Set(p.pairs.map((d: Any) => `${d.base}>${d.variant}`))], ['high-meshalpha0>high-meshalpha1', 'high-meshalpha1>high-meshmerge0', 'high-meshalpha1>high-meshrepair0', 'high-meshalpha1>high-meshfoliage1']);
+  assert.deepEqual([...new Set(p.pairs.map((d: Any) => `${d.base}>${d.variant}`))], ['high-meshalpha0>high-meshalpha1', 'high-meshalpha1>high-meshmerge0', 'high-meshalpha1>high-meshrepair0', 'high-meshalpha1>high-meshfoliage1', 'high-meshalpha1>high-meshsmooth1']);
   assert.deepEqual(m.expectedSettings({ meshfoliage: 1 }), [{ section: 'Models', key: 'mesh foliage normals', value: 'true' }]);
+  assert.deepEqual(m.expectedSettings({ meshsmooth: 1 }), [{ section: 'Models', key: 'mesh smooth normals', value: 'true' }]); // OT3-1123
   assert.deepEqual(m.expectedSettings({ meshrepair: 0 }), [{ section: 'Models', key: 'mesh repair', value: 'false' }]);
   assert.deepEqual(m.poseOf('ash-trees'), { spot: 'ashtrees', x: 123835, y: -1066, z: 3000, yaw: 0, pitch: 4 });
   assert.deepEqual(m.expectedSettings({ meshmerge: 0, glcount: 1 }), [{ section: 'Models', key: 'mesh merge nodes', value: 'false' }]);
@@ -651,6 +654,7 @@ test('OT3-1131: nifErrors reads NIF load failures and mesh fix mismatches, and n
   const bad = [
     "[12:00:01.123 E] Failed to load 'meshes/f/flora_bc_fern_02.nif': NIFFile Error: Unknown record type, using marker_error instead",
     '[12:00:01.124 W] Mesh fixes meshes/o/flora_wickwheat_04.nif: 0 applied, 2 did not match',
+    '[12:00:01.124 W] Mesh fixes meshes/b/b_n_dark elf_f_hair_08.nif: 0 applied, 1 did not match',
     '[12:00:01.125 W] Mesh fixes meshes/f/flora_tree_04.nif: 0 applied, 0 did not match, hash differs (file is 0011)',
     '[12:00:01.126 E] Mesh fix list meshfixes/meshfixes.yaml ignored: bad file',
   ];
@@ -851,6 +855,16 @@ test('OT3-1185: two boots of their own (?vmdepth=0 / ?vmdepth=1) at the house wa
   assert.deepEqual(m.expectedSettings({ vmdepth: 0 }), [{ section: 'Camera', key: 'web viewmodel depth', value: 'false' }]);
   assert.deepEqual(m.expectedSettings({ vmdepth: 1 }), [{ section: 'Camera', key: 'web viewmodel depth', value: 'true' }]);
   for (const [q, v] of [['?tier=high&vmdepth=0', 'false'], ['?tier=high&vmdepth=1', 'true']] as const) assert.equal(pageSettings(q).get('Camera/web viewmodel depth'), v);
+});
+
+test('OT3-2612: a weapon of each class in the hands, ?weaponclose=0 against 1, and only the 1 writes the setting', opts, async () => {
+  const m = await lib(), p = m.buildPlan({ tickets: ['2612'] });
+  assert.deepEqual(p.runs.map((r: Any) => r.query), ['&tier=high&weaponclose=0', '&tier=high&weaponclose=1']);
+  for (const r of p.runs) assert.deepEqual([...r.path].sort(), ['axe', 'claymore', 'dagger', 'flamesword', 'longsword', 'mace', 'spear', 'staff'].map((n) => `fp-back-${n}`));
+  for (const v of p.runs[0].path) assert.ok(m.VIEWS[v].hold.stance === 'weapon' && m.VIEWS[v].spot === 'wallback', v);
+  const line = { section: 'Models', key: 'weapon close up' };
+  assert.deepEqual([m.expectedSettings({ weaponclose: 0 }), m.expectedSettings({ weaponclose: 1 })], [[{ ...line, value: '(absent)' }], [{ ...line, value: 'true' }]]);
+  assert.deepEqual(['0', '1'].map((n) => pageSettings(`?tier=high&weaponclose=${n}`).get('Models/weapon close up')), [undefined, 'true']);
 });
 
 test('OT3-1185: holdCommands: equip with nothing drawn, then the stance; nothing when the hands already match', opts, async () => {

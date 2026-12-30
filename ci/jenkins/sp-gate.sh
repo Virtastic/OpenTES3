@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Single-player gate (OT3-293): every deployment also serves single player, so a deploy is not
 # good until a visitor can still pick "Morrowind" on the front page and the engine it boots is
-# served the way the engine needs. HTTP-level only (curl + bash, no repo tooling), so it runs
-# anywhere: from host-gate.sh against the public origin, and from deploy-test.sh on the test
-# host against a candidate (piped over ssh: `ssh host bash -s -- <base> < sp-gate.sh`).
+# served the way the engine needs. HTTP-level only, run from a checkout by host-gate.sh against
+# the public origin: curl, bash, and python3 for deploy/mp-health.py, which reads the page's engine
+# for every gate (OT3-3671). Piped alone over ssh, as the retired deploy-test.sh does, it does not
+# find that file and FAILS at "engine version".
 #
 # Usage: sp-gate.sh <base-url>
 #   SP_EXPECT=auto|on|off   single player offered? auto (default) reads GET /worlds
@@ -109,10 +110,11 @@ esac
 
 # --- 3. the engine ---------------------------------------------------------------------------
 IDX=$($CURL -s --max-time 20 "$BASE/index.html")
-VER=$(sed -n 's/.*var __ENGINE_VER = "\([^"]*\)".*/\1/p' <<<"$IDX" | head -1)
+# OT3-3671: one reader for every gate (deploy/mp-health.py page_engine); it refuses a page that names none or two.
+VER=$(python3 -I "$(dirname "$0")/../../deploy/mp-health.py" --page-engine <<<"$IDX" 2>&1) || { fail "engine version" "$VER"; VER=""; }
 DIR=""
 case "$VER" in ""|_*) DIR="" ;; *) DIR="e/$VER/" ;; esac
-[ -n "$VER" ] && pass "engine version ${VER} (${DIR:-site root})" || fail "engine version" "index.html names no __ENGINE_VER"
+[ -z "$VER" ] || pass "engine version ${VER} (${DIR:-site root})"
 # One served package file (<dir>/<name>): 200 with the right type, plain and brotli, CORP, .br sibling.
 package_file() {
   local DIR="$1" f="$2" ctre u H s ct ce
@@ -198,8 +200,16 @@ fi
 # --- 5. no retail data for an anonymous visitor ----------------------------------------------
 for p in /mwdata-manifest.json /mwdata/Morrowind.esm; do
   c=$($CURL -s -o /dev/null -w '%{http_code}' --max-time 20 "$BASE$p")
-  [ "$c" != 200 ] && pass "$p refused to an anonymous visitor ($c)" || fail "$p" "served to an anonymous visitor: retail data must not be public"
+  # One answer lost on the way is no reason to send a release back: anything but a refusal or the file itself is asked again.
+  case "$c" in 4??|200) ;; *) sleep "${SP_RETRY_WAIT:-5}"; c=$($CURL -s -o /dev/null -w '%{http_code}' --max-time 20 "$BASE$p") ;; esac
+  # OT3-3655: only a refusal is a refusal. No answer (000) says nothing; a 5xx is one only while the gateway, whose files they are, is away.
+  case "$c$GW_UP" in
+    4???) pass "$p refused to an anonymous visitor ($c)" ;;
+    5??0) pass "$p not served: the gateway is away ($c)" ;;
+    200?) fail "$p" "served to an anonymous visitor: retail data must not be public" ;;
+    *) fail "$p" "got $c, neither served nor refused: nobody can say whether retail data is public" ;;
+  esac
 done
 
-[ "$FAILED" -eq 0 ] && { echo "==> single-player gate passed${WARNED:+ ($WARNED warning(s))}"; exit 0; }
+[ "$FAILED" -eq 0 ] && { echo "==> single-player gate passed$([ "$WARNED" = 0 ] || echo " ($WARNED warning(s))")"; exit 0; }
 echo "==> single-player gate: $FAILED check(s) failed${WARNED:+, $WARNED warning(s)}"; exit 1

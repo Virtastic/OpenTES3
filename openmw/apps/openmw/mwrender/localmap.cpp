@@ -6,6 +6,7 @@
 #include <sstream>
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include <osg/ComputeBoundsVisitor>
@@ -41,8 +42,13 @@
 
 #include "../mwworld/cellstore.hpp"
 
+#include "untildrawn.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #ifdef OMW_WEBGPU
 // OT3-982: the opt-in WebGPU engine (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp defines this). True
@@ -53,6 +59,8 @@ namespace MWRender::WebGpu
     bool holdOneShotRtt();
     // OT3-2084: the camera's newest WebGPU picture lacks a draw whose pipeline is still compiling.
     bool rttIncomplete(const osg::Camera* camera);
+    // OT3-2084: the picture in this texture has not been drawn yet, or lacks such a draw.
+    bool rttTextureWaiting(const osg::Texture* texture);
 }
 #endif
 
@@ -76,6 +84,69 @@ namespace
 
 namespace MWRender
 {
+#ifdef __EMSCRIPTEN__
+    namespace
+    {
+        // OT3-1526: EACH PIECE OF THE MAP IS DRAWN ONCE. Three frames in a row drew it, the whole cell from above every
+        // time, for the three to eight pieces of a border at once and in the frames in which the new cells are loaded.
+        // The camera now goes off as soon as its picture is there: its draws were made, and under WebGPU nothing is
+        // missing in the texture. A picture that is not made at once (a loading screen, no device yet, a pipeline still
+        // compiling) is waited for, which a number of frames never did. ?mapdraw=4: the frames, as before.
+        bool drawnOnce()
+        {
+            static const bool on = EM_ASM_INT({
+                return new RegExp('[?&]mapdraw=4(?:&|#|$)').test(location.search) ? 0 : 1;
+            }) != 0;
+            return on;
+        }
+
+        // OT3-1526: with antialiasing on, a second target of several samples and a resolve for each picture, of which 256
+        // pixels a cell show nothing. ?mapmsaa=1: as before. (WebGPU draws the map with one sample in any case.)
+        bool multisampled()
+        {
+            static const bool on
+                = EM_ASM_INT({ return new RegExp('[?&]mapmsaa=1(?:&|#|$)').test(location.search) ? 1 : 0; }) != 0;
+            return on && shouldAddMSAAIntermediateTarget();
+        }
+
+#ifdef OMW_TEST_HOOKS
+        int sSegments = 0; // window.__omwLocalMap, for s992: pieces of the map asked for, and pictures drawn of them
+        int sDraws = 0;
+#endif
+
+        // The camera's final draw callback. Held by the camera and by the node: whoever goes first, it is still there.
+        class MapDrawn : public osg::Camera::DrawCallback
+        {
+        public:
+            void operator()(osg::RenderInfo& /*renderInfo*/) const override
+            {
+                mUntil.onDraw();
+#ifdef OMW_TEST_HOOKS
+                ++sDraws;
+                EM_ASM(
+                    {
+                        var s = {};
+                        s.segments = $0;
+                        s.draws = $1;
+                        globalThis.__omwLocalMap = s;
+                    },
+                    sSegments, sDraws);
+#endif
+            }
+
+            mutable UntilDrawn mUntil;
+        };
+    }
+#else
+    namespace
+    {
+        bool multisampled()
+        {
+            return shouldAddMSAAIntermediateTarget();
+        }
+    }
+#endif
+
     class LocalMapRenderToTexture : public SceneUtil::RTTNode
     {
     public:
@@ -101,6 +172,9 @@ namespace MWRender
 #ifdef OMW_WEBGPU
         // OT3-982: update traversals this camera was held for (see CameraLocalUpdateCallback).
         int mFramesHeld = 0;
+#endif
+#ifdef __EMSCRIPTEN__
+        osg::ref_ptr<MapDrawn> mMapDrawn = new MapDrawn;
 #endif
     };
 
@@ -290,7 +364,11 @@ namespace MWRender
         saveFogOfWar(cell);
 
         if (!cell->isExterior())
+        {
+            if (std::string walked = packWalked(); !walked.empty())
+                mLeftRooms[mRoomKey] = std::move(walked); // finding 2820
             mInteriorSegments.clear();
+        }
     }
 
     osg::ref_ptr<osg::Texture2D> LocalMap::getMapTexture(int x, int y)
@@ -380,6 +458,111 @@ namespace MWRender
         }
     }
 
+    // Finding 2820. A place's own map is a few pieces of 32 x 32 points; what is kept of a point is how dark it is, in four steps.
+    namespace
+    {
+        constexpr std::size_t sFrameBytes = 7 * sizeof(float);
+        constexpr std::size_t sPieceBytes = 2 + 32 * 32 / 4;
+        constexpr std::size_t sMaxPieces = 64; // a wider room is not kept: its map stands open at the next login, as before
+    }
+
+    std::string LocalMap::packWalked() const
+    {
+        static_assert(sFogOfWarResolution == 32);
+        if (!mInterior || mRoomKey.empty())
+            return {};
+        std::string pieces;
+        for (const auto& [at, segment] : mInteriorSegments)
+        {
+            if (!segment.mHasFogState || !segment.mFogOfWarImage || at.first < 0 || at.first > 127 || at.second < 0
+                || at.second > 127)
+                continue;
+            pieces.push_back(static_cast<char>(at.first));
+            pieces.push_back(static_cast<char>(at.second));
+            const auto* points = reinterpret_cast<const std::uint32_t*>(segment.mFogOfWarImage->data());
+            for (int i = 0; i < 32 * 32; i += 4)
+            {
+                unsigned four = 0;
+                for (int k = 0; k < 4; ++k)
+                    four |= (points[i + k] >> 30) << (2 * k);
+                pieces.push_back(static_cast<char>(four));
+            }
+        }
+        if (pieces.empty() || pieces.size() > sMaxPieces * sPieceBytes)
+            return {};
+        const float frame[7] = { static_cast<float>(mBounds.xMin()), static_cast<float>(mBounds.yMin()),
+            static_cast<float>(mBounds.xMax()), static_cast<float>(mBounds.yMax()), mAngle, mCenter.x(), mCenter.y() };
+        std::string out(sFrameBytes, '\0');
+        std::memcpy(out.data(), frame, sFrameBytes);
+        return out + pieces;
+    }
+
+    std::map<std::string, std::string> LocalMap::takeWalked()
+    {
+        std::map<std::string, std::string> out = std::move(mLeftRooms);
+        mLeftRooms.clear();
+        if (std::string walked = packWalked(); !walked.empty())
+            out[mRoomKey] = std::move(walked);
+        return out;
+    }
+
+    void LocalMap::setWalked(const std::string& cellKey, const std::string& data)
+    {
+        if (cellKey.empty() || data.size() < sFrameBytes + sPieceBytes
+            || (data.size() - sFrameBytes) % sPieceBytes != 0
+            || data.size() > sFrameBytes + sMaxPieces * sPieceBytes)
+            return;
+        float frame[7];
+        std::memcpy(frame, data.data(), sFrameBytes);
+        for (const float f : frame)
+            if (!Misc::usable(f) || std::abs(f) > 1e7f)
+                return;
+        // The frame may widen the map (requestInteriorMap): never beyond what one room can have.
+        if (frame[0] > frame[2] || frame[1] > frame[3]
+            || (frame[2] - frame[0]) * (frame[3] - frame[1]) > 256.f * mMapWorldSize * mMapWorldSize)
+            return;
+        Walked walked;
+        walked.mFrame.mBounds = { frame[0], frame[1], frame[2], frame[3] };
+        walked.mFrame.mNorthMarkerAngle = frame[4];
+        walked.mFrame.mCenterX = frame[5];
+        walked.mFrame.mCenterY = frame[6];
+        for (std::size_t at = sFrameBytes; at < data.size(); at += sPieceBytes)
+            walked.mPieces[{ static_cast<unsigned char>(data[at]), static_cast<unsigned char>(data[at + 1]) }]
+                = data.substr(at + 2, sPieceBytes - 2);
+
+        // The room around the player was built before this came, and stands open (revealCell). What was walked since the login
+        // is walked again: updatePlayer clears around the player in every frame. Another frame: it stays open until the next time.
+        if (mInterior && cellKey == mRoomKey && std::abs(mBounds.xMin() - frame[0]) < 1.f
+            && std::abs(mBounds.yMin() - frame[1]) < 1.f && std::abs(mAngle - frame[4]) < 0.01f)
+        {
+            for (auto& [at, segment] : mInteriorSegments)
+            {
+                if (!segment.mFogOfWarImage)
+                    continue;
+                const auto piece = walked.mPieces.find(at);
+                segment.setWalked(piece == walked.mPieces.end() ? std::string() : piece->second);
+            }
+        }
+        mWalked[cellKey] = std::move(walked);
+    }
+
+    void LocalMap::MapSegment::setWalked(const std::string& piece)
+    {
+        if (!mFogOfWarImage)
+            initFogOfWar();
+        auto* points = reinterpret_cast<std::uint32_t*>(mFogOfWarImage->data());
+        for (int i = 0; i < sFogOfWarResolution * sFogOfWarResolution; ++i)
+        {
+            const std::uint32_t dark
+                = piece.empty() ? 3 : (static_cast<unsigned char>(piece[i / 4]) >> (2 * (i % 4))) & 3;
+            // Walked on this page already (the line dropped inside the answer, and it comes again): the lighter one.
+            const std::uint32_t kept = (dark * 85) << 24;
+            points[i] = mHasFogState ? std::min(points[i], kept) : kept;
+        }
+        mHasFogState = mHasFogState || !piece.empty();
+        mFogOfWarImage->dirty();
+    }
+
     static osg::Vec2f getNorthVector(const MWWorld::CellStore* cell)
     {
         MWWorld::ConstPtr northmarker = cell->searchConst(ESM::RefId::stringRefId("northmarker"));
@@ -396,7 +579,8 @@ namespace MWRender
     void LocalMap::requestInteriorMap(const MWWorld::CellStore* cell)
     {
         osg::ComputeBoundsVisitor computeBoundsVisitor;
-        computeBoundsVisitor.setTraversalMask(Mask_Scene | Mask_Terrain | Mask_Object | Mask_Static);
+        computeBoundsVisitor.setTraversalMask(
+            Mask_Scene | Mask_Terrain | Mask_Object | Mask_Static | Mask_Claimed);
         mSceneRoot->accept(computeBoundsVisitor);
 
         osg::BoundingBox bounds = computeBoundsVisitor.getBoundingBox();
@@ -420,6 +604,12 @@ namespace MWRender
 
         mInterior = true;
         mExteriorSegments.clear();
+
+        // Finding 2820: the page has been here in an earlier session, and not yet in this one.
+        mRoomKey = Misc::StringUtils::lowerCase(cell->getCell()->getNameId());
+        const auto kept = mWalked.find(mRoomKey);
+        const bool seen = cell->getFog() != nullptr && !cell->getFog()->mFogTextures.empty();
+        const Walked* walked = !seen && kept != mWalked.end() ? &kept->second : nullptr;
 
         mBounds = bounds;
 
@@ -461,7 +651,7 @@ namespace MWRender
         // The following code detects this, and discards the CellStore's fog state if it needs to.
         int xOffset = 0;
         int yOffset = 0;
-        if (const ESM::FogState* fog = cell->getFog())
+        if (const ESM::FogState* fog = walked != nullptr ? &walked->mFrame : cell->getFog())
         {
             if (std::abs(mAngle - fog->mNorthMarkerAngle) < osg::DegreesToRadians(5.f))
             {
@@ -537,8 +727,13 @@ namespace MWRender
                             loaded = true;
                         }
                     }
-                    if (!loaded)
-                        segment.initFogOfWar(isRevealed(cell));
+                    if (walked != nullptr)
+                    {
+                        const auto piece = walked->mPieces.find({ x - xOffset, y - yOffset });
+                        segment.setWalked(piece == walked->mPieces.end() ? std::string() : piece->second);
+                    }
+                    else if (!loaded)
+                        segment.initFogOfWar(isRevealed(cell) && !seen); // seen: the rest of a room walked in this session
                 }
             }
         }
@@ -801,7 +996,7 @@ namespace MWRender
 
     LocalMapRenderToTexture::LocalMapRenderToTexture(osg::Node* sceneRoot, int res, int mapWorldSize, float x, float y,
         const osg::Vec3d& upVector, float zmin, float zmax)
-        : RTTNode(res, res, 0, false, 0, StereoAwareness::Unaware_MultiViewShaders, shouldAddMSAAIntermediateTarget())
+        : RTTNode(res, res, 0, false, 0, StereoAwareness::Unaware_MultiViewShaders, multisampled())
         , mSceneRoot(sceneRoot)
         , mActive(true)
         // 3: enough to survive a first traversal that draws nothing, small enough that the
@@ -809,6 +1004,9 @@ namespace MWRender
         , mFramesLeft(3)
     {
         setNodeMask(Mask_RenderToTexture);
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
+        ++sSegments;
+#endif
 
         if (SceneUtil::AutoDepth::isReversed())
             mProjectionMatrix = SceneUtil::getReversedZProjectionMatrixAsOrtho(
@@ -844,6 +1042,9 @@ namespace MWRender
     void LocalMapRenderToTexture::setDefaults(osg::Camera* camera)
     {
         camera->setName("LocalMap");
+#ifdef __EMSCRIPTEN__
+        camera->setFinalDrawCallback(mMapDrawn);
+#endif
         // Disable small feature culling, it's not going to be reliable for this camera
         osg::Camera::CullingMode cullingMode
             = (osg::Camera::DEFAULT_CULLING | osg::Camera::FAR_PLANE_CULLING) & ~(osg::Camera::SMALL_FEATURE_CULLING);
@@ -891,7 +1092,7 @@ namespace MWRender
         // water.cpp is the other camera that renders the world into a texture, and it includes
         // Mask_Lighting in both of its cull masks. This was the only one that did not.
         const auto mapCullMask = Mask_Scene | Mask_SimpleWater | Mask_Terrain | Mask_Object
-            | Mask_Static | Mask_Lighting;
+            | Mask_Static | Mask_Claimed | Mask_Lighting;
         camera->setCullMask(mapCullMask);
         camera->setCullMaskLeft(mapCullMask);
         camera->setCullMaskRight(mapCullMask);
@@ -928,6 +1129,7 @@ namespace MWRender
         stateset->addUniform(new osg::Uniform("osg_Fog_start", 10000000.f), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         stateset->addUniform(new osg::Uniform("osg_Fog_end", 10000000.f), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         stateset->addUniform(new osg::Uniform("osg_Fog_scale", 0.f), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+        stateset->addUniform(new osg::Uniform("osg_Fog_density", 0.f), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE); // OT3-1209
 #endif
 
         // OT3-2521: the root's other values of the hour and the weather, meant for the player's view (mapcamera.test.ts
@@ -936,6 +1138,7 @@ namespace MWRender
         stateset->addUniform(new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f)), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         stateset->addUniform(new osg::Uniform("sunDirectness", 1.f), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         stateset->addUniform(new osg::Uniform("pbrState", osg::Vec4f()), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+        stateset->addUniform(new osg::Uniform("windowGlow", osg::Vec3f()), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE); // OT3-1245
 
         // turn of sky blending
         stateset->addUniform(new osg::Uniform("far", 10000000.0f));
@@ -976,6 +1179,23 @@ namespace MWRender
             loggedTraversal = true;
             Log(Debug::Warning) << "Local map: RTT update callback ran (node IS traversed)";
         }
+#ifdef __EMSCRIPTEN__
+        if (drawnOnce())
+        {
+#ifdef OMW_WEBGPU
+            const bool lacks = MWRender::WebGpu::rttTextureWaiting(node->getColorTexture(nullptr));
+#else
+            constexpr bool lacks = false;
+#endif
+            if (node->mMapDrawn->mUntil.done(lacks))
+            {
+                node->setNodeMask(0);
+                node->mActive = false;
+            }
+            traverse(node, nv);
+            return;
+        }
+#endif
 #ifdef OMW_WEBGPU
         // OT3-982: the maps of the cells around the start are requested at the end of the first
         // cell load, before the WebGPU device is up (s992 on 79e64d78: "Local map: RTT camera

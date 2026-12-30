@@ -38,6 +38,8 @@ difference cannot be seen ([`people-up-close.md`](people-up-close.md), section 5
 
 **High with built-in graphics is worse off (pass 359):** maps of 2,048 with high's reach give 2 units near and 8 far, twice as coarse as mid and high (OT3-3353, [`what-most-laptops-get.md`](what-most-laptops-get.md)).
 
+**January, off, `?snugshadow=1` (OT3-3353):** the maps fit their part of the view in small steps, not in powers of two: 1.25 and 5 units there with the reach kept at 4,096. Finer near by and far off on every tier; **coarser** from about 20 m ahead and 13 m to the side to 28 to 34 m, where the far map now takes over from the near one (high and built-in graphics). It also draws the casters that the near map lacked (finding 2172). Worked out, not seen, not timed: s2005 step `laptopsnug`.
+
 Pipeline facts that matter for the proposals:
 
 - **Stabilisation is already done** (for a sun at rest; for the moving sun see finding 2162, `docs/sp-with-friends/2162-*.md`,

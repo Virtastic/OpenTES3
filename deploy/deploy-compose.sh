@@ -10,7 +10,7 @@
 #                            --engine-tag TAG --peer-tag TAG
 #                            [--engine-image IMG] [--peer-image IMG] [--url URL]
 #                            [--public-host NAME] [--apex-host NAME] [--data-dir DIR] [--no-cdn-purge]
-#                            [--allow-test-env] [--skip-smoke] [--no-sudo] [--compose-file NAME]
+#                            [--allow-test-env] [--skip-smoke] [--lose-unsaved] [--no-sudo] [--compose-file NAME]
 #                            [--config-path PATH [--config-profile playtest|production]
 #                             [--allow-config-errors] [--set-pin [--script-classes on|off]]] [--mixed-commits]
 #                            [--displaced-npcs report|apply [--displaced-refs all|REFKEYS]]
@@ -28,7 +28,7 @@
 # Every flag has an environment equivalent (HOST, ENGINE_DIR, PEER_DIR, ENGINE_TAG, PEER_TAG,
 # ENGINE_IMAGE, PEER_IMAGE, GATE_URL, PUBLIC_HOST, APEX_HOST, DATA_DIR, BACKUP_DIR, STOP_GRACE,
 # HEALTH_TIMEOUT, LINE_WAIT (seconds to wait for a lost line, default 120), PHASE_TABLES, ALLOW_TEST_ENV=1, CONFIG_PATH, CONFIG_PROFILE,
-# ALLOW_CONFIG_ERRORS=1, SET_PIN=1, SKIP_SMOKE=1, SMOKE_TIMEOUT, SMOKE_PEER_MEM, SMOKE_MIN_FREE_MB,
+# ALLOW_CONFIG_ERRORS=1, SET_PIN=1, SKIP_SMOKE=1, LOSE_UNSAVED=1, SMOKE_TIMEOUT, SMOKE_PEER_MEM, SMOKE_MIN_FREE_MB,
 # GAMEDATA_DIR, HOST_SUDO=sudo|none, COMPOSE_FILE_NAME, DISPLACED_NPCS, DISPLACED_REFS).
 #   HOST        ssh alias of the server (from your ~/.ssh/config; never a literal address here)
 #   ENGINE_DIR  remote directory of the engine compose project
@@ -84,10 +84,11 @@
 # deploy/lib/preflight-host.sh, read-only, run over ssh by --dry-run TOO): `sudo -n` works, the
 # compose files in ENGINE_DIR/PEER_DIR reference ENGINE_TAG/PEER_TAG, the config (CONFIG_PATH or
 # the smoke's default) and the data dir are readable through sudo, the docker disk has at least
-# 2x the size of the two images free plus a floor (OT3-1484: --disk-floor-gb, default 5 GiB), and
+# 2x the size of the two images free, 2x the data the backup copies (finding 2813), plus a floor (OT3-1484: --disk-floor-gb, default 5 GiB), and
 # which :prev images step 1 will overwrite. After the gates, step 9 keeps the newest --keep-backups
 # (default 8) deploy backups of each kind and removes the old :prev image ids left untagged. It prints a
-# summary and refuses on any mismatch.
+# summary and refuses on any mismatch. Also when the running game has play it could not save, or nobody can say (finding 2834,
+# deploy/lib/unsaved-host.sh): a stop loses that. Asked once more just before the stop; --lose-unsaved goes on. --rollback asks neither this nor for room: nothing may hold the way back up.
 # Image pre-flight (OT3-322): the tags about to be shipped get the
 # same image checks as build-prod.sh (deploy/lib/verify-images.sh: no test hooks in the engine,
 # non-empty phase tables in the peer unless PHASE_TABLES=host), and `docker compose config` of
@@ -158,6 +159,7 @@ while [ $# -gt 0 ]; do
     --script-classes) SCRIPT_CLASSES="$2"; shift ;;
     --mixed-commits) MIXED_COMMITS=1 ;;
     --skip-smoke) SKIP_SMOKE=1 ;;
+    --lose-unsaved) LOSE_UNSAVED=1 ;;
     --compose-file) COMPOSE_FILE_NAME="$2"; shift ;;
     --no-cdn-purge) CDN_PURGE=0 ;;
     --rollback) ROLLBACK_TO="${2:?--rollback needs the engine build to go back to (12 hex), e.g. the pin before the release}"; shift ;;
@@ -286,6 +288,9 @@ TEST_ONLY_ENV=(
   OMW_NO_PROBATION        # config.ts: probationHours 0 and global chat cooldown 0 (test suite)
   OMW_DEV_BOTS            # config.ts: fake players holding real roster/friend/party rows
   OMW_TRIAGE_DIAG         # core/triage.ts: harness-only per-swing diagnostic log lines
+  OMWMP_NET_DELAY_MS      # net/netdelay.ts: every message is held back
+  OMWMP_NET_STALL         # net/netdelay.ts: every connection stands still now and then
+  OMW_PEER_FRAME_CAPTURE  # net/framecapture.ts: writes the simulator's messages to disk
 )
 # docker-entrypoint.sh reads only {OPENTES3,OMW}_DATA/CLIENT/RUN_AS/HEAP_MB/PORT/BASE_PORT,
 # none of which disables a check.
@@ -352,6 +357,20 @@ remote_script_ro() {
   "${SSH[@]}" -- "$HOST" bash -s -- "${args[@]}" < "$file"
 }
 
+# Finding 2834: 0 when nothing would be lost by stopping the game now; else 1, with the reason in UNSAVED (deploy/lib/unsaved-host.sh).
+saved() {
+  local a; UNSAVED=""
+  a="$(remote_script_ro "$REPO/deploy/lib/unsaved-host.sh" "$PEER_DIR" "${COMPOSE_FILE_NAME:--}")" || a="unknown: no answer from $HOST"
+  case "$a" in
+    ok) echo "    unsaved play    none" ;;
+    none) echo "    unsaved play    none (no game runs there)" ;;
+    "unsaved "*) UNSAVED="the running game holds play it could not save (${a#unsaved }): leave it running, make room on the disk of $HOST (docs/FULL-EVENING.md, row 6), and start this again once three minutes have gone by without a failed save"; return 1 ;;
+    *) UNSAVED="nobody could say whether the running game has saved everything (${a#unknown: }): leave it running, look yourself with \"ssh $HOST docker logs --since 3m <the game container>\", and start this again when its log can be read and has no flush_failed"; return 1 ;;
+  esac
+}
+# The one who runs this decides: --lose-unsaved goes on, and says what it does.
+lose() { [ "${LOSE_UNSAVED:-0}" = 1 ] || return 1; echo "    WARN: $UNSAVED. --lose-unsaved: the deploy goes on, and that play is lost." >&2; }
+
 # compose DIR ARGS: DIR is %q-quoted here; ARGS are literal words or already-validated integers.
 compose() { remote "cd $(q "$1") && $DC $2"; }
 
@@ -382,6 +401,7 @@ if [ -n "$ROLLBACK_TO" ]; then
   PREV_BUILD="$ROLLBACK_TO"; AGAIN="${AGAIN/--rollback $ROLLBACK_TO /}"
   say "ROLLBACK of $HOST to engine build $ROLLBACK_TO ($ENGINE_PREV / $PEER_PREV)"
   [ -n "$CONFIG_PATH" ] || echo "    WARN: no --config-path: the engine pin is not looked at; under enforce = \"refuse\" a wrong one lets nobody in" >&2
+  # The way back asks nothing about unsaved play or room on the disk: the site may be down, and nothing may hold it up.
   for try in 1 2; do
     line_back || break
     rb_rc=0; rollback_host "${CONFIG_PATH:--}" "$ROLLBACK_TO" || rb_rc=$?
@@ -427,7 +447,7 @@ img_bytes() { docker image inspect -f '{{.Size}}' "$1" 2>/dev/null || true; }
 pf_bad=()
 pf_sudo="$(pf sudo)"; pf_eimgs="$(pf images_engine)"; pf_pimgs="$(pf images_peer)"
 pf_cfg="$(pf config)"; pf_data="$(pf data)"; pf_owner="$(pf data_owner)"; pf_bdir="$(pf backup_dir)"
-pf_disk="$(pf disk_kb)"; pf_pin_env="$(pf engine_pin_env)"
+pf_disk="$(pf disk_kb)"; pf_dkb="$(pf data_kb)"; pf_pin_env="$(pf engine_pin_env)"
 # OT3-942: the engine build this deploy serves (read-only, from the local engine image), so the
 # config check can judge the pin against it.
 SERVED_ENGINE="$(docker run --rm --entrypoint cat "$ENGINE_IMAGE" /srv/engine-version.txt 2>/dev/null | tr -d ' \r\n' || true)"
@@ -442,9 +462,15 @@ need_kb=""; disk_line="${pf_disk:-?} KiB free"
 if [[ "$e_b" =~ ^[0-9]+$ && "$p_b" =~ ^[0-9]+$ ]]; then
   need_kb=$(( (e_b + p_b) * 2 / 1024 ))
   floor_kb=$(( DISK_FLOOR_GB * 1048576 ))
-  disk_line="$disk_line, need $need_kb KiB (2x the two images, $(( (e_b + p_b) / 1048576 )) MiB) + floor $DISK_FLOOR_GB GiB"
-  if ! [[ "$pf_disk" =~ ^[0-9]+$ ]] || [ "$pf_disk" -lt "$(( need_kb + floor_kb ))" ]; then
-    pf_bad+=("not enough disk on $HOST: $disk_line (OT3-1484: free space on the shared box first; --disk-floor-gb lowers the floor)")
+  # Finding 2813: step 5's backup refuses without 2x the data free, and by then the game has been stopped for nothing. Asked here,
+  # on docker's disk: with a backup folder on another disk this asks for too much, never for too little.
+  back_kb=0 back_line="the backup (the data's size is not known)"
+  if [[ "$pf_dkb" =~ ^[0-9]+$ ]]; then back_kb=$(( pf_dkb * 2 )); back_line="$back_kb KiB for the backup (2x the data, $(( pf_dkb / 1024 )) MiB)"; fi
+  disk_line="$disk_line, need $need_kb KiB (2x the two images, $(( (e_b + p_b) / 1048576 )) MiB) + $back_line + floor $DISK_FLOOR_GB GiB"
+  if ! [[ "$pf_disk" =~ ^[0-9]+$ ]]; then
+    pf_bad+=("not enough disk on $HOST: $disk_line: nobody could say how much is free, so look yourself with \"ssh $HOST df -h\" and start this again")
+  elif [ "$pf_disk" -lt "$(( need_kb + back_kb + floor_kb ))" ]; then
+    pf_bad+=("not enough disk on $HOST: $disk_line: make $(( (need_kb + back_kb + floor_kb - pf_disk) / 1024 + 1 )) MiB of room there (only things of opentes3, never its :prev images) and start this again (--disk-floor-gb lowers the floor)")
   fi
 elif [ "$DRY" = 1 ]; then
   disk_line="$disk_line, need unknown (an image is not built here yet; the real run checks)"
@@ -476,6 +502,8 @@ e_c="$(commit_of "$ENGINE_IMAGE")"; p_c="$(commit_of "$PEER_IMAGE")"
 if [ "$e_c" != "$p_c" ]; then
   if [ "${MIXED_COMMITS:-0}" = 1 ]; then echo "    commits         engine ${e_c:-unknown}, server ${p_c:-unknown} (--mixed-commits)"
   else pf_bad+=("$ENGINE_IMAGE is commit ${e_c:-unknown}, $PEER_IMAGE is commit ${p_c:-unknown}: not one release. Build both with deploy/build-prod.sh (--mixed-commits if only one half is meant to change)"); fi
+elif [[ "$e_c" =~ ^unknown|-dirty$ ]] && [ "${ALLOW_DIRTY:-0}" != 1 ]; then   # OT3-3656
+  pf_bad+=("both images are commit $e_c: nobody can say what they were built from (ALLOW_DIRTY=1 insists)")
 elif [ -n "$e_c" ]; then echo "    commits         both images are commit $e_c"
 else echo "    WARN: the images do not say their commit (not built by deploy/build-prod.sh?): nothing shows that they belong together" >&2; fi
 if [ "$SET_PIN" = 1 ]; then
@@ -486,6 +514,7 @@ if [ "$SET_PIN" = 1 ]; then
   fi
   case "$pf_pin_env" in none|"") ;; *) pf_bad+=("--set-pin: the compose env of $PEER_DIR sets the engine pin and wins over $CONFIG_PATH; change it there, and leave --set-pin out") ;; esac
 fi
+saved || lose || pf_bad+=("$UNSAVED (--lose-unsaved throws that play away)")
 if [ "${#pf_bad[@]}" -gt 0 ]; then
   for m in "${pf_bad[@]}"; do echo "FAILED: $m" >&2; done
   echo "FAILED: host pre-flight; refusing to deploy. Nothing was changed." >&2
@@ -645,6 +674,13 @@ else
   fi
 fi
 
+# Finding 2834: asked again, for the shipping and the smoke took minutes. Nothing has been stopped yet.
+if [ "$DRY" != 1 ] && ! saved && ! lose; then
+  echo "FAILED: $UNSAVED (--lose-unsaved throws that play away)." >&2
+  echo "FAILED: refusing to deploy. Nothing was stopped, the live game runs on." >&2
+  restore_tags; exit 1
+fi
+
 # ---------------------------------------------------------------- 4. stop
 PIN_COPY="$CONFIG_PATH.pre-$STAMP" PIN_FILE=-; [ "$SET_PIN" != 1 ] || PIN_FILE="$CONFIG_PATH"
 # Finding 1819: from here to step 6 the game is stopped. Whatever fails, the version from before must run again, and be SEEN
@@ -667,6 +703,14 @@ not_swapped() {
 # The peer image has a HEALTHCHECK (/healthz); the engine (caddy) image does not, so its front
 # page is fetched from inside the container. Both must run the image their tag names: a start that failed leaves the other
 # build's container there, healthy, and one old and one new let nobody in (finding 2036).
+# /healthz speaks for the gateway alone, and "up" in /worlds for the world's process: both are well beside a simulator that never
+# came up (OT3-3654). So the world is asked (its /status, sim.state); the simulator starts with it, with nobody on. A start that
+# failed ends the wait, and so does "recovering", which comes after 120 s without one ([simPeer] refuseJoinsAfterSec). A server with
+# [simPeer] enabled = false never says "up" and cannot be deployed with this script. In the log simpeer.ready_to_spawn proves nothing: it is written before the start.
+# shellcheck disable=SC2016
+SIM_ASK='docker exec "$c" sh -c '\''b="${OPENTES3_BASE_PORT:-${OMW_BASE_PORT:-9000}}"; for i in 0 1 2 3; do wget -qO- -T 3 "http://127.0.0.1:$((b + i))/status"; done'\'' 2>/dev/null | grep -o '\''"sim":{"state":"[a-z]*'\'' | head -n1 | sed '\''s/.*"//'\'''
+# shellcheck disable=SC2016
+SIM_LOST='docker logs --since "$(docker inspect -f "{{.State.StartedAt}}" "$c")" "$c" 2>&1 | grep -oE "\"event\":\"simpeer\.(no_binary|spawn_failed|start_timeout|crash_loop|disabled)\"" | head -n1 | tr -d "\""'
 wait_healthy() {
   local deadline=$((SECONDS + HEALTH_TIMEOUT))
   if [ "$DRY" = 1 ]; then
@@ -676,11 +720,12 @@ wait_healthy() {
   fi
   while :; do
     local peer eng
-    peer="$("${SSH[@]}" -- "$HOST" "cd $qPEER_DIR && c=\$($DC ps -q | head -n1) && docker inspect -f '{{.State.Health.Status}}' \$c && { [ \"\$(docker inspect -f '{{.Image}}' \$c)\" = \"\$(docker image inspect -f '{{.Id}}' $qPEER_TAG)\" ] || echo not-$PEER_TAG; }" 2>/dev/null | tr '\n' ' ' || true)"
+    peer="$("${SSH[@]}" -- "$HOST" "cd $qPEER_DIR && c=\$($DC ps -q | head -n1) && docker inspect -f '{{.State.Health.Status}}' \$c && { [ \"\$(docker inspect -f '{{.Image}}' \$c)\" = \"\$(docker image inspect -f '{{.Id}}' $qPEER_TAG)\" ] || echo not-$PEER_TAG; } && { s=\$($SIM_ASK); [ \"\$s\" = up ] || echo simulator:\${s:-no-answer} \$($SIM_LOST); }" 2>/dev/null | tr '\n' ' ' || true)"
     eng="$("${SSH[@]}" -- "$HOST" "cd $qENGINE_DIR && c=\$($DC ps -q | head -n1) && docker exec \$c wget -qO /dev/null http://127.0.0.1:8080/ && echo ok && { [ \"\$(docker inspect -f '{{.Image}}' \$c)\" = \"\$(docker image inspect -f '{{.Id}}' $qENGINE_TAG)\" ] || echo not-$ENGINE_TAG; }" 2>/dev/null | tr '\n' ' ' || true)"
     peer="${peer% }" eng="${eng% }"
     echo "    peer=$peer engine=$eng"
     [ "$peer" = healthy ] && [ "$eng" = ok ] && return 0
+    case "$peer" in *event:simpeer.*|*simulator:recovering*) echo "    the simulator does not start: not waiting any longer" >&2; return 1 ;; esac
     [ "$SECONDS" -lt "$deadline" ] || return 1
     sleep 5
   done
@@ -690,9 +735,9 @@ STOPPED=1
 compose "$PEER_DIR" "stop -t $STOP_GRACE" || not_swapped "could not stop the game container"
 compose "$ENGINE_DIR" "stop -t $STOP_GRACE" || not_swapped "could not stop the front page's container"
 # Finding 2128: how the game ended, while its container is still there to ask. Exit 0 is not enough: the gateway kills a world that takes
-# over 20 s to save, and ends with 0 itself. Only a line to read: whatever it says, or if nobody answers, the deploy goes on.
+# over 20 s to save, and ends with 0 itself. A log without the gateway's own goodbye says nothing (OT3-3656). Only a line to read: whatever it says, or if nobody answers, the deploy goes on.
 if [ "$HAVE_PREV" = 1 ]; then
-  HOW="$(remote_out "docker inspect -f '{{.State.ExitCode}} {{.State.OOMKilled}}' $(q "$PEER_CID") && docker logs --since 10m $(q "$PEER_CID") 2>&1 | grep -c world.sigkill_escalated" stopped "0 false
+  HOW="$(remote_out "docker inspect -f '{{.State.ExitCode}} {{.State.OOMKilled}}' $(q "$PEER_CID") && docker logs --since 10m $(q "$PEER_CID") 2>&1 | awk '/\"event\":\"world.sigkill_escalated\"/{k++} /\"event\":\"gateway.shutdown\"/{s=1} END{print (s ? k+0 : \"no-last-word\")}'" stopped "0 false
 0")" || true
   HOW="${HOW//$'\n'/ }"
   case "$HOW" in
@@ -723,7 +768,7 @@ if [ "$HAVE_PREV" = 1 ]; then
   fi
 fi
 # A plain tarball of the whole data dir too (excluding the retail data and older backups).
-if ! remote "umask 077 && $MKBACKUP && ${SUDO}test -d $qDATA_DIR && ${SUDO}tar -C $qDATA_DIR --exclude=./gamedata --exclude=./backups -czf $qTARBALL . && ${SUDO}test -s $qTARBALL && ${SUDO}chmod 600 $qTARBALL"; then
+if ! remote "umask 077 && $MKBACKUP && ${SUDO}test -d $qDATA_DIR && ${SUDO}tar -C $qDATA_DIR --exclude=./gamedata --exclude=./playorder --exclude=./backups -czf $qTARBALL . && ${SUDO}test -s $qTARBALL && ${SUDO}chmod 600 $qTARBALL"; then
   not_swapped "the data tarball failed"
 fi
 echo "    backup on $HOST: $BACKUP_DIR/sqlite-$STAMP/ and $BACKUP_DIR/data-$STAMP.tar.gz"
@@ -805,9 +850,12 @@ say "8/8 gates against $GATE_URL"
 gate_failed() {
   line_back && rollback "$1"
   { echo "NOT CHECKED: no line to $HOST, so $1 says nothing. The new version runs and was healthy at step 7; nothing was rolled back."
-    echo "    When the line is back: bash $REPO/ci/jenkins/host-gate.sh $PUBLIC_HOST $APEX_HOST && python3 $REPO/deploy/mp-health.py --data /nonexistent-omw-data --probe $GATE_URL"; } >&2
+    echo "    When the line is back: EXPECT_ENGINE=$SERVED_ENGINE bash $REPO/ci/jenkins/host-gate.sh $PUBLIC_HOST $APEX_HOST && python3 $REPO/deploy/mp-health.py --data /nonexistent-omw-data --probe $GATE_URL"; } >&2
   two_ways "the gates did not run"; exit 4
 }
+# OT3-3655: what the public page must be, or the gate passes on the page of the version from before.
+export EXPECT_ENGINE="$SERVED_ENGINE" EXPECT_PAGE=""
+[ "$DRY" = 1 ] || EXPECT_PAGE="$(docker run --rm --network none --entrypoint sha256sum "$ENGINE_IMAGE" /srv/index.html 2>/dev/null | cut -d' ' -f1 || true)"
 run bash "$REPO/ci/jenkins/host-gate.sh" "$PUBLIC_HOST" ${APEX_HOST:+"$APEX_HOST"} \
   || gate_failed "host-gate.sh failed for $PUBLIC_HOST"
 # --data at an empty path: probe-only mode, whose exit status is the verdict (mp-health.py).

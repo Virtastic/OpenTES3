@@ -144,7 +144,7 @@ namespace MWDialogue
     }
 
     void Journal::addEntryStamped(
-        const ESM::RefId& id, int index, const std::function<StampedJournalEntry()>& make)
+        const ESM::RefId& id, int index, const std::function<StampedJournalEntry()>& make, bool quiet)
     {
         // bail out if we already have heard this...
         const ESM::RefId& infoId = JournalEntry::idFromIndex(id, index);
@@ -154,7 +154,8 @@ namespace MWDialogue
                 if (getJournalIndex(id) < index)
                 {
                     setJournalIndex(id, index);
-                    MWBase::Environment::get().getWindowManager()->messageBox("#{sJournalEntry}");
+                    if (!quiet)
+                        MWBase::Environment::get().getWindowManager()->messageBox("#{sJournalEntry}");
                 }
                 return;
             }
@@ -177,7 +178,8 @@ namespace MWDialogue
         if (!entry.getText().empty())
         {
             mJournal.push_back(std::move(entry));
-            MWBase::Environment::get().getWindowManager()->messageBox("#{sJournalEntry}");
+            if (!quiet)
+                MWBase::Environment::get().getWindowManager()->messageBox("#{sJournalEntry}");
         }
     }
 
@@ -249,7 +251,7 @@ namespace MWDialogue
     }
 
     void Journal::addEntryNamed(
-        const ESM::RefId& id, int index, std::string_view actorName, int day, int month, int dayOfMonth)
+        const ESM::RefId& id, int index, std::string_view actorName, int day, int month, int dayOfMonth, bool quiet)
     {
         if (actorName.empty())
         {
@@ -257,7 +259,13 @@ namespace MWDialogue
             if (day < 0)
                 addEntry(id, index, player);
             else
-                addEntryAt(id, index, player, day, month, dayOfMonth);
+                addEntryStamped(
+                    id, index,
+                    [&] {
+                        return StampedJournalEntry(
+                            id, JournalEntry::idFromIndex(id, index), day, month, dayOfMonth, player);
+                    },
+                    quiet);
             return;
         }
         addEntryStamped(id, index, [&] {
@@ -286,7 +294,7 @@ namespace MWDialogue
             record.mMonth = day >= 0 ? month : world->getGlobalInt(MWWorld::Globals::sMonth);
             record.mDayOfMonth = day >= 0 ? dayOfMonth : world->getGlobalInt(MWWorld::Globals::sDay);
             return StampedJournalEntry(record);
-        });
+        }, quiet);
     }
 
     void Journal::addTopicEntry(const ESM::RefId& topicId, const ESM::RefId& infoId, std::string_view actorName)

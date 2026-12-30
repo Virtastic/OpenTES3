@@ -88,6 +88,46 @@ test('1211: where it was when it died: starting, loading, in a menu, crossing, a
   assert.equal(val(sp, 'online'), '0'); assert.equal(val(sp, 'cell'), '-'); assert.match(sp, /end=killed /);
 });
 
+test('1258: a killed run leaves its tier for the next start; one the player closed, or one out of sight, does not', opts, async () => {
+  const left = async (end: (t: Any) => void) => {
+    const b = browser(), t = b.tab(); await settle(); playing(t); t.run(5); end(t);
+    const n = b.tab(); await n.window.__omwRunLooked;
+    return b.ls.get('opentes3.tierKilled');
+  };
+  assert.equal(await left((t) => t.die()), 'high');
+  assert.equal(await left((t) => { t.fire('pagehide', { persisted: false }); t.unlock(); }), undefined);
+  assert.equal(await left((t) => { t.document.hidden = true; t.fire('visibilitychange'); t.die(); }), undefined);
+  assert.equal(await left(() => {}), undefined, 'it still runs');
+  // Dead before the first second of the start is over: the page wrote the mark when it chose the tier.
+  const b = browser(), t = b.tab(); t.window.__omwTier = { tier: 'mid' }; t.window.__omwRunMark(); t.die();
+  await b.tab().window.__omwRunLooked;
+  assert.equal(b.ls.get('opentes3.tierKilled'), 'mid');
+});
+
+test('3641: a killed run and one refused memory leave a step for the next start; every other ending, and one out of sight, does not', opts, async () => {
+  const step = async (end: (t: Any) => void, had?: number) => {
+    const b = browser(), t = b.tab(); await settle(); if (had !== undefined) t.window.__omwKillStep = had; playing(t); t.run(5); end(t);
+    await b.tab().window.__omwRunLooked;
+    return (JSON.parse(b.ls.get('opentes3.killstep') ?? 'null') as Any)?.s ?? 0;
+  };
+  const bye = (t: Any) => { t.fire('pagehide', { persisted: false }); t.unlock(); };
+  assert.equal(await step((t) => t.die()), 1);
+  assert.equal(await step((t) => t.die(), 1), 2, 'the smaller cache was not enough');
+  assert.equal(await step((t) => { t.window.__omwMem.growFailed = 1; t.window.__omwStopped = true; t.window.__omwLeaveWhy = 'page'; t.run(1); bye(t); }), 1, 'the panel "ran out of memory" and its button');
+  assert.equal(await step(bye), 0, 'closed or F5');
+  assert.equal(await step((t) => { t.document.hidden = true; t.fire('visibilitychange'); t.die(); }), 0, 'put away by the browser');
+  assert.equal(await step((t) => { t.window.__omwStopped = true; t.run(5); t.die(); }), 0, 'behind an error panel');
+  assert.equal(await step(() => {}), 0, 'it still runs');
+  // In front of the sign-in page nothing of the game is in memory yet; once the engine was asked for, a kill counts.
+  const early = async (had?: number) => { const b = browser(), t = b.tab(); await settle(); t.window.__omwKillStep = had; t.run(10); t.die(); await b.tab().window.__omwRunLooked; return b.ls.has('opentes3.killstep'); };
+  assert.deepEqual([await early(), await early(0)], [false, true]);
+  assert.equal(await step((t) => t.die(), -1), 0, 'its memory was asked for by hand');
+  // What a run played, for the way back up: only with the game in sight.
+  const b = browser(), t = b.tab(); await settle(); t.run(30); playing(t); t.run(100); t.document.hidden = true; t.run(500); t.fire('pagehide', {});
+  const m = JSON.parse([...b.ls].find(([k]) => k.startsWith('opentes3.run.'))![1]) as Any;
+  assert.ok(m.p >= 95 && m.p <= 101, 'seconds played: ' + m.p);
+});
+
 test('1211: another tab that is still playing is left alone, also when it hangs or is put away', opts, async () => {
   const b = browser();
   const a = b.tab(); await settle(); playing(a); a.run(10);

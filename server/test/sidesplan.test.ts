@@ -53,8 +53,11 @@ test('spells: what reached the target, and what was refused there', opts, async 
   const src = readFileSync(COMBAT, 'utf8');
   assert.match(src, /"\[mp\] avatar swing found nothing: "/);
   assert.match(src, /"spared"/);
-  const swing = '[mp] avatar swing found nothing: 2 in range, "generated:0x1"@64:spared by=#3';
+  // As combat.cpp writes it (r-s2046b): a player's body without quotes, everybody else in them.
+  const swing = '[mp] avatar swing found nothing: 2 in range, "scamp_summon"@72:reach Generated:0x10@64:spared by=#3';
   assert.equal(passedBy([swing, swing.replace('#3', '#31'), swing.replace('spared', 'angle')], 3), 1);
+  assert.equal(passedBy([swing.replace('spared', 'phase')], 3), 1, 'a stranger in another copy of the place');
+  assert.equal(passedBy([swing.replace('spared', 'angle').replace('reach', 'phase')], 3), 0, 'a creature passed by is no player');
 });
 
 test('nobody lost health: a missing reading is not a pass', opts, async () => {

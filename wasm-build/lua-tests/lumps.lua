@@ -107,6 +107,81 @@ return function(check, stubs, fresh)
     package.loaded['scripts.mp.quests'] = nil
   end
 
+  -- OT3-3591: with the engine's stamp over the topics (mp.topicStamp, here a model of it) a second in which nothing was learned asks
+  -- the engine for nothing, and all that is learned is said as without it: once, and never later.
+  local function career(stamped)
+    fresh()
+    package.loaded['scripts.mp.quests'] = nil
+    rnd = 11
+    local env = stubs.install({})
+    local heard, ids, knows, now, asked = {}, {}, {}, 100, 0 -- heard: topic -> the ids of its answers, newest last
+    local topics = {}
+    local journal3 = setmetatable({ journalTextEntries = {} }, { __index = function(_, k) if k == 'topics' then asked = asked + 1; return topics end end })
+    env.types.Player.journal = function() return journal3 end
+    rawset(env.mp, 'knownTopics', function() asked = asked + 1; return { table.unpack and table.unpack(knows) or unpack(knows) } end)
+    local numbers, count = {}, 0
+    if stamped then
+      rawset(env.mp, 'topicStamp', function()
+        local t = { #knows }
+        for _, name in ipairs(ids) do t[#t + 1] = name .. '*' .. #heard[name] .. '*' .. tostring(heard[name][#heard[name]]) end
+        local s = table.concat(t, ';')
+        if not numbers[s] then count = count + 1; numbers[s] = count end
+        return numbers[s]
+      end)
+    end
+    local said, twice, was = {}, nil, env.mp.sendEvent
+    local function say(k) if said[k] then twice = twice or k end; said[k] = now end
+    env.mp.sendEvent = function(name, d)
+      if name == 'TopicsLearned' then
+        for _, id in ipairs(d.topics) do say('t ' .. id) end
+        for _, e in ipairs(d.entries or {}) do say('e ' .. e.t .. '/' .. e.i) end
+      end
+      return was and was(name, d)
+    end
+    local qs = require('scripts.mp.quests')
+    qs.init({ playerFn = function() return { sendEvent = function() end } end, charIdFn = function() return 'c' end, chargenReportedFn = function() return false end })
+    qs.handlers.MP_JournalSync({ log = {}, topics = {} })
+    local function run(s) for _ = 1, s * 10 do now = now + 0.1; env.advance(0.1); qs.tick(now) end end
+    run(4)
+    local due, last = {}, 0
+    local function answer(t, swap)
+      if not heard[t] then heard[t] = {}; ids[#ids + 1] = t; topics[t] = { entries = {} }; due['t ' .. t] = now end
+      if swap and #heard[t] > 0 then -- ClearInfoActor
+        local gone = table.remove(heard[t], rand(#heard[t]))
+        for i, e in ipairs(topics[t].entries) do if e.id == gone then table.remove(topics[t].entries, i) break end end
+      end
+      last = last + 1
+      heard[t][#heard[t] + 1] = 'i' .. last
+      topics[t].entries[#topics[t].entries + 1] = { id = 'i' .. last, actor = 'Somebody' }
+      due['e ' .. t .. '/i' .. last] = now
+    end
+    for i = 1, 200 do
+      if rand(3) == 1 then answer('topic ' .. rand(12), rand(3) == 1) end
+      if rand(6) == 1 then knows[#knows + 1] = 'linked ' .. i; due['t linked ' .. i] = now end
+      if i == 100 then for k = 1, 150 do answer('topic ' .. (k % 12 + 1)) end end -- more than one message holds
+      run(1)
+    end
+    run(30)
+    asked = 0
+    run(20)
+    env.mp.sendEvent = was
+    package.loaded['scripts.mp.quests'] = nil
+    return said, due, twice, asked
+  end
+  do
+    local with, due, twice, quiet = career(true)
+    local without, _, twiceOld, quietOld = career(false)
+    local bad, n = nil, 0
+    for k in pairs(due) do
+      n = n + 1
+      if without[k] and not with[k] then bad = bad or (k .. ' not said') end -- (the other way is right: one swapped out again before the old tenth look)
+      if with[k] and without[k] and with[k] > without[k] + 0.05 then bad = bad or (k .. ' later than before') end
+    end
+    for k in pairs(with) do if not due[k] then bad = bad or (k .. ' never learned') end end
+    check('OT3-3591: with mp.topicStamp every topic and answer is said as before, once and never later', bad == nil and twice == nil and twiceOld == nil and n > 200, tostring(bad or twice or twiceOld or n))
+    check('OT3-3591: ...and twenty quiet seconds ask nothing of the journal or the topics', quiet == 0 and quietOld > 0, quiet .. ' with it, ' .. quietOld .. ' without')
+  end
+
   -- 2025: the character's own looks. After the first second no two of the four fall into one frame, and none comes late.
   fresh()
   local env = stubs.install({})

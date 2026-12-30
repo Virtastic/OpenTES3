@@ -181,6 +181,7 @@ void MWState::StateManager::cleanup(bool force)
 
         mCharacterManager.setCurrentCharacter(nullptr);
         mTimePlayed = 0;
+        mTimeSaved = 0;
         mLastSavegame.clear();
 
         mState = State_NoGame;
@@ -374,6 +375,12 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
     try
     {
         const auto start = std::chrono::steady_clock::now();
+        // OT3-3697: what the time went on, for the log line at the end (finding 2754). part(): since the last part.
+        auto partStart = start;
+        const auto part = [&partStart] {
+            const auto from = std::exchange(partStart, std::chrono::steady_clock::now());
+            return std::chrono::duration_cast<std::chrono::milliseconds>(partStart - from).count();
+        };
 
         MWBase::Environment::get().getWindowManager()->asyncPrepareSaveMap();
 
@@ -413,11 +420,13 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
         profile.mCurrentHealth = stats.getHealth().getCurrent();
         profile.mMaximumHealth = stats.getHealth().getModified();
 
+        const auto beginMs = part();
         if (!mRescueSave)
         {
             Log(Debug::Info) << "Making a screenshot for saved game '" << description << "'";
             writeScreenshot(profile.mScreenshot);
         }
+        const auto pictureMs = part();
 
         if (!slot)
             slot = character->createSlot(profile);
@@ -494,6 +503,8 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
             throw std::runtime_error(
                 "Write operation failed (memory stream): " + std::generic_category().message(errno));
 
+        const auto collectMs = part();
+
         // All good, write to file. Finding 1089: beside the save it replaces, which stays whole until the new one is.
         // The browser can refuse the memory for the file half way (and the engine stops there), and the page
         // stores what is in the files, so half a save took the place of the last good one. The size is compared
@@ -517,6 +528,9 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
 
         Settings::saves().mCharacter.set(Files::pathToUnicodeString(slot->mPath.parent_path().filename()));
         mLastSavegame = slot->mPath;
+        mTimeSaved = mTimePlayed;
+        mAwaySaves.erase(slot->mPath);
+        const auto fileMs = part();
 
 #ifdef __EMSCRIPTEN__
         // The save landed in MEMFS-backed IDBFS (/userdata); flush it to IndexedDB NOW so a
@@ -541,7 +555,8 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
 
         Log(Debug::Info) << '\'' << description << "' is saved in "
                          << std::chrono::duration_cast<std::chrono::duration<float, std::milli>>(finish - start).count()
-                         << "ms";
+                         << "ms (begin " << beginMs << ", menu picture " << pictureMs << ", collect " << collectMs
+                         << ", file " << fileMs << ")";
     }
     catch (const std::exception& e)
     {
@@ -550,9 +565,12 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
 
         Log(Debug::Error) << error.str();
 
-        std::vector<std::string> buttons;
-        buttons.emplace_back("#{Interface:OK}");
-        MWBase::Environment::get().getWindowManager()->interactiveMessageBox(error.str(), buttons);
+        if (!mAwaySaving)
+        {
+            std::vector<std::string> buttons;
+            buttons.emplace_back("#{Interface:OK}");
+            MWBase::Environment::get().getWindowManager()->interactiveMessageBox(error.str(), buttons);
+        }
 
         // If no file was written, clean up the slot
         if (character && slot && !std::filesystem::exists(slot->mPath))
@@ -611,6 +629,45 @@ namespace
                 return true;
         return false;
     }
+}
+
+// Finding 2790: a single-player tab that stays hidden can be thrown away by the browser when memory runs short, and
+// everything since the last save with it. The page asks once per hiding. Under F5's own rule (no window but the menu or the
+// rest window), so no conversation is ended by it, and not while a scene has taken the controls. The player goes on in the
+// same game when the tab is still there, so F9 and the question after a death keep meaning the save they made themselves.
+bool MWState::StateManager::awaySave()
+{
+    if (isOnlineSession() || mState != State_Running || mLoadRequest.has_value()
+        || MWBase::Environment::get().getWorld()->getGlobalInt(MWWorld::Globals::sCharGenState) != -1
+        || !MWBase::Environment::get().getWindowManager()->isSavingAllowed()
+        || !MWBase::Environment::get().getInputManager()->getControlSwitch("playercontrols"))
+        return false;
+    const MWWorld::Ptr player = MWMechanics::getPlayer();
+    if (player.getClass().getCreatureStats(player).isDead() || mTimePlayed - mTimeSaved < 30)
+        return false;
+
+    // Where it takes the place of the save F9 means now, F9 means this one: the older ones are not what the player played on from.
+    const Character* character = getCurrentCharacter();
+    const std::filesystem::path own = character != nullptr ? getQuickLoadPath(*character) : std::filesystem::path();
+    const std::filesystem::path last = std::exchange(mLastSavegame, {});
+    mRescueSave = mAwaySaving = true;
+    try
+    {
+        quickSave("Autosave");
+    }
+    catch (const std::exception& e) // the game goes on after this one, so nothing may stay switched over
+    {
+        Log(Debug::Error) << "The save of the hidden tab failed: " << e.what();
+    }
+    mRescueSave = mAwaySaving = false;
+    const std::filesystem::path written = mLastSavegame;
+    if (written.empty() || !last.empty())
+        mLastSavegame = last;
+    if (written.empty())
+        return false;
+    if (written != own)
+        mAwaySaves.insert(written);
+    return true;
 }
 
 bool MWState::StateManager::rescueSave()
@@ -788,6 +845,7 @@ void MWState::StateManager::loadGame(const Character* character, const std::file
 #endif
                     }
                     mTimePlayed = profile.mTimePlayed;
+                    mTimeSaved = mTimePlayed;
                     Log(Debug::Info) << "Loading saved game '" << profile.mDescription << "' for character '"
                                      << profile.mPlayerName << "'";
                 }
@@ -888,6 +946,7 @@ void MWState::StateManager::loadGame(const Character* character, const std::file
         if (character)
             Settings::saves().mCharacter.set(Files::pathToUnicodeString(character->getPath().filename()));
         mLastSavegame = filepath;
+        mAwaySaves.erase(filepath);
 
         MWBase::Environment::get().getWindowManager()->setNewGame(false);
         MWBase::Environment::get().getWorld()->saveLoaded(reader);
@@ -988,6 +1047,14 @@ void MWState::StateManager::printSavegameFormatError(
     MWBase::Environment::get().getWindowManager()->interactiveMessageBox(messageBoxText, buttons);
 }
 
+std::filesystem::path MWState::StateManager::getQuickLoadPath(const Character& character) const
+{
+    for (const Slot& save : character)
+        if (!mAwaySaves.contains(save.mPath))
+            return save.mPath;
+    return character.begin() != character.end() ? character.begin()->mPath : std::filesystem::path();
+}
+
 void MWState::StateManager::quickLoad()
 {
     if (Character* currentCharacter = getCurrentCharacter())
@@ -995,7 +1062,7 @@ void MWState::StateManager::quickLoad()
         if (currentCharacter->begin() != currentCharacter->end())
         {
             // use requestLoad, otherwise we can crash by loading during the wrong part of the frame
-            requestLoad(currentCharacter, currentCharacter->begin()->mPath);
+            requestLoad(currentCharacter, getQuickLoadPath(*currentCharacter));
             return;
         }
     }

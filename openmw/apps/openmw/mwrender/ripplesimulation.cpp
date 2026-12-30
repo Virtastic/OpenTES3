@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "ripplesimulation.hpp"
 
 #include <iomanip>
@@ -14,11 +16,14 @@
 #include <components/fallback/fallback.hpp>
 #include <components/misc/rng.hpp>
 #include <components/nifosg/controller.hpp>
+#include <components/nifosg/particle.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/depth.hpp>
+#include <components/settings/values.hpp>
 
+#include "bodysplashes.hpp"
 #include "vismask.hpp"
 
 #include "../mwbase/environment.hpp"
@@ -106,6 +111,7 @@ namespace MWRender
     RippleSimulation::RippleSimulation(osg::Group* parent, Resource::ResourceSystem* resourceSystem)
         : mParent(parent)
         , mMaxNumberRipples(Fallback::Map::getInt("Water_MaxNumberRipples"))
+        , mBodies(Settings::water().mWebRippleBodies)
     {
         mParticleSystem = new osgParticle::ParticleSystem;
 
@@ -134,6 +140,8 @@ namespace MWRender
         resourceSystem->getSceneManager()->recreateShaders(mParticleNode);
 
         mParent->addChild(mParticleNode);
+
+        mSplashes = BodySplashes::make(mParticleNode, resourceSystem);
     }
 
     RippleSimulation::~RippleSimulation()
@@ -156,9 +164,29 @@ namespace MWRender
             }
 
             osg::Vec3f currentPos(ptr.getRefData().getPosition().asVec3());
+            // OT3-1196: also on land, so that one who runs into the water makes a runner's ring at once.
+            const float speed = mBodies ? emitter.mSpeed.update(currentPos.x(), currentPos.y(), dt) : 0.f;
+
+            if (mSplashes) // OT3-1207
+            {
+                const osg::Vec3f half = world->getHalfExtents(ptr);
+                const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+                // Other bodies are moved from outside, so what physics says of their ground may be old.
+                mSplashes->follow(emitter.mTrack, currentPos, std::max(half.x(), half.y()), getWaterHeight(),
+                    player.getRefData().getPosition().asVec3(), dt, ptr == player && world->isOnGround(player),
+                    world->isWalkingOnWater(ptr));
+            }
 
             bool shouldEmit = (world->isUnderwater(ptr.getCell(), currentPos) && !world->isSubmerged(ptr))
                 || world->isWalkingOnWater(ptr);
+
+            if (mSplashes) // OT3-1215: who walks on the water leaves none
+            {
+                const osg::Vec3f half = world->getHalfExtents(ptr);
+                mSplashes->wade(emitter.mWake, currentPos, std::max(half.x(), half.y()),
+                    shouldEmit && currentPos.z() < getWaterHeight() - 2.f,
+                    world->getPlayerConstPtr().getRefData().getPosition().asVec3(), dt);
+            }
 
             if (!shouldEmit)
             {
@@ -169,7 +197,13 @@ namespace MWRender
                 // Ripple simulation needs to continously apply impulses to keep simulation alive.
                 // Adding a timer delay will introduce many smaller ripples around actor instead of a smooth wake
                 currentPos.z() = static_cast<float>(mParticleNode->getPosition().z());
-                emitRipple(currentPos);
+                RippleBody::Stamp stamp = RippleBody::sSame;
+                if (mBodies)
+                {
+                    const osg::Vec3f half = world->getHalfExtents(ptr);
+                    stamp = RippleBody::body(half.x(), half.y(), speed, mRipples->mRipples->getWorldScaleFactor());
+                }
+                emitRipple(currentPos, stamp);
             }
             else if (emitter.mTimer <= 0.f || (currentPos - emitter.mLastEmitPosition).length() > 10)
             {
@@ -178,7 +212,7 @@ namespace MWRender
 
                 currentPos.z() = static_cast<float>(mParticleNode->getPosition().z());
 
-                emitRipple(currentPos);
+                emitRipple(currentPos, RippleBody::sSame);
             }
         }
     }
@@ -233,12 +267,18 @@ namespace MWRender
 
     void RippleSimulation::emitRipple(const osg::Vec3f& pos)
     {
+        emitRipple(pos,
+            mBodies && mRipples ? RippleBody::arrow(mRipples->mRipples->getWorldScaleFactor()) : RippleBody::sSame);
+    }
+
+    /// `stamp` is for the ripple map; the rings of the simple water are the original's, one size for all.
+    void RippleSimulation::emitRipple(const osg::Vec3f& pos, const RippleBody::Stamp& stamp)
+    {
         if (std::abs(pos.z() - mParticleNode->getPosition().z()) < 20)
         {
             if (mRipples)
             {
-                constexpr float particleRippleSizeInUnits = 12.f;
-                mRipples->emit(osg::Vec3f(pos.x(), pos.y(), 0.f), particleRippleSizeInUnits);
+                mRipples->emit(osg::Vec3f(pos.x(), pos.y(), 0.f), stamp.mRadius, stamp.mStrength);
             }
             else
             {
@@ -271,6 +311,29 @@ namespace MWRender
     {
         for (int i = 0; i < mParticleSystem->numParticles(); ++i)
             mParticleSystem->destroyParticle(i);
+        if (mSplashes)
+            mSplashes->clear();
+    }
+
+    void RippleSimulation::splashAt(const BodySplash::Burst& burst, const osg::Vec3f& pos)
+    {
+        // As a ring: what was shot off deep under the water makes none.
+        if (!mSplashes || std::abs(pos.z() - getWaterHeight()) >= 20)
+            return;
+        const osg::Vec3f eye
+            = MWBase::Environment::get().getWorld()->getPlayerConstPtr().getRefData().getPosition().asVec3();
+        mSplashes->splash(burst, pos.x(), pos.y(), eye);
+    }
+
+    float RippleSimulation::getWaterHeight() const
+    {
+        return static_cast<float>(mParticleNode->getPosition().z());
+    }
+
+    void RippleSimulation::setWaterShown(bool shown)
+    {
+        if (mSplashes)
+            mSplashes->setWaterShown(shown);
     }
 
 }

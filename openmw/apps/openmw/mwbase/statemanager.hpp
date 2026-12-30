@@ -75,6 +75,11 @@ namespace MWBase
         /** Used for quick save and autosave **/
         virtual void quickSave(std::string = "Quicksave") = 0;
 
+        virtual bool awaySave() = 0;
+        ///< Finding 2790 (web, single player): the tab has been hidden for a while, and the browser may throw it away. Writes
+        /// an "Autosave" where F5 would be allowed, without a picture, a loading screen or a message.
+        /// @return Whether a save was written; false also when next to nothing was played since the last one.
+
         virtual bool rescueSave() = 0;
         ///< Finding 1086 (web, single player): the page is about to reload because the graphics card is gone.
         /// Writes an "Autosave" without drawing anything.

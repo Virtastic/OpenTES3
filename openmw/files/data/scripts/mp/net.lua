@@ -160,10 +160,26 @@ local LATE_HELLO_REDIALS = 2
 local dialedAt = nil -- real time of the last successful mp.connect
 local helloLateBy = nil -- seconds this socket's hello left after its dial, when over the limit
 local lateHelloRedials = 0 -- reset on Joined
+-- OT3-3844: A DIAL THAT HANGS IS NOT WAITED OUT. On a line that is down nothing answers a dial, and what the
+-- browser sends again it sends after 1, 2, 4, 8, 16 s: a line that came back was noticed up to 37 s later. A
+-- second dial BESIDE the first is no help: a browser opens one socket at a time to an address (RFC 6455, 4.1;
+-- tried in Chromium and Firefox) and holds the second back until the first is done with. So the first is hung
+-- up and a new one takes its place. That is safe: it did not open, or its hello was not answered, so neither
+-- token nor ticket was sent and the server took nobody over for it. Once the credential is out (Authing) the
+-- answer is waited for. The wait is 8 s (a far player's worst round trip is 1.4 s, a dial takes four or five)
+-- and grows with every dial that hung, for a line or a server that is only slow; each is up to a quarter
+-- longer by lot, so that everybody dropped by one restart does not dial in step.
+local HUNG_FIRST_SECONDS, HUNG_GROWTH, HUNG_CAP_SECONDS = 8, 1.5, 20
+local HUNG_REDIAL_SECONDS = 2 -- the pause before the next, by lot: the time already waited was the backoff
+local hungDials = 0 -- in a row, reset by a welcome
+local dialWaited, dialLimit = 0, nil -- seconds of ticks on this socket without an answer, and how many it gets
+local closingHung = false -- the next close is ours, of a dial that hung
 -- Every dial goes through here, so the hello's lateness is measured from the right socket.
 local function dial()
     if not mp.connect(targetUrl()) then return false end
     dialedAt = core.getRealTime()
+    dialWaited = 0
+    dialLimit = math.min(HUNG_CAP_SECONDS, HUNG_FIRST_SECONDS * HUNG_GROWTH ^ hungDials) * (1 + math.random() / 4)
     helloLateBy = nil
     socketOpened = false
     return true
@@ -417,6 +433,7 @@ end
 function net.onOpen()
     lastRecvAt = core.getRealTime()
     socketOpened = true
+    dialWaited = 0 -- OT3-3844: the hello gets as long as the dial had
     silence = 0
     -- OT3-619: how long after the dial this hello leaves (see HELLO_LATE_SECONDS).
     local late = dialedAt and (core.getRealTime() - dialedAt) or 0
@@ -445,6 +462,8 @@ function net.onOpen()
         -- OT3-278: this client keeps an outbox (stamps one-shots with `oseq`, replays them).
         -- A sim peer does not: it is on the server's own host and holds no character.
         outbox = (not mp.isSystem()) and 1 or nil,
+        -- Finding 2501: the engine under this page can turn a werewolf back unseen; the server ends no night without it.
+        quietTurn = (not mp.isSystem()) and mp.quietWolfTurn ~= nil or nil,
     })
     setState('HelloSent')
 end
@@ -469,6 +488,8 @@ function net.onClose()
     -- Our own hang-up, one line above in dialNow. Say nothing and schedule nothing: net.start()
     -- is already dialling the new world and will drive the state from here. Consumed on use, so
     -- only THIS close is excused.
+    local hung = closingHung
+    closingHung = false
     if closingForSwitch then
         closingForSwitch = false
         return
@@ -479,6 +500,20 @@ function net.onClose()
     -- before the server said SUPERSEDED on a resume, fetched a fresh ticket and kicked the newer
     -- tab back). Failed is terminal: the close behind it changes nothing.
     if net.state == 'Failed' then return end
+    -- OT3-3844: ours, of a dial that hung. The same credential again (it was never sent), and nothing below: no
+    -- rung of the ladder was tried, and the failures that raise the backoff are the refused dials.
+    if hung then
+        hungDials = hungDials + 1
+        net.lastError, net.lastErrorDetail = nil, nil
+        reconnectTotal = reconnectTotal + 1
+        mp.set('reconnectTotal', string.format('%d', reconnectTotal))
+        mp.set('hungDials', string.format('%d', hungDials))
+        net.nextRetrySeconds = math.random() * HUNG_REDIAL_SECONDS
+        reconnectAt = core.getRealTime() + net.nextRetrySeconds
+        mp.set('nextRetrySeconds', string.format('%.2f', net.nextRetrySeconds))
+        setState('Reconnecting')
+        return
+    end
     -- OT3-278: our own hang-up after a join step threw (net.onJson): redial on the backoff, on
     -- the token the Welcome may already have handed us.
     if redialAfterSetupError then
@@ -754,6 +789,8 @@ dispatch.SessionWelcome = function(msg)
     pcall(function()
         require('openmw.storage').globalSection('mpCombat'):set('hitPrediction', net.flags.hitPrediction == true)
     end)
+    -- OT3-3667: a blade's flash comes by the simulator's word; an older server says none, and our own dice go on showing it.
+    if mp.setStrikesTold then pcall(mp.setStrikesTold, net.flags.flashes == true) end
     -- OT3-88: the server's difficulty is the one combat scales with, on this side and the peer's
     -- (whichever rules the body). The engine prefers it over the local slider from here on.
     if type(net.flags.difficulty) == 'number' then pcall(mp.setDifficulty, net.flags.difficulty) end
@@ -810,6 +847,7 @@ dispatch.SessionWelcome = function(msg)
     -- than inheriting a 30s ceiling from an earlier bad patch. OT3-1034: and say nothing in
     -- chat about it (the page takes its screen down, if it ever put one up).
     lateHelloRedials = 0 -- OT3-619
+    hungDials = 0 -- OT3-3844
     reconnectAttempt = 0
     reconnectAt = nil
     reconnecting = false
@@ -1079,6 +1117,20 @@ function net.tick()
             setState('Connecting')
         else
             scheduleReconnect() -- dial refused outright; back off and try again
+        end
+        return
+    end
+    -- OT3-3844: on the way back only. Before the first join the gateway holds a dial while the world starts, and
+    -- the count of failures there ends in "could not reach the server". In ticks of at most a second, as the
+    -- silence below: a frame that took a minute is no minute of waiting. An open and an answer that arrived
+    -- since the last frame were handled before this. The simulator's dial blocks and never hangs here.
+    if reconnecting and everJoined and not closingHung and not mp.isSystem()
+        and (net.state == 'Connecting' or net.state == 'HelloSent') then
+        dialWaited = dialWaited + math.min(step, LIVENESS_STEP_MAX)
+        if dialLimit and dialWaited > dialLimit then
+            print(string.format('[mp] no answer to this dial for %.0f s (%s) -- hanging it up and dialling again', dialWaited, net.state))
+            closingHung = true
+            mp.disconnect() -- reports a close (netmanager.cpp), which net.onClose turns into the next dial
         end
         return
     end

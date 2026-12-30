@@ -308,7 +308,7 @@ const MATRIX: { path: string; method: string; need: 'viewer' | 'moderator' | 'ow
   { path: '/action', method: 'POST', need: 'moderator', body: { kind: 'broadcast', target: '', detail: 'hi' } },
   { path: '/commands', method: 'GET', need: 'moderator' },
   { path: '/command', method: 'POST', need: 'moderator', body: { line: 'list' } },
-  { path: '/logs', method: 'GET', need: 'moderator' },
+  { path: '/logs', method: 'GET', need: 'owner' }, // OT3-3234: a world's; the front door's: worldlog3234.test.ts
   { path: '/metrics', method: 'GET', need: 'moderator' },
   { path: '/accounts', method: 'GET', need: 'moderator' },
   { path: '/settings/server', method: 'PUT', need: 'owner', body: { name: 'Renamed' } },

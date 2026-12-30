@@ -199,3 +199,52 @@ for (const [who, i, rec, script] of [['of Raven Rock', 63, 'bm_spriggan_co1', 'c
     }
   });
 }
+
+// Finding 2598: each page counts her deaths in her script's own variable. Whoever is away while she rises is told on coming back that it was her script
+// that raised her; else the page takes her for somebody the world forgot, and the count begins anew.
+test('finding 2598 wired: a friend who left after her death and comes back is told that her script raised her, for as long as she stands', async (t) => {
+  const { server, peer, epoch, join } = await rig(t);
+  const a = await join('Avis'), b = await join('Brannoc'), far = await join('Cosades');
+  const me = (w: Who) => server.roster.get(w.id)!;
+  assert.equal(server.social.partyInvite(me(a), me(b).accountKey), 'ok');
+  assert.equal(server.social.partyAccept(me(b), me(a).accountKey), 'ok');
+  for (const w of [a, b]) me(w).lastActivityAt = Date.now();
+  await settle(400);
+  const copyOf = (w: Who): string | undefined => server.world.variantRouteFor(me(w), CELL, SPRIG);
+  const say = (kind: string, args: Record<string, string | number | boolean> = {}, i = 63, script = 'colonyspriggan1'): void =>
+    a.c.sendEvent('ScriptEffect', { ref: R(i), cellKey: CELL, kind, args: { ...args, order: true }, script });
+  say('combat', FIGHT);
+  say('combat', FIGHT, 65, 'colonyspriggan4'); // she outlives the first one, so the deaths stay inside the fight
+  await a.c.waitUntil(() => copyOf(a) !== undefined && copyOf(a) === copyOf(b), 'one private copy for the two of them');
+  await settle(300);
+  let n = 100;
+  const falls = async (): Promise<void> => {
+    const seen = evs(a.c, 'ActorDeath').length;
+    peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: ++n, killedRecordId: 'bm_spriggan_co1', killerPlayerId: a.id, hitters: [a.id, b.id], vphase: copyOf(a)! });
+    await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length > seen, 'she falls');
+    await settle(200);
+  };
+  const rises = async (script: boolean): Promise<void> => {
+    if (script) say('resurrect');
+    await settle(200);
+    peer.sendEvent('ActorRevive', { ref: R(63), cellKey: CELL, epoch, ...(script ? { script: true } : {}), vphase: copyOf(a)! });
+    await settle(300);
+  };
+  /** They leave, `while_` happens, and they are given the cell anew. */
+  const back = async (w: Who, while_: () => Promise<void>): Promise<Body> => {
+    w.c.sendCellChange('30,30', 246_000, 246_000, 0);
+    await settle(300);
+    await while_();
+    const had = evs(w.c, 'WorldCellState').filter((s) => s['cellKey'] === CELL).length;
+    w.c.sendCellChange(CELL, 4096, 4096, 0);
+    await w.c.waitUntil(() => evs(w.c, 'WorldCellState').filter((s) => s['cellKey'] === CELL).length > had, 'the cell state');
+    await settle(200);
+    return evs(w.c, 'WorldCellState').filter((s) => s['cellKey'] === CELL).at(-1)!;
+  };
+  const says = (s: Body): [unknown, boolean] => [s['raised'], ((s['deaths'] as string[] | undefined) ?? []).includes(SPRIG)];
+  await falls();
+  assert.deepEqual(says(await back(b, () => rises(true))), [[SPRIG], false], 'raised by her script while B was away');
+  assert.equal(says(await back(far, () => Promise.resolve()))[0], undefined, 'nothing of it to a stranger, for whom she never died');
+  assert.equal(says(await back(b, falls))[0], undefined, 'she has fallen again: no longer');
+  assert.equal(says(await back(b, () => rises(false)))[0], undefined, 'raised, and not by her script: she begins anew');
+});

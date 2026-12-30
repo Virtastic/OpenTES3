@@ -441,6 +441,12 @@ namespace SceneUtil
     /// particles by itself (OT3-1188); this does it for the flat shapes of the same effects. Same switch.
     void capEffectLight(osg::StateSet* stateset);
 
+    /// OT3-1213, OT3-1262: [Shaders] web flame glow where a display curve runs: flames and spell effects are drawn brighter than
+    /// white. Set once, before the first model is loaded.
+    void setFlameGlow(bool on);
+    /// The number a flame's particles carry (WebClamps::flameGlow). Nothing while it is off.
+    void glowFlame(osg::StateSet* stateset, bool added, float size);
+
     /// OT3-2871: [Shaders] web people cap: the lamps' light on a person or creature rolls off below 1 indoors too, so a held
     /// torch does not burn out its holder. For the node an actor stands on in the world (not a preview's); one uniform is
     /// shared by all. Nothing with the setting off, not even an empty state set: bodies share branches of the draw graph.

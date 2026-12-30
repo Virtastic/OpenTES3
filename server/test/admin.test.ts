@@ -7,6 +7,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join as pathJoin } from 'node:path';
 import { srcMatch, srcNoMatch } from './srcassert';
 import { DatabaseSync } from 'node:sqlite';
 import { startServer, type RunningServer } from '../src/server';
@@ -422,6 +424,11 @@ test('the /status lobby payload', async (t) => {
   await server.api.world.promoteOwner('Lister');
   srcMatch(await slash(c, '/motd fresh news', /MOTD set to/), /MOTD set to/);
   assert.equal((await status(server))['motd'], 'fresh news');
+  // OT3-3243: nothing after it only asks; clear takes the message away, and the dashboard sends that for an empty field.
+  srcMatch(await slash(c, '/motd', /^MOTD: /), /^MOTD: fresh news/);
+  srcMatch(await slash(c, '/motd Clear', /MOTD cleared/), /MOTD cleared/);
+  assert.equal((await status(server))['motd'], '');
+  srcMatch(readFileSync(pathJoin(import.meta.dirname, '..', 'web', 'app.js'), 'utf8'), /runCmd\('motd', \[t \|\| 'clear'\]\)/);
   c.close();
   await c.closed;
 });

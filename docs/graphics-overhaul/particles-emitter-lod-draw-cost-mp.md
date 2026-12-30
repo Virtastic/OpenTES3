@@ -55,6 +55,20 @@ but the peak in a fight with several casters.
 
 ### PE1 (P2, all tiers, CPU): freeze ambient systems while culled
 
+> **Written 24 December 2026 (OT3-1720, branch ot3-january), another way than drafted here; not baked, not played.** A
+> system no camera sees is not frozen but stepped five times a second, each step with all of the time since the last, so
+> nothing has to be refilled when somebody turns round. The rules are `components/nifosg/particlerest.hpp`. What the draft
+> below would have done wrong: a world-space system that was frozen keeps its bound where it was, so a torch carried on
+> while nobody looked would never have been seen again; and the refill left out gravity and the other modifiers.
+> - Seen = the frustum of any camera that draws particles (picture, reflection), 100 units wide of it. It is asked where
+>   the updater stands, in the cull traversal that both renderers share. When nobody asked, the system runs as ever.
+> - A long step gives the new particles ages all through the step and places along the emitter's way, removes first what
+>   dies in it, and draws size and colour as at its end. Gravity takes one long step instead of many short ones.
+> - Not for `meshes/e/` (spells) and blood. Late by at most a fifth of a second in the first picture in which it is
+>   seen; the sort order of smoke is one picture old there.
+> - Computed: 92 % fewer steps for what is behind you at 60 pictures a second, 75 % at 20. What that is in milliseconds only
+>   a run can say: s90 and s2097 (low tier) with and without `&restparticles=0`, in a room with many candles.
+
 **Drafted pass 262 as OT3-1720:** `~/opentes3-work/gfx-diffs-combined/pe1-freeze-offscreen.diff` (a3cb2a73242d, 8 files +102). Split by path at load: a NIF under `meshes/e/` (spell VFX, cast/hit,
 `addEffect`) or with `blood` in its path is never frozen; everything else (lights, statics, creatures) gets
 `setFreezeOnCull(true)` plus a `ParticleSeenCallback` cull callback. The callback marks the system seen for every

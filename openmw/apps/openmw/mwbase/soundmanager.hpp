@@ -58,9 +58,12 @@ namespace MWSound
         NoPlayerLocal = 1 << 3, /* (3D only) Don't play the sound local to the listener even if the
                                  * player is making it. */
         NoScaling = 1 << 4, /* Don't scale audio with simulation time */
+        MayComeLate = 1 << 10, /* (loops) The caller does not keep the returned Sound, so in the browser the
+                                * loop may start when its file is here (OT3-3685). RemoveAtDistance implies it. */
         NoEnvNoScaling = NoEnv | NoScaling,
         LoopNoEnv = Loop | NoEnv,
         LoopNoEnvNoScaling = Loop | NoEnv | NoScaling,
+        LoopMayComeLate = Loop | MayComeLate,
         LoopRemoveAtDistance = Loop | RemoveAtDistance
     };
 
@@ -203,6 +206,10 @@ namespace MWBase
 
         virtual void stopSound3D(const MWWorld::ConstPtr& reference) = 0;
         ///< Stop the given object from playing all sounds.
+
+        virtual void stopBodyLoops(const MWWorld::ConstPtr& reference) = 0;
+        ///< Finding 2783: stop the loops that go with this actor's body (a carried torch, a werewolf's run). A single
+        /// sound rings out, and a script's loop is its script's.
 
         virtual void stopSound(const MWWorld::CellStore* cell) = 0;
         ///< Stop all sounds for the given cell.

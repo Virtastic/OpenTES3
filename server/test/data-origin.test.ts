@@ -151,10 +151,8 @@ test('mwdata-upload: AWS SigV4 test vector, then a dry run sends nothing and an 
   assert.deepEqual(corsDocument(['https://p.example.com/']).CORSRules[0].AllowedOrigins, ['https://p.example.com']);
 });
 
-test('page wiring: the manifest header, a probe with fallback, and a same-origin cache key', () => {
-  const html = join(process.cwd(), '..', 'play', 'index.html');
-  const sfs = join(process.cwd(), '..', 'play', 'streamfs.js');
-  if (!existsSync(html) || !existsSync(sfs)) return; // not part of the server image
+const [html, sfs] = ['index.html', 'streamfs.js'].map((f) => join(process.cwd(), '..', 'play', f)) as [string, string];
+test('page wiring: the manifest header, a probe with fallback, and a same-origin cache key', { skip: existsSync(html) || existsSync(sfs) ? false : 'play/ is not part of the server image' }, () => {
   const h = readFileSync(html, 'utf8');
   srcMatch(h, /x-mwdata-origin/);
   srcMatch(h, /Range: 'bytes=0-0'/);

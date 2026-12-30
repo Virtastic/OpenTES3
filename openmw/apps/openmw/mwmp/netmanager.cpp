@@ -16,6 +16,7 @@
 
 #include "../mwlua/luaevents.hpp"
 #include "inbounddecode.hpp"
+#include "stride.hpp"
 
 namespace MWMP
 {
@@ -72,9 +73,9 @@ namespace MWMP
         constexpr uint8_t sPoseStamped = 0x01;
 
         // Append the shared 20-byte pose payload (PlayerMove/ActorMoveBatch identical layout).
-        // stamp < 0: no sample time.
+        // stamp < 0: no sample time. stride < 0: none (OT3-3165, stride.hpp; it takes the place of animVel).
         void appendPose(std::string& frame, float x, float y, float z, float yaw, float pitch,
-            uint8_t flags, float animVel, int32_t stamp = -1)
+            uint8_t flags, float animVel, int32_t stamp = -1, float stride = -1.f)
         {
             double yawNorm = std::fmod(static_cast<double>(yaw), 2.0 * sPi);
             if (yawNorm < 0)
@@ -82,7 +83,9 @@ namespace MWMP
             const uint16_t yawQ = static_cast<uint16_t>(std::lround(yawNorm / (2.0 * sPi) * 65536.0) & 0xffff);
             const double pitchC = std::clamp(static_cast<double>(pitch), -sPi / 2.0, sPi / 2.0);
             const uint8_t pitchQ = static_cast<uint8_t>(std::lround((pitchC + sPi / 2.0) / sPi * 255.0));
-            const uint8_t velQ = static_cast<uint8_t>(std::clamp(std::lround(animVel * 127.5), 0L, 255L));
+            const bool strides = stamp >= 0 && stride >= 0.f;
+            const uint8_t velQ
+                = strides ? strideByte(stride) : static_cast<uint8_t>(std::clamp(std::lround(animVel * 127.5), 0L, 255L));
             appendF32(frame, x);
             appendF32(frame, y);
             appendF32(frame, z);
@@ -97,7 +100,7 @@ namespace MWMP
                 frame.push_back('\0');
                 return;
             }
-            frame.push_back(static_cast<char>(sPoseStamped));
+            frame.push_back(static_cast<char>(sPoseStamped | (strides ? strideCounter(stride) : 0)));
             appendLE<uint16_t>(frame, static_cast<uint16_t>(stamp & 0xffff));
         }
 
@@ -337,7 +340,7 @@ namespace MWMP
                 break; // u8 count cap; actors.lua broadcastCell chunks a bigger cell into several batches (#271)
             appendLE<uint32_t>(frame, e.mIndex);
             appendLE<int32_t>(frame, e.mContentFile);
-            appendPose(frame, e.mX, e.mY, e.mZ, e.mYaw, e.mPitch, e.mFlags, e.mAnimVel, stamp);
+            appendPose(frame, e.mX, e.mY, e.mZ, e.mYaw, e.mPitch, e.mFlags, e.mAnimVel, stamp, e.mStride);
         }
         mOutbound.push_back({ false, std::move(frame) });
         return true;

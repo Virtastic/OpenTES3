@@ -51,6 +51,25 @@ it on B. On 2026-12-20 a ghost turned that way too, after about 30 blows.
   Whether that damage should be refused is a separate decision.
 - A story NPC that follows A cannot be killed by B while the two are in one party, even if B's own quest
   asks for it: A has to dismiss it first.
+- **The same for a follower whom a line turns on the player** (read in the code, not played; low; **mended for January, below**). Two in one
+  party stand by the same copy of him, the one that follows A. The line's order to fight B goes to that copy and is
+  refused by the rule above, because his side is A's. B gets the quest step, but he does not attack, and B's blows on him
+  are withheld. So with Hlormar, when B keeps Cloudcleaver in the talk about the axe, and with Tul at the farm, if he still
+  counts as following there. Also with Aesliip, Falx Carius and Satyana's first question, but only if A has taken them along
+  first and B then gives the other answer. What helps: A strikes him (the fourth blow turns him) or sends him away. When the player he follows says the
+  line, he turns as in vanilla.
+  Not so where he has been sent wandering first (`AiWander` before `StartCombat`): that ends his walk, whoever of the
+  party says it, and he turns on B. So with Botrir, Satyana when she asks
+  for the amulet, Pemenie, and Hlormar's other lines.
+  (The order in which the two reach the simulator was not traced to the end.)
+  **Mend (OT3-3569):** the server marks the fight as a line's (`turns`: only in a talk, only for a copy, and not for a taunt, or a
+  friend could provoke A's companion and kill him), and the simulator lets
+  his walk with A rest for that fight (`actors.lua` `turnOn`). He is on nobody's side then: he attacks B, and B's blows land as ordinary
+  hits (read in the code, with `storyUnlicensedFork` at its default, on). Five
+  seconds after the fight he walks on with A, as in vanilla, where the walk lies under the fight. Tests, **written, not run**:
+  `server/test/turnedbyline3569.test.ts` and "OT3-3569" in the Lua runner. Needs the server image, simulator scripts
+  included; the page needs no change. Left: a quest's fight that is given again after B was away (1378, 1379) carries no such mark,
+  nor does a line said while no simulator runs, if the page's plain word that he fights came first.
 - **Read in the code, not reproduced:** arrows and bolts of a body with Combat packages can only hit the
   targets of those packages (`projectile.cpp` `isValidTarget`). An avatar kept its packages, so after a
   monster had struck a player, that player's arrows on the peer could pass through anything else.

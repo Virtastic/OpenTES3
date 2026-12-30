@@ -45,7 +45,8 @@ Played for Hircine's last words: `s2235` VERDICT 2320, red without the fix on 65
 
 ## Not covered
 
-An order to somebody (a walk, a mood, a spell) that a script gives on a dead line before a reload. A general cure would keep such reports in the page's store as
+An order to somebody (a walk, a mood, a spell) that a script gives on a dead line before a reload. For a walk see [2266](2266-sent-off-on-a-dead-line.md) (25 December): three
+quests stop by it; the server finds them at the login and, as shipped, only says so. No quest stops by a lost mood or spell: whoever should have attacked stands calm until struck. A general cure would keep such reports in the page's store as
 well; that needs the engine and is not for the week of the release.
 
 ## The release night itself, played (23 December)

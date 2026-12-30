@@ -18,3 +18,10 @@
 - **Proof:** `server/test/gpu-class.test.ts`, "finding 1665": ten chips and ten cards by their live names, each with and without
   WebGPU. It failed on the first chip before. Not run on such a machine.
 - **Left:** Firefox gives a rough name ("Radeon R9 200 Series, or similar") that says nothing about chip or card; such a machine stays on its memory's tier.
+- **More names (OT3-3530, January, page only, not run):** on Linux a chip has often neither "Graphics" nor a number in its name, and
+  `RX Vega 10` and `RX Vega 11` are chips although the cards RX Vega 56 and 64 are not. Now known: those two, `Radeon 780M` and its kin
+  without "Graphics", the Steam Deck, `Intel(R) Xe Graphics`, and every AMD chip by the short name Mesa puts in brackets (`raven`, `phoenix`,
+  `vangogh` ...). The other way round `navi`, `polaris` and `vega10` in the brackets are always a card, also when Mesa has no name for it yet,
+  and so are Intel's `DG2` and `BMG`. Such a chip gets the limits for built-in graphics, not the low quality. Of these names only the shape
+  `(radeonsi raven ACO)` was seen live (a Vega 8, which was known already); the others are written from memory, and the test says which.
+  Look for `gpu=dgpu` beside such a name in the `[tier]` lines after the update.

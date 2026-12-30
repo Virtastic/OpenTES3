@@ -66,6 +66,10 @@ namespace MWMechanics
         void setPositionAdjusted(bool adjusted) { mPositionAdjusted = adjusted; }
         bool getPositionAdjusted() const { return mPositionAdjusted; }
 
+        /// OT3-3714: not drawn here because its master is not (Actors::update), so nothing may bump into it either.
+        void setBodiless(bool bodiless) { mBodiless = bodiless; }
+        bool isBodiless() const { return mBodiless; }
+
         void invalidate()
         {
             mInvalid = true;
@@ -105,6 +109,7 @@ namespace MWMechanics
         bool mIsTurningToPlayer{ false };
         bool mInvalid{ false };
         bool mPositionAdjusted;
+        bool mBodiless{ false };
         bool mSimAsleep{ false };
         float mSimSleepDt{ 0.f };
         Gesture mGesture;

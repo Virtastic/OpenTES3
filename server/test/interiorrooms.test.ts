@@ -57,7 +57,8 @@ test('two physics bodies meet only in the same room, before any phase rule', { s
   assert.ok(untagged > 0 && room < untagged, 'the room test comes before the untagged fast path');
   // Every filter that asked about phases now asks about rooms too.
   srcMatch(block(f, 'inline bool bodiesCollide('), /phasesCollide\(me, other\)/, 'bodiesCollide goes through phasesCollide');
-  srcMatch(src('actorconvexcallback.hpp'), /bodiesCollide\(mMe, proxy\)/, 'actor sweeps (movement, step, findGround)');
+  srcMatch(src('actorconvexcallback.hpp'), /needsCollision\(proxy\) && meets\(proxy\);/);
+  srcMatch(src('actorconvexcallback.cpp'), /return bodiesCollide\(mMe, proxy\);/, 'actor sweeps (movement, step, findGround)');
   srcMatch(src('projectileconvexcallback.hpp'), /phasesCollide\(mCaster, proxy\)/, 'projectiles fly in their caster\'s room');
   const ms = src('movementsolver.cpp');
   srcMatch(block(ms, 'class ContactCollectionCallback'), /bodiesCollide\(mMe, proxy\)/, 'the unstuck contact test: another room\'s overlap does not push us out');
@@ -81,7 +82,7 @@ test('the room is cached on the body: its cell at add time, its new cell on a cr
   srcMatch(p, /obj->setRoom\(roomOfCell\(ptr\.getCell\(\)\)\);/, 'addObject: statics, doors, activators');
   srcMatch(p, /actor->setRoom\(roomOfCell\(ptr\.getCell\(\)\)\);/, 'addActor');
   const up = block(p, 'void PhysicsSystem::updatePtr(');
-  assert.equal((up.match(/setRoom\(roomOfCell\(updated\.getCell\(\)\)\)/g) ?? []).length, 2, 'updatePtr re-rooms an object and an actor carried into another active cell (and the player on changePlayerCell)');
+  assert.equal((up.match(/changeRoom\(\*found(?:Object|Actor)->second, roomOfCell\(updated\.getCell\(\)\)\)/g) ?? []).length, 2, 'updatePtr re-rooms an object and an actor carried into another active cell (and the player on changePlayerCell)');
 });
 
 // ---- the evidence, on the retail data (play/mwdata or OMW_MWDATA; skipped without either)
@@ -178,7 +179,9 @@ test('OT3-875: AI target picking, detection, hearing and crime witnesses stay in
 test('OT3-875: line of sight, the AI\'s rays and the door push test meet only the caster\'s room', { skip: skipEngine }, () => {
   const los = block(src('mtphysics.cpp'), 'bool PhysicsTaskScheduler::hasLineOfSight(');
   srcMatch(los, /if \(!sameRoom\(actor1->getCollisionObject\(\), actor2->getCollisionObject\(\)\)\)\s*return false;/);
-  srcMatch(los, /RoomRayResultCallback resultCallback\(actor1->getCollisionObject\(\), pos1, pos2\);/);
+  // OT3-2212: sight stops at the first wall, in a class of its own; it keeps to the room as the other does.
+  srcMatch(los, /RoomRayBlockedCallback resultCallback\(actor1->getCollisionObject\(\)\);/);
+  srcMatch(block(src('phasefilter.hpp'), 'class RoomRayBlockedCallback'), /RayResultCallback::needsCollision\(proxy\)\s*&& sameRoom\(mMe, static_cast<const btCollisionObject\*>\(proxy->m_clientObject\)\)/);
   assert.ok(!/btCollisionWorld::ClosestRayResultCallback resultCallback/.test(los), 'no unfiltered sight ray left');
   // PhysicsSystem::castRay keeps a ray in the room of the first body it ignores (the caster).
   const cr = block(src('physicssystem.cpp'), 'RayCastingResult PhysicsSystem::castRay(');

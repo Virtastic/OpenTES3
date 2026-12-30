@@ -32,7 +32,7 @@ test('SW2: TIER shadowPcf 1/4/4 and the ?shadowpcf switch', page, () => {
 test('SW2: cascade-0 branch is a uniform (no define), both shader trees, WGSL frame block', engine, () => {
   for (const dir of ['openmw/files/shaders', 'fsroot/resources/shaders']) {
     const p = join(root, dir, 'compatibility', 'shadows_fragment.glsl');
-    if (!existsSync(p)) continue;
+    if (!existsSync(join(root, dir.split('/')[0]!))) continue; // that whole tree is not here; a file gone from it is a failure
     const s = readFileSync(p, 'utf8');
     assert.match(s, /uniform float shadowPcfTaps;/, dir);
     assert.match(s, /if \(shadowPcfTaps > 3\.5\)/, dir);

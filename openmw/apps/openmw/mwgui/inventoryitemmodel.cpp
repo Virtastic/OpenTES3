@@ -111,6 +111,9 @@ namespace MWGui
 
         mItems.clear();
 
+        if (mActor.getClass().isActor() && mActor.getClass().getCreatureStats(mActor).isBodyNotOurs()) // OT3-2641
+            return;
+
         for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)
         {
             MWWorld::Ptr item = *it;

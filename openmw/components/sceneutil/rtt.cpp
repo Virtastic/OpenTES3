@@ -1,4 +1,5 @@
 #include "rtt.hpp"
+#include "rendertargets.hpp"
 #include "util.hpp"
 
 #include <osg/Texture2D>
@@ -75,6 +76,9 @@ namespace SceneUtil
     {
         auto frameNumber = cv->getFrameStamp()->getFrameNumber();
         auto* vdd = getViewDependentData(cv);
+        // OT3-3577: not noted as done, so that a second view in this frame that does need it still gets it.
+        if (frameNumber > vdd->mFrameNumber && !isNeeded(frameNumber))
+            return;
         if (frameNumber > vdd->mFrameNumber)
         {
             apply(vdd->mCamera);
@@ -238,6 +242,7 @@ namespace SceneUtil
                 "screenRes", osg::Vec2f(static_cast<float>(mTextureWidth), static_cast<float>(mTextureHeight))));
 
             setDefaults(camera);
+            makeTargetsBeforeDraw(*camera); // OT3-3289: the water's, the sky's, the map's and the doll's
 
             if (camera->getBufferAttachmentMap().count(osg::Camera::COLOR_BUFFER))
                 vdd->mColorTexture = camera->getBufferAttachmentMap()[osg::Camera::COLOR_BUFFER]._texture;

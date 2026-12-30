@@ -28,7 +28,7 @@ async function pressUntil(ctx, a, key, cond, what) {
 }
 
 export default async function run(ctx) {
-  const a = await ctx.launchClient('bot-ov');
+  const a = await ctx.launchClient('bot-ov', '', { keepTour: true });
 
   // The loading screen deliberately OUTLIVES state === "Joined": it stays up through the
   // position-restore gate so a player never sees the default spawn before being put back

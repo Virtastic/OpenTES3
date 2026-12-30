@@ -135,3 +135,11 @@ test('the moons have the size of the original Morrowind.ini', opts, () => {
     assert.deepEqual([fb.get('Moons_Masser_Size'), fb.get('Moons_Secunda_Size')], ['94', '40'], cfg);
   }
 });
+
+test("OT3-2665: a werewolf's wide view has its value, and who asks for the view while it stands gets it", opts, () => {
+  assert.equal(fallbacks(readFileSync(join(ROOT, 'fsroot/openmw.cfg'), 'utf8')).get('General_Werewolf_FOV'), '84');
+  const cpp = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), 'utf8');
+  assert.ok(cpp.includes('return mFieldOfViewOverridden ? mFieldOfViewOverride : mFieldOfView;'), 'not the flag, which is 1');
+  const reach = /float RenderingManager::getTerrainViewDistance\([\s\S]*?\n    \}/.exec(cpp)![0];
+  assert.ok(reach.includes('std::min(mFieldOfView, 140.f)'), 'the change does not make the land anew');
+});

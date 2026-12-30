@@ -29,7 +29,7 @@ function body(src: string, signature: string): string {
 test('finding 1772: on a WebGPU page makeTargets returns before it touches a texture', opts, () => {
   const make = body(readFileSync(join(ENGINE, 'mwrender', 'postprocessor.cpp'), 'utf8'), 'void PostProcessor::makeTargets(');
   srcMatch(make, /^\{\s*#ifdef OMW_WEBGPU\s*if \(WebGpu::ownsPicture\(\)\)\s*return;\s*#endif/, 'the guard is the first thing it does');
-  srcMatch(make, /!texture->getTextureObject\(state\.getContextID\(\)\)\)\s*state\.applyTextureAttribute\(0, texture\);/, 'only what is missing, through State');
+  srcMatch(make, /!texture->getTextureObject\(state\.getContextID\(\)\)\)\s*\{[^}]*state\.applyTextureAttribute\(0, texture\);\s*\}/, 'only what is missing, through State');
   const owns = body(readFileSync(BRIDGE, 'utf8'), 'bool ownsPicture()');
   srcMatch(owns, /ran = ran \|\| Scene::instance\(\)\.ready\(\);\s*return ran \|\| omw::wg::deviceStarting\(\);/, 'coming up, running, and lost after it ran');
 });

@@ -160,11 +160,13 @@ async function staleAfterReport(server: RunningServer, peer: TestClient, a: Test
   p.lastInputAt = Date.now() - 6_000;
 }
 
-/** A declares; the record's states once it has landed (the AvatarState it forwards to the peer). */
+/** A declares; the record's states once the server has read it (the simulator hears of it only when its body has something else: finding 2030). */
 async function declare(server: RunningServer, peer: TestClient, a: TestClient, charId: string, items: { id: string; n: number }[], itemStates: States): Promise<States> {
   peer.inbox.events.length = 0;
   a.sendEvent('PlayerInventory', { items, itemStates });
-  await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);
+  const read = new Promise((r) => a.ws.once('pong', r)); // the line is in order
+  a.ws.ping();
+  await read;
   return structuredClone(server.playerStore.getCached(charId)?.itemStates ?? {});
 }
 

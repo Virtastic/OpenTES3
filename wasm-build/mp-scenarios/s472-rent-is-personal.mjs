@@ -17,7 +17,12 @@
 //      engine, and B holds none (before, the script's unlock reached the shared lock row and the
 //      room opened for everyone). Needs phase tables from a scanner with the OT3-514 rule (the
 //      peer image's); without the door in phase-refs.json that part is skipped with a WARN.
+//      1b. (finding 1568, OT3-3300) B pays beside A, in A's party, where the door stands open already: B then holds the lock{0} fact on it, too, and keeps it when the party is over. Before: only the
+//      unlocking of a locked door was told, so B had paid and held nothing, and the room was shut to B with A's day. The mend is on ot3-jan-items: until it is in this tree B rents alone, as
+//      before, and the run says so with a SKIP line (_parts.mjs); S472_ONLY=1568 plays it all the same.
 //   2. A rests 24 h (personal). A's calendar day moves on; B's does not.
+//      2b. (finding 2788) A signs out and in again in the inn: a login is no visit, as a loaded save is none. The room stands open for A, and the rental ends in step 3, when A comes in.
+//      Before: the publican's script heard of an arrival and locked the room, with whoever had signed out in it inside.
 //   3. A leaves and comes back (the script waits for CellChanged): A's Rent_Balmora_Eight is 0.
 //      B leaves and comes back too: B's is still 1 (unless the SHARED day turned meanwhile: then
 //      B's rental ended by the shared clock, which is correct, and the scenario says so and skips
@@ -42,10 +47,15 @@
 // with OwnScripts ([sharing] ownLocalScripts = ["pub_*"]). RETAIL DATA + managed peer + an engine
 // baked with TEST_HOOKS=1. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, factsOf, ownerToken, resolveRef, scriptClassesEnv, srvEvents } from './_phase.mjs';
-import { STEP, countOf, countUntil, give, globalOf } from './_journey.mjs';
+import { BOOT, RETAIL, factsOf, ownerToken, partyUp, resolveRef, scriptClassesEnv, srvEvents } from './_phase.mjs';
+import { STEP, countOf, countUntil, give, globalOf, relogFresh } from './_journey.mjs';
 import { changeCellAndBack, choose, goodbye, pickTopic, talkTo, teachTopic, topicsOf } from './_dialogue.mjs';
 
+import { inTree, leftOut } from './_parts.mjs';
+
+export const NEEDS = { 1568: ['openmw/apps/openmw/mwscript/miscextensions.cpp', 'MWMP::scriptUnlockIsNews('] };
+export const { ORDER, EXTRA } = inTree([1568], NEEDS);
+const LOGIN = { 2788: ['openmw/apps/openmw/mwworld/scene.cpp', 'mLoginArrival.arrived()'] };
 export const managedPeer = true;
 // OT3-631: the server reads the same tables the door is resolved from. Without them (sweeps set
 // no HARNESS_PHASE_TABLES before OT3-535 decision 12, and the test peer image bakes none) the door was not phase-relevant,
@@ -105,8 +115,10 @@ async function rent(ctx, c, side) {
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('-3,-2')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+  const together = ORDER.length > 0 || process.env.S472_ONLY === '1568';
+  if (!together) leftOut(ctx, EXTRA, NEEDS);
   const boot = { ...BOOT, startCell: INN };
-  const a = await ctx.launchClient('rent-a', '', boot);
+  let a = await ctx.launchClient('rent-a', '', boot);
   const b = await ctx.launchClient('rent-b', '', boot);
   for (const c of [a, b]) {
     await c.waitFor('window.omw.state.journalSynced === "true"', STEP, `${c.name}: journal synced`);
@@ -134,9 +146,22 @@ export default async function run(ctx) {
       "a second character was credited with A's room");
     ctx.log(`ok: ${DOOR} is unlocked for A only (B cannot open A's room)`);
   }
+  if (together && door) {
+    await partyUp(ctx, a, [[b, 'rent-b']]);
+    await ctx.sleep(8_000); // A's world, with the open door, is there
+  }
   await rent(ctx, b, Math.PI);
   await rentWaits(ctx, a, 1, 'A rented');
   await rentWaits(ctx, b, 1, 'B rented');
+  if (together && door) {
+    const paid = (f) => f?.t === 'lock' && f.level === 0;
+    await doorFactWaits(ctx, token, nameB, door.key, paid, `B paid beside A and holds no lock{0} on ${DOOR} (finding 1568)`);
+    await b.cmd('social:PartyLeave:');
+    await b.waitFor(`(JSON.parse(window.omw.state.party||'{}').members||[]).length < 2`, STEP, "B has left A's party");
+    await ctx.sleep(6_000);
+    assert.ok(paid(doorFact(await factsOf(ctx, token, nameB), door.key)), "B's room was lost with the party (finding 1568)");
+    ctx.log("ok: B's payment beside A opened B's own room");
+  }
   ctx.log('ok: A and B each rented a bed at the Eight Plates');
 
   // --- 2. A rests a day.
@@ -149,6 +174,16 @@ export default async function run(ctx) {
   assert.ok(b1.abs - b0.abs < 2, `B's clock moved ${(b1.abs - b0.abs).toFixed(2)} h on A's rest`);
   assert.notEqual(`${a1.month}/${a1.day}`, `${a0.month}/${a0.day}`, "A's calendar day did not turn on a whole day of rest");
   ctx.log(`ok: A's day ${a0.month}/${a0.day} -> ${a1.month}/${a1.day}; B's stays ${b1.month}/${b1.day}`);
+
+  // --- 2b. a login is no visit (finding 2788).
+  if (inTree([2788], LOGIN).ORDER.length > 0) {
+    a = await relogFresh(ctx, a, 'rent-a', boot);
+    await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(PUBLICAN)}]`, 180_000, `${a.name} is back beside ${PUBLICAN}`);
+    await ctx.sleep(5_000); // her script has run, and what it did is filed
+    assert.equal(await rentOf(a), 1, "A's rental ended at a login: the room was locked behind whoever signed out in it (finding 2788)");
+    if (door) await doorFactWaits(ctx, token, nameA, door.key, (f) => f?.t === 'lock' && f.level === 0, "A's room was locked at a login (finding 2788)");
+    ctx.log("ok: A signed in again after the night: the room still stands open");
+  } else leftOut(ctx, [2788], LOGIN);
 
   // --- 3. the script ends A's rental on the next cell change, and only A's.
   await changeCellAndBack(ctx, a);

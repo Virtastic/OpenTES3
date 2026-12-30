@@ -5,7 +5,7 @@
 OT3-2510 (classes), OT3-2511 (generator), OT3-2512 (gloss on high), OT3-2580 (`?relief=old` and the pictures). Looked at with a host tool that runs
 the engine's own `normalgen.cpp` and `materials.cpp` over the 4,783 retail textures and draws colour, normal, relit and relief only. **Not seen in the
 game yet**: it needs an engine rebake. No shader changed, so there are no new WebGPU keys (nif-scan: the same 24 mesh materials; ground uses the keys of dirt).
-A thread of its own for the maps (OT3-2513) and maps kept between visits (OT3-2514) are written and wait until after Christmas (branch `ot3-fan-b6-relief`).
+The maps have a thread of their own (OT3-2513, January session, not run in a browser yet): a frame pays for the copy of the texture and of the result only.
 
 ## 1. What was wrong
 
@@ -23,8 +23,12 @@ a texture where that shows belongs in class `none`, or its own class with `norma
 ## 2. Cost
 
 - Two maps of a 256 x 256 texture on high: 262 KB, was 524 (gloss at half the size), so 96 MB hold about 366 of them, not 183.
-- Time a map on the main thread (73 retail textures of 256 x 256, best of 9, processor time, host without vector code): mid 2.8 ms, was 3.3; high 10.8 ms, was 13.7.
-  As before one map a frame at most, then a rest. WebAssembly is slower than the host; the ratio is what counts.
+- Time a map (on the main thread until OT3-2513; 73 retail textures of 256 x 256, best of 9, processor time, host without vector code): mid 2.8 ms, was 3.3; high 10.8 ms, was 13.7.
+  WebAssembly is slower than the host; the ratio is what counts.
+
+- Between visits (OT3-2514, January session, not run in a browser yet): at most 24 MB on mid, 48 on high, in the origin's private file system. Read before the
+  engine starts (the start waits 1.5 s at most). A tenth of the storage (128 MB at most) is left alone, and a save that does not fit empties this store
+  first and waits 3 s for that at most. Another material table, generator, set of textures or order of texture mods makes the kept maps void. `?keepmaps=0` switches it off.
 
 ## 3. Pictures: before and after
 

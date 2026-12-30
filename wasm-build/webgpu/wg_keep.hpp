@@ -336,7 +336,8 @@ namespace omw::wg::keep
     // drawn; `scene` its index in the scene's record (OmwWgpu::KeptDraw::sources). `entry`/`location`:
     // the program's last-applied list node for it (the bridge's), so a kept draw leaves the program's
     // applied values as the full path would (replayApplies). `projection`: answered remapped (OpenMW's
-    // projectionMatrix): a change refuses (the full path remaps it).
+    // projectionMatrix): a change of a record's own refuses (the full path remaps it); a shared block's
+    // (Shared) is listed as moved like any other, and the caller remaps it once for every sharer.
     struct Source
     {
         std::string name;
@@ -424,8 +425,10 @@ namespace omw::wg::keep
     // Brings `s` to chain `c`'s levels: as check() does a record's, each level whose StateSet or uniform
     // objects are others is read again by name, each level whose modified counts moved is read. `changed`
     // lists the sources that moved (their uniform and version updated: the caller repacks them), `refound`
-    // the levels read again by name. False (and `s` no longer valid) when a source is gone, a remapped one
-    // (projection) moved or the chain is shallower: every record sharing it then refuses.
+    // the levels read again by name. False (and `s` no longer valid) when a source is gone or the chain is
+    // shallower: every record sharing it then refuses. OT3-3491: a remapped one (Source::projection) is
+    // listed too, for the caller to answer remapped: refusing threw away every kept draw of the camera at each
+    // new far plane or field of view.
     template <class Ops>
     bool sync(Shared& s, const Chain& c, Ops& ops, std::uint64_t& refound)
     {
@@ -459,11 +462,6 @@ namespace omw::wg::keep
                 const std::uint32_t version = ops.versionOf(u);
                 if (u != src.uniform || version != src.version)
                 {
-                    if (src.projection)
-                    {
-                        s.valid = false;
-                        return false;
-                    }
                     s.changed.push_back(i);
                     s.found[i] = Shared::Found{ u, version };
                 }

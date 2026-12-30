@@ -37,7 +37,12 @@ diffuse 1, blending `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` (flags 0xED), lit. Two plan
 - **Lit like a wall.** With emissive 0.3 and diffuse 1, the side facing the sun is the bright one. At noon the two sides
   of the same sheet differ by the sun term (`N.L`), and at night the sheet is emissive 0.3 x texture plus the night
   ambient: a dim grey-blue, with the blue look coming from the placed lights.
-- **Past the active grid it freezes.** `ObjectPaging` pages `REC_ACTI` into the distant chunks (`typeFilter`, far = true,
+- **Corrected 2026-12-24 (OT3-1402, read, no picture yet): the sheets do move past the active grid.** The next point is
+  wrong about the scroll. Their meshes start by themselves (`NiBSAnimationNode`, flags 0x2a, auto-play), so
+  `nifloader.cpp` hangs the `NiUVController` on the node as a **cull** callback with the frame's own time, and
+  `CopyOp::handleCallbacks` puts cull callbacks back on every copy, near or far; only update callbacks are lost. The same
+  holds for the Tribunal and Bloodmoon `active_*_forcefield` and the Vivec falls. The sparkle (particles) is still lost.
+- **(Superseded for the scroll, see above.) Past the active grid it freezes.** `ObjectPaging` pages `REC_ACTI` into the distant chunks (`typeFilter`, far = true,
   `apps/openmw/mwrender/objectpaging.cpp:60-80`), and its `CopyOp` returns `nullptr` for every callback
   (`objectpaging.cpp:359`) and for every particle system (`:208-211`, `:338`). So beyond the active grid (mid and high
   tiers, out to 12,288 and 16,384 units) the sheets stand still: no scroll, no wobble, no sparkle. Seen from Ghostgate,

@@ -120,14 +120,14 @@ test('OT3-1178: the shadow look-up moves toward the lamp only in a room lit by l
   srcMatch(read('wasm-build', 'webgpu', 'wgsl-prep.mjs'), /\['shadowLampBias', 'float'\],\n {2}\],/);
 });
 
-test('OT3-1672: indoor shadows stay on every tier until the maintainer\'s yes; ?indoorshadow=0|1 decides for one boot', page, () => {
+test('OT3-1672: no shadows indoors on low, as they were on medium and high; ?indoorshadow=0|1 decides for one boot', page, () => {
   const key = 'Shadows/enable indoor shadows';
   for (const tier of ['low', 'mid', 'high']) {
-    assert.equal(pageSettings(`?tier=${tier}`).get(key), undefined, `${tier}: the engine's own default stands`);
+    assert.equal(pageSettings(`?tier=${tier}`).get(key), tier === 'low' ? 'false' : undefined, tier);
     assert.equal(pageSettings(`?tier=${tier}&indoorshadow=1`).get(key), undefined, `${tier} ?indoorshadow=1`);
     assert.equal(pageSettings(`?x=1&indoorshadow=0&tier=${tier}`).get(key), 'false', `${tier} ?indoorshadow=0`);
   }
-  assert.equal(pageSettings('?indoorshadow=01').get(key), undefined);
+  assert.deepEqual(['low', 'mid'].map((t) => pageSettings(`?tier=${t}&indoorshadow=01`).get(key)), ['false', undefined], 'not a value of the switch: the tier decides');
 });
 
 test('OT3-1672: the engine default the page leaves alone: indoor shadows on', engine, () => {

@@ -104,8 +104,10 @@ namespace MWRender
     class FogManager;
     class SkyManager;
     class NpcAnimation;
+    class OwnShadow;
     class Pathgrid;
     class Camera;
+    class RainCover;
     class Water;
     class TerrainStorage;
     class LandManager;
@@ -149,25 +151,36 @@ namespace MWRender
         void skySetMoonColour(bool red);
 
         const osg::Vec4f& getSunLightPosition() const { return mSunLight->getPosition(); }
-        void setSunDirection(const osg::Vec3f& direction);
+        /// \param lowNight OT3-3778: 0, or up to 1 at night: the light, not the disc, stands as high as the original's (NightLight::unseenHeight).
+        void setSunDirection(const osg::Vec3f& direction, float lowNight = 0.f);
         void setSunColour(const osg::Vec4f& diffuse, const osg::Vec4f& specular, float sunVis);
         void setWaterDaylight(float share) { mWaterDaylight = share; } ///< Finding 2076: 0 by night, 1 by day
         // OT3-1187: the weather's interpolated Glare_View, for the sunless-weather shadow skip
         void setSunDirectness(float directness);
+        /// OT3-1209: [Shaders] web sky curve: the weather's sky colour and the glow of the sun (skycurve.hpp). After
+        /// setSunColour and setMoonLight, every frame outdoors.
+        void setSkyCurve(const osg::Vec4f& sky, float glareView, float daylight);
+        /// OT3-3619: what open ground gets of the sun's colour from the sky at this hour (NightLight::skyOfHour with [Shaders] web low
+        /// sky, else sSkyShare). Before setMoonLight and setSunDirectness, which turn the light down by it; rooms ask neither.
+        void setSkyShare(float sky) { mSkyShare = sky; }
         /// OT3-1142: after setSunDirection and setSunColour, at night: the light stands at `toMoon` (unit length), and
-        /// highlights and the sea's glint are as strong as `directness` (0..1); `glare` is the weather's share of direct
+        /// `directness` (0..1) of its light is a beam, as setSunDirectness is told next; highlights and the sea's glint are as strong
+        /// as `shine`, which is the same number or more (OT3-3617); `glare` is the weather's share of direct
         /// light. Open ground is never darker than under the unseen sun (NightLight::keepGround). The sky and the effects keep the unseen sun.
-        void setMoonLight(const osg::Vec3f& toMoon, float directness, float glare);
+        void setMoonLight(const osg::Vec3f& toMoon, const osg::Vec3f& besidePath, float directness, float shine, float glare);
         void setNight(bool isNight);
 
         void configureAmbient(const MWWorld::Cell& cell);
         void configureFog(const MWWorld::Cell& cell);
         void configureAerialHaze(float fogDepthRatio, float height); // OT3-1186
+        void setOriginalFog(float weatherShare, float depth); // OT3-3696, before configureFog
         void configureFog(
-            float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& colour);
+            float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& colour, float hazeHeight);
 #ifdef __EMSCRIPTEN__
         // OT3-1269: the scene root's webDayCap uniform (0 interiors, WebClamps::dayCapLevel outdoors).
         void setWebDayCap(float level);
+        // OT3-2884: how much shape the ambient light has: 0 in rooms, [Shaders] web shade shape under the weather.
+        void setShadeShape(float strength);
 #endif
 
         void addCell(const MWWorld::CellStore* store);
@@ -237,7 +250,9 @@ namespace MWRender
 
         void addWaterRippleEmitter(const MWWorld::Ptr& ptr);
         void removeWaterRippleEmitter(const MWWorld::Ptr& ptr);
+        void addWaterfall(const MWWorld::Ptr& ptr, std::string_view model); // OT3-1257: only if it is one
         void emitWaterRipple(const osg::Vec3f& pos);
+        void boltMoved(const osg::Vec3f& before, const osg::Vec3f& after); // OT3-1207
 
         void updatePlayerPtr(const MWWorld::Ptr& ptr);
 
@@ -382,6 +397,8 @@ namespace MWRender
         std::unique_ptr<SceneUtil::ShadowManager> mShadowManager;
         osg::ref_ptr<PostProcessor> mPostProcessor;
         osg::ref_ptr<NpcAnimation> mPlayerAnimation;
+        osg::ref_ptr<OwnShadow> mOwnShadow; // OT3-1211: in first person, with [Shadows] web own shadow
+        void updateOwnShadow(float dt);
 
         // OT3-1178: indoors, people's shadows fall away from the lamps near the player (lampaim.hpp).
         void updateLampShadows(float dt);
@@ -396,10 +413,16 @@ namespace MWRender
         osg::ref_ptr<SceneUtil::PerViewUniformStateUpdater> mPerViewUniformStateUpdater;
 
         osg::Vec4f mAmbientColor;
+        float mShadeShape = 0.f; ///< OT3-2884
+        float mSunVis = 0.f; ///< OT3-1205: as the effects have it (omw.sunVis)
+        float mSkyCurve = 0.f; ///< OT3-1209: 0 = off, and in rooms
+        float mSkyShare = 0.75f; ///< OT3-3619: MWWorld::NightLight::sSkyShare
         osg::Vec3f mRoomFill; ///< OT3-2791: the part of a dark room's lifted ambient the directional light took over
         float mPbrWetness = 0.f; ///< OT3-1216: the world's wetness ramp (0 dry .. 1 soaked)
         float mPbrLastRain = 0.f; ///< the rain of the frame before, 0 indoors
         bool mPbrWasExposed = false; ///< the frame before was outdoors
+        std::unique_ptr<RainCover> mRainCover; ///< OT3-1238: the roofs that keep the rain off; null unless ?dryroof=1
+        osg::Vec3f mRainCoverPlace; ///< where the camera was when they were last looked at
         float mNightEyeFactor;
 
         float mNearClip;

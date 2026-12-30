@@ -142,7 +142,7 @@ function scripts(file: string): string[] {
   return out;
 }
 
-test('finding 932: whom a script places', opts, () => {
+test('finding 932: whom a script places', opts, (t) => {
   const main = `${HEAD}
 #include "scriptplaces.hpp"
 #include <iostream>
@@ -156,7 +156,7 @@ int main()
     'PlaceItemCell bear "Some Cell" 0 0 0 0\nPLACEATPC "bear" 1 1 1', 'set placeatpcdone to 1', 'player->placeatpc'].join('\x01'));
   assert.equal(got.replace(/\n/g, ' ').trim(), 'dremora lord - scamp ash ghoul - - bear - - -');
   const esms = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(DATA, f));
-  if (!esms.every(existsSync)) return;
+  if (!esms.every(existsSync)) { t.skip('the scripts of the retail masters were not read: no retail data'); return; }
   const texts = esms.flatMap(scripts);
   const names = new Set(run(main, texts.join('\x01')).split('\n'));
   for (const who of ['dremora_lord', 'ranes ienith', 'royal guard_karrod', 'skaal_tracker']) assert.ok(names.has(who), who);

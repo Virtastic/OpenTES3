@@ -33,9 +33,9 @@ function page(w: GroupWorld, f: Friend) {
 }
 
 test('OT3-2809: ten raiders, two at a time, two friends: both count exactly ten, however it falls', async (t) => {
-  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] as const;
-  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] = [1500, 200, 100, 0];
-  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] = was; });
+  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] as const;
+  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] = [1500, 200, 200, 100, 0];
+  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] = was; });
   const w = await groupWorld(t, { sharing: { scriptClasses: true } }, REFS, TABLES);
   let seed = 13;
   const dice = (n: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };

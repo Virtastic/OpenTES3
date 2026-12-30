@@ -27,7 +27,10 @@ float coveragePreservingAlphaScale(sampler2D diffuseMap, vec2 uv)
         #else
             textureSize = vec2(256.0);
         #endif
-            return 1.0 + mipmapLevel(uv * textureSize) * 0.25;
+            // OT3-3153: 0.25 (as OpenMW has it, and as ot3-january keeps it) makes far leaves, moss and ferns thicker than the
+            // original's: its plant textures do not thin out in their mips. Chains, hair and dead branches do: 0 would take a third
+            // of them away. Never without OT3-3219 (web calm leaves): alone it makes far leaves flicker more.
+            return 1.0 + mipmapLevel(uv * textureSize) * 0.1;
     #else
         return 1.0;
     #endif

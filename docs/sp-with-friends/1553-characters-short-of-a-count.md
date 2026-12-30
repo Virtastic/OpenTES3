@@ -24,8 +24,9 @@
   the player comes back to the place, that body stands up, falls and is hidden again, on their page only, and the script itself counts it and writes the stage, with
   all that belongs to it (Tharsten Heart-Fang goes, the guard falls).
 - The ten atronachs are known by where they stand (Aesliip's caverns): the data scan does not list them among the quests' own refs. Found in review; the first version never acted on them.
-- **Not repaired:** `krishcount` (a werewolf's side of the castle; Krish counts only at one stage, which the record does not show), the vampires of the clan war (they come back
-  after 72 hours and can be killed again), 1552's list "not a count". Staff: `/quest set <player> BM_FrostGiant2 70`.
+- **`krishcount`** (a werewolf's side of the castle) was not repaired here; finding [2742](2742-krish-died-before-dulk-spoke.md) does it.
+- **Not repaired:** the vampires of the clan war (they come back
+  after 72 hours and can be killed again), 1552's list "not a count". Staff, for `krishcount`: `/quest set <player> BM_FrostGiant2 70 live`.
 - **Proof:** `server/test/lostscript1550.test.ts` (the rules; on the retail files: who carries which script, how many are placed, who writes the stage) and
   `server/test/deathscene1430.test.ts` (the owed death goes out once). Not played.
 - **Needs:** server rebuild only. In the live build 8093645c: yes.

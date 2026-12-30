@@ -14,6 +14,7 @@
 // records its view distance and the sky the engine drew, and a pair taken at two distances (or
 // under two skies) is "not the same picture": a failure of the pass that pairs them
 // (webgpu-accept-sky.mjs acceptPairVerdict), never a renderer difference on the sheet.
+// OT3-1193: a shot taken `still` (rain, lightning, waves and rings held) is judged by its ssim (stillPairVerdict).
 // The pure half is wasm-build/webgpu-accept-sky.mjs (server/test/webgpu-accept-sky.test.ts).
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -23,11 +24,12 @@ import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../i
 import { frameSummary, wgpuPerfLine } from '../renderer-ab.mjs';
 import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
 import { GPU_COUNTERS_RE, dropVerdict, gpuFaults, isScene } from '../webgpu-walk.mjs';
-import { SKY_ARRIVE_S, acceptPairVerdict, acceptSheet, isWebgpuBake, pairPasses, sampleExpr, skyArrived, skyOf, speedSummary } from '../webgpu-accept-sky.mjs';
+import { SKY_ARRIVE_S, acceptPairVerdict, acceptSheet, isWebgpuBake, pairPasses, sampleExpr, skyArrived, skyOf, speedSummary, stillPairVerdict } from '../webgpu-accept-sky.mjs';
 import { pinViewDistance, poseNow, settleScene, viewDistNow } from './_fixedpose.mjs';
 import { captureFrameProfile, loadSymbols, phaseSummary, profileReport, profileWanted, splitLine } from '../frame-profile.mjs';
 import { cpuLine } from '../gpu-memory.mjs';
 import { keepPairFrames } from './_abrun.mjs';
+import { inBrowserDir, wantsFirefox } from '../firefox-cdp.mjs';
 
 export const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
@@ -85,6 +87,32 @@ export const REFORCE_S = 30;
  *  current; null without a readable sky (indoors, no mirror). */
 export const skyHeading = (sky) => (sky && Number.isFinite(sky.next) ? sky.next : sky && Number.isFinite(sky.current) ? sky.current : null);
 
+const STILL = (n) => `(window.Module && typeof Module._omw_debug_still === 'function') ? Module._omw_debug_still(${n}) : -1`;
+const ACTORS = (n) => `(window.Module && typeof Module._omw_debug_hide_actors === 'function') ? Module._omw_debug_hide_actors(${n}) : -1`;
+
+/**
+ * OT3-1193: rain, lightning, waves and rings the same in every run, and still (omw_debug_still, test bakes): the engine
+ * takes 96 equal steps, then stands. Whoever walks through the view is hidden with it. Returns { held, reason, ms }.
+ */
+export async function holdStill(ctx, c, { timeoutS = 60 } = {}) {
+  const t0 = Date.now();
+  let state = Number(await c.eval(STILL(1)).catch(() => -1));
+  if (!(state > 0)) return { held: false, reason: 'an engine without omw_debug_still', ms: 0 };
+  await c.eval(ACTORS(1)).catch(() => {});
+  while (state === 1 && Date.now() - t0 < timeoutS * 1000) {
+    await ctx.sleep(200);
+    state = Number(await c.eval(STILL(-1)).catch(() => -1));
+  }
+  const ms = Date.now() - t0;
+  return state === 2 ? { held: true, reason: null, ms } : { held: false, reason: `not still after ${Math.round(ms / 1000)} s (state ${state})`, ms };
+}
+
+/** The end of holdStill's hold. */
+export async function letGo(c) {
+  await c.eval(STILL(0)).catch(() => {});
+  await c.eval(ACTORS(0)).catch(() => {});
+}
+
 /** An env number, or the default. */
 export const envNum = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' && Number.isFinite(Number(process.env[k])) ? Number(process.env[k]) : d);
 
@@ -96,14 +124,14 @@ export const envNum = (k, d) => (process.env[k] !== undefined && process.env[k] 
 export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, maxDrop = 0.1, settle = { minS: 4, quietS: 3, capS: 60 } }) {
   const mode = webgpuMode(process.env.SMOKE_GL);
   const renderer = mode ? 'webgpu' : 'webgl2';
-  const out = join(ROOT, 'wasm-build', 'harness-out', dir);
+  const out = join(ROOT, 'wasm-build', 'harness-out', inBrowserDir(dir));
   mkdirSync(out, { recursive: true });
   for (const f of readdirSync(out)) {
     if (f.startsWith(`${renderer}-`) || f === `${renderer}.json` || f.startsWith('diff-') || f === 'index.html' || f === 'index.json') rmSync(join(out, f), { force: true, recursive: true });
   }
   const failures = [];
   const shots = [];
-  const manifest = { renderer, ticket, engine: engineStamp(), smokeGl: process.env.SMOKE_GL ?? null, at: new Date().toISOString(),
+  const manifest = { renderer, browser: wantsFirefox() ? 'firefox' : 'chrome', ticket, engine: engineStamp(), smokeGl: process.env.SMOKE_GL ?? null, at: new Date().toISOString(),
     clients: {}, views: shots, checks: {}, failures };
   const faultMarks = new Map();
   const pins = new Map();
@@ -151,9 +179,10 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
      * Fails the pass when it is not a rendered scene, and on the WebGPU pass when frames were
      * dropped. `night` or `dim` (OT3-249/250: dawn, the storms, a dark interior, one close water
      * surface) judge it by isScene's dim rule (one colour at 5 bits, not 4; a darker mean): a
-     * black, white or one-colour frame still fails it. Returns { shot, img } (img: the decoded PNG).
+     * black, white or one-colour frame still fails it. `still` (OT3-1193): the picture is taken with
+     * what moves by chance held (holdStill), the frames after it are not. Returns { shot, img } (img: the decoded PNG).
      */
-    async shot(c, name, { night = false, dim = false, sparse = false, what = '', settle: doSettle = true, sample = sampleS } = {}) {
+    async shot(c, name, { night = false, dim = false, sparse = false, still = false, what = '', settle: doSettle = true, sample = sampleS } = {}) {
       if (!pins.has(c.name)) await pass.pinViewDist(c);
       let settled = null;
       if (doSettle) {
@@ -166,7 +195,14 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
       const sky = skyRaw === NONE ? null : skyOf(skyRaw);
       const file = `${renderer}-${name}.png`;
       const png = join(out, file);
-      await c.screenshot(png);
+      let hold = null;
+      try {
+        if (still) hold = await holdStill(ctx, c);
+        await c.screenshot(png);
+      } finally {
+        if (still) await letGo(c);
+      }
+      if (hold && !hold.held) failures.push(`${name}: not held still: ${hold.reason}`);
       const img = decodePng(readFileSync(png));
       const stats = sceneStats(img);
       await c.eval('globalThis.__omwLong=null').catch(() => {});
@@ -176,7 +212,7 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
       const frame = frameSummary(s.d);
       const shot = { name, what, who: c.name, file, cell: String(await c.eval('window.omw.state.cell||""').catch(() => '')), pose: await poseNow(c),
         scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames, times: s.d.map((x) => Math.round(x * 10) / 10), longest }, engineMs: s.engineMs || null, settled,
-        viewDist: vd.vd, viewDistWhy: vd.why, sky, notes: [] };
+        viewDist: vd.vd, viewDistWhy: vd.why, sky, ...(hold ? { still: hold } : {}), notes: [] };
       const dimRule = night || dim;
       shot.judged = dimRule ? 'dim' : sparse ? 'sparse' : 'day';
       if (!isScene(stats, { night: dimRule, sparse })) failures.push(`${name}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour at 4 bits, `
@@ -266,8 +302,6 @@ export function writeSheet(ctx, out, { title, intro, names, whatOf = () => '', k
       notes: [...(a.notes ?? []).map((n) => `webgl2: ${n}`), ...(b.notes ?? []).map((n) => `webgpu: ${n}`)],
       viewDist: { webgl2: a.viewDist ?? null, webgpu: b.viewDist ?? null } };
     const pv = acceptPairVerdict(a, b);
-    row.reasons = pv.reasons;
-    for (const r of pv.reasons) problems.push(`pair ${p.view}: ${r}`);
     try {
       if (!existsSync(join(out, p.webgl2)) || !existsSync(join(out, p.webgpu))) throw new Error('a screenshot is missing on disk');
       const ia = decodePng(readFileSync(join(out, p.webgl2))), ib = decodePng(readFileSync(join(out, p.webgpu)));
@@ -278,21 +312,24 @@ export function writeSheet(ctx, out, { title, intro, names, whatOf = () => '', k
     } catch (e) {
       row.error = errMsg(e);
     }
-    if (pv.reasons.length && keep) {
+    row.reasons = [...pv.reasons, ...stillPairVerdict(a, b, row.ssim)];
+    for (const r of row.reasons) problems.push(`pair ${p.view}: ${r}`);
+    if (row.reasons.length && keep) {
       const kept = keepPairFrames(out, { ...row, name: p.view, webgl2: p.webgl2, webgpu: p.webgpu }, keepRoot);
       if (kept) { row.kept = kept; ctx.log(`pair ${p.view}: frames kept in ${kept}`); }
     }
     ctx.log(`pair ${p.view}: ${row.error ?? `ssim ${row.ssim}, ${Math.round(row.diffShare * 1000) / 10}% differ`}; frame p50 webgl2 ${row.gl?.p50} / webgpu ${row.gpu?.p50} ms; `
-      + `view distance ${row.viewDist.webgl2 ?? '?'}/${row.viewDist.webgpu ?? '?'}${pv.reasons.length ? `; ${pv.reasons.join('; ')}` : ''}`);
+      + `view distance ${row.viewDist.webgl2 ?? '?'}/${row.viewDist.webgpu ?? '?'}${row.reasons.length ? `; ${row.reasons.join('; ')}` : ''}`);
     return row;
   });
   // OT3-1029 (round 7): WebGPU's frame p50 against WebGL2's on every comparable pair (target 0.9x).
-  const speed = speedSummary(rows);
+  // OT3-1733: Firefox draws at the display's 60 a second, Chrome is told not to: no number to compare.
+  const speed = wantsFirefox() ? { pairs: 0, ratios: [], median: null, worst: null, met: false, line: 'speed: not measured in Firefox, its frames keep to the display' } : speedSummary(rows);
   ctx.log(speed.line);
   writeFileSync(join(out, 'index.json'), JSON.stringify({ engine: gl.engine, webgl2: gl.at, webgpu: gpu.at, checks: { webgl2: gl.checks, webgpu: gpu.checks },
     clients: { webgl2: gl.clients, webgpu: gpu.clients }, rows, speed }, null, 2) + '\n');
   writeFileSync(join(out, 'index.html'), acceptSheet(rows, { title, intro, engine: gl.engine, when: `webgl2 ${gl.at}, webgpu ${gpu.at}` }));
-  ctx.log(`contact sheet: ${join(out, 'index.html')} (${rows.length} shots; judge by eye)${problems.length ? `; ${problems.length} pair(s) not the same picture` : ''}`);
+  ctx.log(`contact sheet: ${join(out, 'index.html')} (${rows.length} shots; judge by eye)${problems.length ? `; ${problems.length} pair(s) failed` : ''}`);
   return problems;
 }
 

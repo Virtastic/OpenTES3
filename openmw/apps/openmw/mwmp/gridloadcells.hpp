@@ -106,7 +106,7 @@ namespace MWMP
         const int height = static_cast<int>(reach.mMaxY - reach.mMinY);
         if (reach.mDistance > 0.f && reach.mMinSize > 0.f && reach.mLodFactor > 0.f && width > 0 && height > 0)
         {
-            // The tree's root (QuadTreeBuilder::build): the bounds, rounded up to a power of two.
+            // The tree's root (QuadTreeWorld::ensureQuadTreeBuilt): the bounds, rounded up to a power of two.
             int size = 1;
             while (size < std::max(width, height))
                 size *= 2;

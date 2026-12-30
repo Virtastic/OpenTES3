@@ -28,7 +28,10 @@ function game() {
   // The tab was hidden and is seen again: the page counts from the next picture.
   const shown = () => { H.drop(); last = now; };
   H.beat(); play();
-  return { g, H, turn, play, undrawn, shown, take: () => String(H.take()) };
+  const at = (ms: number) => { now += ms; };
+  // One picture whose time the browser gives itself.
+  const picture = (gap: number) => { H.picture(gap); last = now; };
+  return { g, H, at, picture, turn, play, undrawn, shown, take: () => String(H.take()) };
 }
 
 test('1980: a stop inside the engine is told as the engine\'s, with the window it opened', { skip }, () => {
@@ -62,6 +65,67 @@ test('1980: a computer that slept is told apart by the file worker, whose clock 
   assert.match(p.take(), /timer:40\d\d,worker:4100,ui=/);
   p.turn(5, 4000); p.g.worker = 260; p.play();
   assert.match(p.take(), /timer:40\d\d,worker:260,ui=/);
+});
+
+// OT3-3713. After a long hold the browser runs what is due in the order it was due: the 100 ms timer, the 5 s line, the picture.
+test('OT3-3713: a stop that ends right before the line keeps how long the page\'s timer stood', { skip }, () => {
+  const p = game();
+  p.turn(5642);
+  assert.equal(p.take(), '', 'its picture has not come yet');
+  p.play();
+  assert.match(p.take(), /^ still=56\d\d\/eng:5642,timer:56\d\d,/, 'told in the next line, and the page was held');
+  p.turn(3000); p.H.drop(true); p.play(); // no world at the moment of the line, and one right after
+  assert.match(p.take(), /eng:3000,timer:30\d\d,/);
+});
+
+test('OT3-3713: the timer\'s stand is the stop\'s own, also when the picture comes before the timer', { skip }, () => {
+  const p = game();
+  p.H.engine(2500); p.at(2500); p.H.picture(2510); p.play();
+  assert.match(p.take(), /timer:2[56]\d\d,/);
+  p.turn(900); p.play(); p.undrawn(1500); p.play();
+  assert.match(p.take(), /still=15\d\d\/eng:5,timer:1\d\d,/, 'an earlier hold of 0.9 s is not this stop\'s');
+});
+
+test('OT3-3713: the file worker\'s stand is kept for the stop as well, when a line or no world comes before its picture', { skip }, () => {
+  for (const early of [(p: Any) => assert.equal(p.take(), ''), (p: Any) => p.H.drop(true)]) {
+    const p = game();
+    p.turn(5, 4000); p.g.worker = 4100; early(p); // the computer slept; the line comes before the picture
+    p.play(); p.g.worker = 260;
+    assert.match(p.take(), /timer:40\d\d,worker:4100,ui=/);
+    p.turn(5, 4000); p.play(); p.g.worker = 260;
+    assert.match(p.take(), /worker:260,ui=/, 'told once');
+  }
+});
+
+test('OT3-3713: a stand of the file worker while the page played is not put down to a later stop', { skip }, () => {
+  const p = game();
+  p.g.worker = 4100; assert.equal(p.take(), '');
+  p.turn(5, 4000); p.play(); p.g.worker = 260;
+  assert.match(p.take(), /worker:260,ui=/);
+  p.turn(5, 4000); p.g.worker = 4100; p.take(); p.shown(); p.play(); // the stop ended in a hidden tab
+  p.turn(5, 4000); p.play(); p.g.worker = 260;
+  assert.match(p.take(), /worker:260,ui=/);
+});
+
+test('OT3-3713: a first picture with an old time after a hold does not lose the timer\'s stand', { skip }, () => {
+  const p = game();
+  p.turn(3000); p.picture(16); p.picture(3000); p.play();
+  assert.match(p.take(), /^ still=3000\/eng:3000,timer:30\d\d,/);
+});
+
+test('OT3-3713: the engine\'s start is no stop in play', { skip }, () => {
+  const html = readFileSync(PAGE, 'utf8');
+  const src = /var playing = false;\s*(function tick\(t\)\{[\s\S]*?\n   \})\n/.exec(html)?.[1];
+  assert.ok(src, 'tick() and what it goes by');
+  const window: Any = { __omwBoot: { runtimeInit: 4621 } }, told: number[] = [];
+  const page = new Function('window', 'held', 'requestAnimationFrame', `var playing = false, lastFrame = 0, worstGap = 0, frames = 0; ${src} return { tick: tick, worst: function(){ return worstGap; } };`)(
+    window, { picture: (gap: number) => { if (gap) told.push(gap); } }, () => {}) as { tick: (t: number) => void; worst: () => number };
+  page.tick(4600); page.tick(4616);
+  window.__omwBoot.firstFrame = 9150; // main() and the first frame held the page
+  page.tick(8933);
+  assert.equal(page.worst(), 0, 'told by the [boot] line, runtimeInit to firstFrame');
+  page.tick(8950); page.tick(10950);
+  assert.deepEqual(told, [17, 2000], 'and from the first frame on everything counts');
 });
 
 test('1980: short gaps say nothing, a hidden tab is no stop, and a typed letter is never told', { skip }, () => {

@@ -7,7 +7,7 @@ OT3-1065, notes only, 2026-12-23, read on `89d202649` and `470b760da`. The order
 **In short**
 1. Chrome never chooses medium. A laptop with built-in graphics, 8 GB and more than 4 threads runs **high with the heavy parts taken out**.
 2. The tier choice had a hole: some built-in graphics counted as graphics cards (OT3-3352, merged), and Brave's players land on low by lot and without limits otherwise (OT3-3356, diff ready, a decision).
-3. The shadows reach as far as on high with maps of half the size, so they are **twice as coarse as on medium and high**. A shorter reach (OT3-3353) was judged on 23 December and not taken: a house's shadow on Balmora's main street is gone seen from the strider's landing, and the finer edges show only enlarged.
+3. The shadows reach as far as on high with maps of half the size, so they are **twice as coarse as on medium and high**. A shorter reach (OT3-3353) was judged on 23 December and not taken: a house's shadow on Balmora's main street is gone seen from the strider's landing, and the finer edges show only enlarged. **January:** finer by 1.6 with the reach kept, but coarser between about 20 and 34 m, off, `?snugshadow=1` (see [`shadows-tier-state-and-cheap-wins.md`](shadows-tier-state-and-cheap-wins.md)).
 4. When frames get slow, the game shortens the view and nothing else. On these laptops the first two steps save next to nothing (counted), so it gives the land back and tries again later.
 
 ## 1. Who ends where

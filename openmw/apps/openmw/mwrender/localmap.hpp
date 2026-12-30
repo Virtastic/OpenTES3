@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include <components/esm3/fogstate.hpp>
+
 #include <MyGUI_Types.h>
 #include <osg/BoundingBox>
 #include <osg/Quat>
@@ -15,11 +17,6 @@
 namespace MWWorld
 {
     class CellStore;
-}
-
-namespace ESM
-{
-    struct FogTexture;
 }
 
 namespace osg
@@ -106,6 +103,13 @@ namespace MWRender
         /// exterior, the lower-cased cell name for an interior). Its fog starts fully clear.
         void revealCell(const std::string& cellKey);
 
+        /// MP (finding 2820): how far the rooms were walked since the last call: those left since then, and the one
+        /// around the player. A room of which nothing new is seen may be among them, unchanged. Packed: the frame of
+        /// the map (seven floats, as ESM::FogState), then per piece its x, its y and two bits a point.
+        std::map<std::string, std::string> takeWalked();
+        /// ...and of an earlier session. Goes before revealCell. Junk is left out.
+        void setWalked(const std::string& cellKey, const std::string& data);
+
         MyGUI::IntRect getInteriorGrid() const;
 
     private:
@@ -132,6 +136,7 @@ namespace MWRender
             void initFogOfWar(bool revealed = false);
             void loadFogOfWar(const ESM::FogTexture& fog);
             void saveFogOfWar(ESM::FogTexture& fog) const;
+            void setWalked(const std::string& piece); // MP: two bits a point; empty: nothing walked
             void createFogOfWarTexture();
 
             std::uint8_t mLastRenderNeighbourFlags = 0;
@@ -147,6 +152,16 @@ namespace MWRender
 
         std::set<std::string> mRevealedCells; // MP: see revealCell
         bool isRevealed(const MWWorld::CellStore* cell) const;
+
+        struct Walked // MP: see setWalked
+        {
+            ESM::FogState mFrame;
+            std::map<std::pair<int, int>, std::string> mPieces;
+        };
+        std::map<std::string, Walked> mWalked;
+        std::map<std::string, std::string> mLeftRooms; // walked and left, not taken yet
+        std::string mRoomKey; // of the interior mInteriorSegments belong to
+        std::string packWalked() const;
 
         int mMapResolution;
 

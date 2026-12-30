@@ -21,7 +21,7 @@
 // WRITTEN WITHOUT A RUN (no harness in the authoring session).
 import assert from 'node:assert/strict';
 import { standingExpr, waitClasses } from './_phase.mjs';
-import { countOf, give, toughen } from './_journey.mjs';
+import { countOf, countUntil, give, toughen } from './_journey.mjs';
 import { activateAnswer } from './_hookanswer.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
@@ -75,7 +75,11 @@ const gameAbs = async (c) => Number(JSON.parse(String(await c.eval('window.omw.s
 async function applyPre(ctx, c, p) {
   if (p.quest) await stageByHook(ctx, c, p.quest[0], p.quest[1], p.why ?? 'a stage this run does not play');
   else if (p.gvar) await globalByHook(ctx, c, p.gvar[0], p.gvar[1], p.why ?? 'a story global this run does not play');
-  else if (p.item) {
+  else if (p.item && p.own) { // the game gives it (a body's quest thing, core/questloot.ts); a second one by the hook, and a line that asks for exactly one is not said
+    const n = await countUntil(ctx, c, p.item[0], (x) => x >= p.item[1], 60_000);
+    ctx.log(`   ${c.name} has ${n} x ${p.item[0]} (${p.why ?? 'given by the game'})`);
+    if (n !== p.item[1]) throw new Error(`${c.name} has ${n} x ${p.item[0]}, not ${p.item[1]}: ${p.why ?? 'the game gives it'}`);
+  } else if (p.item) {
     seam(ctx, c, `${p.item[1]} x ${p.item[0]} by the give: hook (${p.why ?? 'an item this run does not play'})`);
     await give(ctx, c, p.item[0], p.item[1]);
   } else if (p.disp) {

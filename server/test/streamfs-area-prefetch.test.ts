@@ -26,7 +26,7 @@ const CHUNK = 2048 * 1024;
 
 type Msg = Record<string, any>;
 
-function page(search = '') {
+function page(search = '', started = true) {
   const sent: Msg[] = [];
   let worker: { onmessage: ((e: { data: Msg }) => void) | null } | null = null;
   class FakeWorker {
@@ -49,7 +49,7 @@ function page(search = '') {
   });
   vm.runInContext(readFileSync(SFS, 'utf8'), ctx);
   const SF = window.StreamFS;
-  SF.init();
+  if (started) SF.init();
   // Loose files resolve without reading an archive directory (resolveVfs: a loose file first).
   const mount = (p: string, size: number) => SF.mount('/mwdata/' + p, 'mwdata/' + p, size);
   const reply = (d: Msg) => worker!.onmessage!({ data: d });
@@ -99,6 +99,42 @@ test('OT3-762: an area prefetch is background (queued, one at a time) and counte
   // The same chunks named again in the background are not fetched twice; urgently they are named again (joined).
   assert.equal(p.SF.prefetchPaths(['meshes/x/a.nif'], false, false, 'area'), 0);
   assert.equal(p.SF.prefetchPaths(['meshes/x/a.nif'], false, true), 3);
+});
+
+test('OT3-1679: a cell to be read ahead is here when its own files and textures are, though a door\'s area named them first and still waits', { skip }, () => {
+  const p = page();
+  for (const f of ['far', 'a', 'b']) p.mount(`meshes/x/${f}.nif`, 100);
+  p.mount('textures/t.dds', 100);
+  const asked = () => p.sent.filter((x) => x.prefetch), names = () => [...asked().at(-1)!.files.filter((f: Msg) => f.offs.length).map((f: Msg) => f.url.split('/').pop())]; // (the page's own arrays are of another realm)
+  const done = (d: Msg = {}) => p.reply({ prefetched: asked().at(-1)!.id, fetched: 1, chunks: 1, tex: [], ...d });
+  p.SF.prefetchPaths(['meshes/x/far.nif'], undefined, false, 'area'); // under way
+  p.SF.prefetchPaths(['meshes/x/a.nif', 'meshes/x/b.nif', 'textures/t.dds'], undefined, false, 'area'); // waits: another door's
+  const id = p.SF.readAhead(['meshes/x/a.nif']);
+  assert.ok(id > 0);
+  assert.equal(p.SF.aheadHere(id), false, 'named by the area, not here');
+  done();
+  assert.deepEqual(names(), ['a.nif'], 'before the area that waits');
+  assert.equal(p.SF.aheadHere(id), false);
+  done({ tex: ['t.dds'] });
+  assert.deepEqual(names(), ['t.dds'], 'its textures too, named or not');
+  assert.equal(p.SF.aheadHere(id), false);
+  done();
+  assert.equal(p.SF.aheadHere(id), true);
+  assert.deepEqual(names(), ['a.nif', 'b.nif', 't.dds'], 'the area goes on');
+  const lost = p.SF.readAhead(['meshes/x/b.nif']);
+  done(); // the area
+  done({ lost: [asked().at(-1)!.files[0].key + ':0'] });
+  assert.equal(p.SF.aheadHere(lost), false, 'a piece did not come: left to the border');
+  assert.equal(p.SF.aheadHere(p.SF.readAhead(['meshes/x/own.nif'])), true, 'not from the server: the player\'s own files');
+  p.reply({ full: 1 });
+  assert.equal(p.SF.readAhead(['meshes/x/a.nif']), 0, 'a browser that keeps nothing');
+  assert.equal(p.SF.aheadHere(id), false);
+});
+
+test('OT3-1679: without a worker nothing is read ahead: every file would be waited for', { skip }, () => {
+  const p = page('', false);
+  p.mount('meshes/x/a.nif', 100);
+  assert.equal(p.SF.readAhead(['meshes/x/a.nif']), 0);
 });
 
 /** index.html's Module.__omwPrefetch, run against a recording StreamFS. */

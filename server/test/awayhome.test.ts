@@ -184,6 +184,13 @@ test('finding 048 scan: actor-homes.json lists every placed NPC and creature by 
   });
 });
 
+test('OT3-3443 scan: outdoors it also says where', async () => {
+  const { actorHomes } = await import('../tools/scan-quests.mjs' as string) as { actorHomes: (placed: Map<string, object>, ids: Set<string>) => object };
+  const at = (cell: string) => ({ id: 'mudcrab', cell, pos: [-20000.4, 8191.6, 77] });
+  assert.deepEqual(actorHomes(new Map([['c:9:0', at('-3,0')], ['c:10:0', at('arkngthand, hall')]]), new Set(['mudcrab'])),
+    { '-3,0': { 'c:9:0': [-20000, 8192] }, 'arkngthand, hall': { 'c:10:0': 1 } });
+});
+
 test('finding 2057: a friend who waits where it comes out is told, and told its home when it came by way of another room', async (t) => {
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS }, login: { allowHarnessAuth: true }, time: { scale: 0 }, limits: { harness: true } } });

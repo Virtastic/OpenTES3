@@ -494,7 +494,9 @@ test('crime: no player is a crime victim to another, on the peer or on a client;
     writeFileSync(join(dir, 'main.cpp'), `#include <cstdio>
 #include <initializer_list>
 namespace ESM { struct MagicEffect { enum E { Vampirism }; }; }
-namespace MWMP { bool isAvatar(int r) { return r == 1; } bool isPlayerPuppet(int r) { return r == 2; } }
+namespace MWMP { bool isAvatar(int r) { return r == 1; } bool isPlayerPuppet(int r) { return r == 2; }
+  static int foe = 0; bool isAvatarFoe(int by, int r) { return by == 1 && r == foe; } // finding 2556: a quest set foe on the avatar's player
+  static int done = 0; bool doneWithExcuses(int r, int by) { return by == 1 && r == done; } } // finding 2430: they died in a fight with it
 namespace MWWorld { struct Class; struct CellRef { int r; int getRefNum() const { return r; } };
   struct Ptr { int r; CellRef getCellRef() const { return { r }; } bool isEmpty() const { return r == 0; } const Class& getClass() const; }; }
 namespace MWMechanics {
@@ -515,13 +517,16 @@ ${body}
 }
 }
 int main() { MWMechanics::MechanicsManager m; for (int r : { 1, 2, 3 }) std::printf("%d", m.canCommitCrimeAgainst({ r }, { 4 }) ? 1 : 0);
-  MWMechanics::fights = true; for (bool o : { false, true }) { MWMechanics::ours = o; for (int by : { 1, 4 }) std::printf("%d", m.canCommitCrimeAgainst({ 3 }, { by }) ? 1 : 0); } }
+  MWMechanics::fights = true; for (bool o : { false, true }) { MWMechanics::ours = o; for (int by : { 1, 4 }) std::printf("%d", m.canCommitCrimeAgainst({ 3 }, { by }) ? 1 : 0); }
+  MWMechanics::fights = MWMechanics::ours = false; MWMP::foe = 3;
+  std::printf("%d%d%d", m.canCommitCrimeAgainst({ 3 }, { 1 }), m.canCommitCrimeAgainst({ 3 }, { 4 }), m.canCommitCrimeAgainst({ 5 }, { 1 }));
+  MWMP::foe = 0; MWMP::done = 3; std::printf("%d%d", m.canCommitCrimeAgainst({ 3 }, { 1 }), m.canCommitCrimeAgainst({ 3 }, { 4 })); }
 `);
     const bin = join(dir, 'a.out');
     const cc = spawnSync(CXX, ['-std=c++17', join(dir, 'main.cpp'), '-o', bin], { encoding: 'utf8' });
     assert.equal(cc.status, 0, cc.stderr.slice(0, 800));
-    assert.equal(spawnSync(bin, [], { encoding: 'utf8' }).stdout, '0011000',
-      'avatar, puppet, townsman; then a townsman in a fight: another player\'s (an avatar\'s blow is a crime, the player\'s own page as the original), and the attacker\'s own');
+    assert.equal(spawnSync(bin, [], { encoding: 'utf8' }).stdout, '001100001101',
+      'avatar, puppet, townsman; then a townsman in a fight: another player\'s (an avatar\'s blow is a crime, the player\'s own page as the original), and the attacker\'s own; then finding 2556: the one a quest set on the avatar\'s player, struck by them, by another, and somebody else; then finding 2430: the one who killed them, struck by them, by another');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

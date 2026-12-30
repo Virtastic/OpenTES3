@@ -76,7 +76,7 @@ test('ContainerOpen: each character sees their own roll of a known plant, re-rol
   // The opener's claim seeds the shared row empty (the holder's roll was nothing).
   c.sendEvent('ContainerOpen', { ref: PLANT, cellKey: '0,0', contents: [] });
   const st = (await c.waitEvent('ContainerState')).value as { items: { id: string; n: number }[] };
-  const doc = await (server.world as unknown as { cells: { get(k: string): Promise<CellDoc> } }).cells.get('0,0');
+  const cells = (server.world as unknown as { cells: CellStore }).cells, doc = await cells.get('0,0');
   const cont = doc.containers['c:78:0']!;
   assert.deepEqual(cont.items, [], 'the shared row stays the holder\'s roll');
   assert.equal(rolls.length, 1, 'rolled once for this character');
@@ -88,6 +88,7 @@ test('ContainerOpen: each character sees their own roll of a known plant, re-rol
   // 30 days later the copy is dropped and rolled again (this time empty).
   const view = Object.values(cont.views!)[0]!;
   view.atH = (view.atH ?? 0) - ORGANIC_REFILL_HOURS - 1;
+  cells.markDirty('0,0'); // changed by hand: the store has to hear of it (OT3-3142)
   next = [];
   c.sendEvent('ContainerOpen', { ref: PLANT, cellKey: '0,0', contents: [] });
   const st2 = (await c.waitEvent('ContainerState')).value as { items: unknown[] };

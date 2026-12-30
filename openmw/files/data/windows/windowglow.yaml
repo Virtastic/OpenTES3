@@ -1,0 +1,23 @@
+# OT3-1245: windows that shine at night: the textures, the houses nobody lives in and the inns whose name does not say so. Made by server/tools/window-glow.mjs
+# --write from the retail files. light = glow * clamp(floor + gain * brightness of the texture, 0, 1).
+panes:
+  - { texture: tx_win_weather00, dark: a ruin }
+  - { texture: tx_window_diamond_01, glow: 0.7, floor: -0.15, gain: 1.8 }
+  - { texture: tx_glass_amber_02, glow: 0.6, floor: 0.3, gain: 1.8 }
+  - { texture: tx_mh_window_01, glow: 0.7, floor: -0.05, gain: 2 }
+  - { texture: tx_mh_palace_win_01, glow: 0.7, floor: -0.05, gain: 2 }
+  - { texture: tx_s_windowpane, glow: 0.55, floor: 0, gain: 1.1 }
+  - { texture: tx_shack_screen, glow: 0.28, floor: 0.7, gain: -2, only: ex_de_shack }
+  - { texture: tx_nordcommon_atlas, glow: 0.7, floor: -0.15, gain: 1.8, only: ex_common, area: [-100, 0.937, 100, 0.97] }
+  - { texture: atlad_shack, glow: 0.28, floor: 0.7, gain: -2, only: ex_de_shack_0, area: [0, 0.749, 0.746, 0.813] }
+empty:
+  - "ald redaynia, tower"
+  - "an abandoned shack"
+  - "arvel manor, storage shack"
+  - "morvayn manor"
+  - "mournhold, vacant manor"
+late:
+  - "ald-ruhn, the rat in the pot"
+  - "caldera, shenk's shovel"
+  - "ebonheart, six fishes"
+  - "mournhold, the winged guar"

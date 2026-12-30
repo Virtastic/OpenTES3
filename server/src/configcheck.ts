@@ -490,8 +490,11 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   // Finding 1795: the one switch that lets players hurt each other without a duel. Said either way; the running
   // server says it of config.toml and config.dashboard.toml together (config.profile_check).
   if (cfg.rules.pvp) add('rules.pvp', '[rules] pvp', 'WARN',
-    'true: players can hurt each other without a duel (both flagged, or both in the Vivec Arena pit, where quests send people to fight)', 'pvp = false (the default); [rules] duels stays');
+    'true: players can hurt each other without a duel (both flagged, or both in the Vivec Arena pit and neither sent there by a quest)', 'pvp = false (the default); [rules] duels stays');
   else add('rules.pvp', '[rules] pvp', 'OK', 'false: only a duel both accepted lets players hurt each other');
+  // Finding 2332: the friend's living one stands in the friend's world, and beside the killer who leads they are in the leader's.
+  if (cfg.rules.partyFailure === 'killer' && (cfg.rules.partyTarget ?? 'leader') === 'leader') add('rules.party_failure', '[rules] partyFailure / partyTarget', 'WARN',
+    'partyFailure = "killer" with partyTarget = "leader": when the leader is the killer, the friend keeps the person but finds the leader\'s body whenever the two are together', 'partyTarget = "needed" or "story"');
   // Product keys whose shipping value is a maintainer decision: report any that moved.
   for (const d of productKeys(cfg)) if (d.value !== d.ships) add('product.changed', d.key, 'INFO', `${JSON.stringify(d.value)} (ships ${JSON.stringify(d.ships)}): ${d.why}`);
 
@@ -539,11 +542,26 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[rules] thiefShout', value: r.thiefShout ?? true, ships: true, why: 'a reported theft makes the witness shout "Thief!" for everyone near (OT3-510)' },
     { key: '[rules] restSky', value: r.restSky, ships: 'shared', why: 'one sun for everyone; "personal" lets each character\'s rest move its own clock' },
     { key: '[rules] restClock', value: r.restClock ?? 'character', ships: 'character', why: 'a rest moves the resting character\'s own clock in full for their scripts and dialogue ("come back tomorrow", night-only quest steps) while the sky stays shared (OT3-1096); "sky" = the clock follows the sky' },
+    { key: '[rules] offlineDays', value: r.offlineDays ?? 'world', ships: 'world', why: 'the calendar runs on for a character who is logged out, about 30 days for a real one; "own" stops it for them (finding 748), once the maintainer has said so' },
+    { key: '[rules] wolfDeathEndsNight', value: r.wolfDeathEndsNight ?? false, ships: false, why: 'a werewolf who dies comes back in town still a wolf; true: their own clock goes to the morning, or to the end of the six hours of the Ring of Hircine, and they turn back (finding 2501), once the maintainer has said so' },
+    { key: '[rules] secondTry', value: r.secondTry ?? true, ships: true, why: 'Falco Galenus, lost in the attack at Raven Rock (CO_12 200), stands again two game hours after his attackers are dead, and the quest goes on; so do Unel Lloran (CO_10), Aldam Berendus (CO_Estate), Falura Llervu (B3_ZainabBride), Nartise Arobar (HR_ArobarKidnap) and Frelene Acques (HR_Stronghold), unless the player killed them (findings 2695, 2696); off: the line is over for that player, as in the original without a saved game' },
+    { key: '[rules] oldStepThings', value: r.oldStepThings ?? true, ships: true, why: 'friends credited one of sixteen main-quest steps before 4 December without the thing it hands over get it at the next login, once (finding 2747); off: they are stuck until staff give it' },
     { key: '[rules] duels', value: r.duels, ships: true, why: 'a duel both accepted is the only player damage' },
+    { key: '[rules] strayMonstersGoHome', value: r.strayMonstersGoHome ?? false, ships: false, why: 'an enemy led far away and left there goes home after a minute (finding 1796); off = it stays until somebody kills it' },
+    { key: '[rules] fightsOverBorders', value: r.fightsOverBorders ?? false, ships: false, why: 'a private fight outdoors goes on when its player steps over the border of a cell (finding 2533); off until a run in the game has shown it: it also lets enemies of a player\'s own story see and chase them from the next cell' },
+    { key: '[rules] homeThingsApart', value: r.homeThingsApart ?? false, ships: false, why: 'what is laid down in a player\'s home (a stronghold, the factor\'s estate) is seen only by its owner, their guests and whoever laid it down (finding 2363); off = by everybody who has such a home' },
+    { key: '[rules] forgivenLineMs', value: r.forgivenLineMs ?? 0, ships: 0, why: 'the slowest line (ms there and back) whose blows also land where the enemy stood when the player saw it (finding 1919); 0 = off, 600 = the most' },
+    { key: '[rules] respawnGraceSeconds', value: r.respawnGraceSeconds ?? 5, ships: 5, why: 'how long nobody attacks a respawned player on their own account (finding 2430); longer than 5 = also over at their first blow, hostile spell or taking' },
+    { key: '[rules] deathEndsAggro', value: r.deathEndsAggro ?? true, ships: true, why: 'an enemy that was fighting a player when they died leaves them alone until they strike it, or go away and come back (finding 2430); the maintainer\'s order of 27 December' },
     { key: '[rules] playerCollision', value: r.playerCollision ?? 'off', ships: 'off', why: 'strangers do not block doorways' },
     { key: '[rules] partyCredit', value: r.partyCredit ?? 'adjacent', ships: 'adjacent', why: 'party quest credit only for a member one step behind the writer (OT3-409)' },
     { key: '[rules] partyTarget', value: r.partyTarget ?? 'leader', ships: 'leader', why: 'whose world a room shows a party whose leader has already killed the one a friend\'s quest wants dead: "needed" = that friend\'s, while they are there (finding 1802); "story" = also for somebody a friend must still speak with (finding 2270); the maintainer\'s decision' },
     { key: '[rules] partyKill', value: r.partyKill ?? 'shared', ships: 'shared', why: 'two friends with the same order to kill, one strikes: "needed" = the other keeps the person while another quest they have begun still needs them to speak (finding 2097); the maintainer\'s decision' },
+    { key: '[rules] helperGold', value: r.helperGold ?? 'friend', ships: 'friend', why: 'the gold for helping with a quest step: "step" = once, however many of the party reach it within ten minutes (finding 1797); the maintainer\'s decision' },
+    { key: '[rules] partyHoldSteps', value: r.partyHoldSteps ?? false, ships: false, why: 'two steps of Bloodmoon (BM_Draugr 100, BM_CursedCaptain 40) and Adusamsi\'s goodbye in the Imperial Cult (IC27_Oracle_A 40, 45, 50) are not credited to a friend who has yet to do the other quest they shut (findings 1604, 1622); the maintainer\'s decision' },
+    { key: '[rules] partyFailure', value: r.partyFailure ?? 'shared', ships: 'shared', why: 'two friends are on a quest that somebody must survive and one kills them: "killer" = only the killer\'s quest has failed (finding 2332); the maintainer\'s decision' },
+    { key: '[rules] partyAway', value: r.partyAway ?? 'own', ships: 'own', why: 'friends of a party who are together but not with the leader: "together" = they share one of their worlds, except whoever would lose somebody their own quest needs (finding 684); the maintainer\'s decision' },
+    { key: '[rules] respawnInside', value: r.respawnInside ?? false, ships: false, why: 'the dead come back behind the town door, not outside it, when the outside would kill them again: a vampire by day, a bounty of 5000 or more, a death close to that door (finding 2804); the maintainer\'s decision' },
     { key: '[social] inspect', value: so?.inspect ?? 'party', ships: 'party', why: 'who may inspect a character (OT3-450)' },
     { key: '[mail] enabled', value: cfg.mail?.enabled ?? false, ships: false, why: 'letters with items and gold in escrow between characters (OT3-650); a new way for items to move, opened by the maintainer' },
     { key: '[presence] plateLevel', value: pr?.plateLevel ?? 'party', ships: 'party', why: 'who sees a player\'s level on the nameplate (OT3-504)' },
@@ -551,6 +569,8 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[presence] maxBusyMin', value: (pr?.maxBusyMs ?? 600_000) / 60_000, ships: 10, why: 'one unbroken busy claim shields from players for at most 10 minutes; busy never shields from NPCs (OT3-535 decision 4, OT3-580)' },
     { key: '[economy] merchantPurse', value: e.merchantPurse ?? 'character', ships: 'character', why: 'each character sees its own merchant purse; "shared" is the pre-fix rule' },
     { key: '[economy] fixedStockRestockHours', value: e.fixedStockRestockHours ?? 72, ships: 72, why: 'a merchant\'s sold one-of stock returns after 3 game days, quest and bound items never (OT3-640); 0 = sold once for the whole world' },
+    { key: '[economy] restockingStays', value: e.restockingStays ?? false, ships: false, why: 'what a trader always has in stock is gone for everybody for 24 game hours once somebody bought it; true leaves it on the shelf, as in the original (finding 1960), once the maintainer has said so' },
+    { key: '[economy] bindHandedOut', value: e.bindHandedOut ?? false, ships: false, why: 'the 65 quest items the game only hands out can be dropped, sold and given away as in the original (finding 791); true binds them, once the maintainer has said so' },
     { key: '[respawn] busyHours', value: cfg.respawn?.busyHours ?? 12, ships: 12, why: 'an ordinary hostile\'s death is forgotten after 12 game hours in a cell six characters use, 72 (vanilla) in a quiet one (OT3-641); 72 = vanilla everywhere' },
     { key: '[respawn] busyVisitors', value: cfg.respawn?.busyVisitors ?? 6, ships: 6, why: 'characters using a cell at which busyHours applies (OT3-641)' },
     { key: '[respawn] windowHours', value: cfg.respawn?.windowHours ?? 24, ships: 24, why: 'how long an entry counts as traffic (OT3-641)' },
@@ -562,6 +582,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[renderer] webgpu', value: cfg.renderer?.webgpu ?? 'opt-in', ships: 'opt-in', why: 'WebGL2 for everyone unless a player opts in to WebGPU; "default" + webgpuFor flips browser families, "off" (or a webgpu-off file) stops it (OT3-258)' },
     { key: '[renderer] webgpuFor', value: (cfg.renderer?.webgpuFor ?? []).join(','), ships: '', why: 'no browser family defaults to WebGPU for the playtest (OT3-258)' },
     { key: '[fx] off', value: (cfg.fx?.off ?? []).join(','), ships: '', why: `every look effect stays on per tier; listing one (${FX_EFFECTS.join(', ')}) turns it off for every browser at its next page load, like ?x=0, after a restart (OT3-1743)` },
+    { key: '[fx] on', value: (cfg.fx?.on ?? []).join(','), ships: '', why: 'dynres (OT3-1127): on the low tier the scene is drawn coarser while the graphics card is too slow; not until its pictures and a timing on a built-in card have been judged; cardtier (OT3-1134): a card whose own clock says it is too slow gets a lower quality at its next start; not until a run has measured it; applecap (OT3-1229): a base M1 or M2 gets what built-in graphics get; not until live numbers of such machines ask for it; truemem (OT3-3641): a computer with 8 GB keeps 192 MB of game files in memory instead of 384; not until the two have been compared on a walk' },
     { key: '[phases] forkAssaultCrime', value: cfg.phases.forkAssaultCrime ?? true, ships: true, why: 'assaulting a peaceful NPC in a forked fight raises vanilla\'s assault bounty (OT3-540)' },
     { key: '[phases] forkAllies', value: cfg.phases.forkAllies ?? true, ships: true, why: 'a forked victim\'s followers and escorts join its fight, as vanilla\'s ally aid (OT3-553)' },
   ];
@@ -598,6 +619,7 @@ export function unknownKeys(cfg: Config): string[] {
     const body = c[section];
     if (body === undefined) { out.push(path); continue; }
     if (key === undefined) continue;
+    if (path === 'fx.on') continue; // parseFx leaves an empty list out of the Config, and refuses a wrong name in a filled one
     const field = FILE_KEY_FIELDS[path] ?? key;
     if (typeof body !== 'object' || body === null || Array.isArray(body) || !(field in body)) out.push(path);
   }

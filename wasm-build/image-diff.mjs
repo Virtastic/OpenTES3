@@ -278,6 +278,30 @@ export function blackLand(img, { top = 0.78, maxShare = 0.005 } = {}) {
 }
 
 /**
+ * Up to `most` points in the middle of black land (blackLand's, 9 x 9 of pure black), far from each other, as shares of the
+ * picture's width and height from its upper left: where black-probe.mjs asks which draw made it so.
+ */
+export function blackPoints(img, { top = 0.78, most = 5 } = {}) {
+  const w = img.width, d = img.data, rows = Math.floor(img.height * top), found = [];
+  const isB = (x, y) => { const o = (y * w + x) * 4; return d[o] === 0 && d[o + 1] === 0 && d[o + 2] === 0; };
+  for (let y = 8; y < rows - 8; y += 8) {
+    for (let x = 8; x < w - 8; x += 8) {
+      let solid = isB(x, y);
+      for (let b = -4; b <= 4 && solid; b += 2) for (let a = -4; a <= 4 && solid; a += 2) solid = isB(x + a, y + b);
+      if (solid) found.push([x, y]);
+    }
+  }
+  const out = [];
+  while (found.length && out.length < most) { // the one farthest from those taken
+    let best = found[found.length >> 1], far = -1;
+    if (out.length) for (const p of found) { const near = out.reduce((m, q) => Math.min(m, Math.hypot(p[0] - q[0], p[1] - q[1])), Infinity); if (near > far) { far = near; best = p; } }
+    if (out.length && far < 24) break;
+    out.push(best);
+  }
+  return out.map(([x, y]) => [(x + 0.5) / w, (y + 0.5) / img.height]);
+}
+
+/**
  * OT3-966: MISSING TEXTURES. A texture OpenMW cannot load is drawn with its warning image
  * (components/resource/imagemanager.cpp createWarningImage): flat (255,0,255). Lit and fogged it
  * stays a colour whose red and blue are alike and whose green is near nothing; Morrowind's own

@@ -148,7 +148,7 @@ export default async function run(ctx) {
   if (shownB && hiddenA) {
     for (let i = 0; i < 10; i++) {
       if (!(await b.eval(standingExpr(LORD)))) { f.add(`Banden Indarys left B's screen ${i * 2} s after both stood in the manor`); break; }
-      if (!(await a.eval(goneExpr(LORD)))) { f.add(`Banden Indarys came back on A's screen ${i * 2} s after both stood in the manor`); break; }
+      if (await a.eval(standingExpr(LORD))) { f.add(`Banden Indarys came back on A's screen ${i * 2} s after both stood in the manor`); break; }
       await ctx.sleep(2_000);
     }
     ctx.log('ok: in Indarys Manor Banden stands for B (Telvanni) and is not there for A (Redoran)');

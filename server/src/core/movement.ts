@@ -173,6 +173,8 @@ export interface InterestSettings {
   nearStride: number; // ticks between sends for the near tier (1 = every tick)
   midStride: number;
   farStride: number;
+  /** OT3-3660: whoever is in the recipient's party is sent at the mid rate past the mid radius too, as far as they are in view. */
+  partyMid?: boolean;
   /** OT3-280 crowd rule: a pose skips relayNow when its sender has more than this many near-tier
    *  watchers, and rides the next tick's per-recipient batch instead. 0 = always relay now. */
   relayCrowd?: number;
@@ -201,6 +203,7 @@ export function interestFromLimits(limits: Config['limits'], intervalMs = BATCH_
     nearStride: stride(limits.lodNearHz, intervalMs),
     midStride: stride(limits.lodMidHz, intervalMs),
     farStride: stride(limits.lodFarHz, intervalMs),
+    partyMid: limits.lodPartyMid === true,
     relayCrowd: limits.relayCrowdThreshold ?? 0,
     // Never inside the mid tier (that would cut NPC streams the tiers still budget for).
     actorCullR2: limits.actorCullRadius ? Math.max(limits.actorCullRadius, limits.lodMidRadius) ** 2 : Infinity,
@@ -312,6 +315,9 @@ export function acceptPeerPose(p: Player, pose: PlayerPose): void {
   p.poseVersion++;
 }
 
+/** OT3-3383: how often, in ticks, a client hears whose servants it is not to show: about twice a second. */
+const SERVANTS_EVERY = 8;
+
 /** Players in one batch: its count is a byte. */
 const MAX_BATCH = 255;
 
@@ -371,6 +377,9 @@ export class MoveBroadcaster {
   // flatten, and it is asserted directly in the tests — CPU time is a proxy that moves for
   // a dozen unrelated reasons, whereas this counts the exact work the index removes.
   pairsExamined = 0;
+  /** OT3-3383: `owners`: the players whom a summon, a pack animal or a companion serves -> whom these fight; `side`: the recipient and its party. */
+  servants?: { owners(): ReadonlyMap<number, readonly number[]>; side(recipient: Player): ReadonlySet<number> };
+  private readonly unshownSent = new Map<number, string>(); // recipient -> the owners it was last told of
   /** Recipients relayNow looked at, ever: bounded by who watches the sender, not by the world. */
   relayExamined = 0;
 
@@ -459,6 +468,7 @@ export class MoveBroadcaster {
       if (liveIds.has(id)) continue;
       for (const sid of views.keys()) this.unwatch(sid, id);
       this.perRecipient.delete(id);
+      this.unshownSent.delete(id);
     }
     for (const id of this.watchers.keys()) if (!liveIds.has(id)) this.watchers.delete(id);
     for (const id of this.relayedAt.keys()) if (!liveIds.has(id)) this.relayedAt.delete(id);
@@ -474,6 +484,7 @@ export class MoveBroadcaster {
     this.pairsExamined = 0;
     for (const [id, list] of this.nearWatchers) { if (liveIds.has(id)) list.length = 0; else this.nearWatchers.delete(id); }
 
+    const owners = this.s.maxVisible > 0 && tickNo % SERVANTS_EVERY === 0 ? this.servants?.owners() : undefined;
     for (const recipient of inWorld) {
       let views = this.perRecipient.get(recipient.id);
       if (!views) {
@@ -485,9 +496,38 @@ export class MoveBroadcaster {
       this.buildBatch(recipient, views, tickNo);
       this.sweep(recipient, views, tickNo);
       this.flush(recipient, seq, tickNo);
+      if (owners && recipient.system !== true && (owners.size > 0 || this.unshownSent.size > 0)) this.tellUnshown(recipient, views, around.list, owners);
     }
     for (const p of inWorld) p.poseSentVersion = p.poseVersion; // acceptPeerPose: the edge bits went out
   }
+
+  // OT3-3383: WHOEVER SERVES SOMEBODY THAT IS NOT SHOWN IS NOT SHOWN EITHER. In a full square a client has the bodies of the
+  // nearest and of its company, but summons, pack animals and companions are actors of the cell and stood there for everybody,
+  // without the one they belong to. The page knows whom each of them serves (ActorEquip `serves`) and leaves those out whose
+  // owner is named here. Only where the display cap has cut the owner off: one who is a room away has left them there for all to see.
+  private tellUnshown(recipient: Player, views: Map<number, View>, near: readonly Player[], owners: ReadonlyMap<number, readonly number[]>): void {
+    const ids: number[] = [];
+    if (owners.size > 0 && views.size >= this.s.maxVisible) {
+      let side: ReadonlySet<number> | undefined;
+      for (const p of near) {
+        const foes = p.id === recipient.id || views.has(p.id) ? undefined : owners.get(p.id);
+        if (foes === undefined) continue;
+        if (foes.length > 0) { // one that fights us or a friend is seen
+          side ??= this.servants?.side(recipient);
+          if (foes.some((f) => side?.has(f))) continue;
+        }
+        ids.push(p.id);
+      }
+      ids.sort((a, b) => a - b);
+    }
+    const key = ids.join(',');
+    if (key === (this.unshownSent.get(recipient.id) ?? '')) return;
+    recipient.peer.sendEvent('ServantsUnshown', { ids });
+    if (key === '') this.unshownSent.delete(recipient.id); else this.unshownSent.set(recipient.id, key);
+  }
+
+  /** The page of this player has begun anew (a reload, a line that came back): it knows of nobody. */
+  forgetUnshown(recipient: Player): void { this.unshownSent.delete(recipient.id); }
 
   // Splits the cell-visible senders into in-interest (inSet) and culled (outSet), then
   // applies the nearest-K floor. Distance is only meaningful between two EXTERIOR cells:
@@ -659,7 +699,8 @@ export class MoveBroadcaster {
       // LOD. version < 0 is a first sighting or a re-entry: it bypasses the stride so the
       // puppet appears immediately rather than up to a second later. The id term spreads
       // the low-rate tiers across ticks instead of bunching every far peer onto one frame.
-      if (view.version >= 0 && st > 1 && (tickNo + sender.id) % st !== 0) continue;
+      const turn = tickNo + sender.id;
+      if (view.version >= 0 && st > 1 && turn % st !== 0 && !(st > s.midStride && turn % s.midStride === 0 && this.farMate(recipient, sender))) continue;
       if (this.entries.length >= MAX_BATCH) break;
       if (!view.sent && this.introduce && recipient.system !== true) {
         this.introduce(recipient, sender);
@@ -672,6 +713,12 @@ export class MoveBroadcaster {
       this.stagedViews.push(view);
       this.stagedVer.push(sender.poseVersion);
     }
+  }
+
+  // OT3-3660: a friend past the mid radius stood still on the page and hopped 2,048 units: one pose a second is not enough to
+  // walk by. For the party alone (five others at most), and asked only of whoever moves out there, on the mid rate's ticks.
+  private farMate(recipient: Player, sender: Player): boolean {
+    return this.s.partyMid === true && recipient.system !== true && this.matesOf?.(recipient)?.has(sender.accountKey) === true;
   }
 
   // AN ACCEPTED POSE GOES OUT WHEN IT LANDS, not on the next 66 ms tick: waiting for the tick

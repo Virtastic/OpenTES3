@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <string_view>
 
 namespace SceneUtil::WebClamps
@@ -29,6 +30,26 @@ namespace SceneUtil::WebClamps
         if (!(luminance > 0.f) || luminance >= minimumLuminance)
             return 1.f;
         return std::min(minimumLuminance / luminance, 3.f);
+    }
+
+    // OT3-3771 (?roomcolour=1): the lift of a dark room to the minimum interior brightness. Multiplied by it, a light keeps its
+    // colour and not its faintness: a blue nobody saw at 19 of 255 is one at 175. Here the colour is multiplied by the root of
+    // the factor and the rest is added in grey: the same brightness, and what was made grey stays exactly as it is.
+    struct AmbientLift
+    {
+        float mColour = 1.f; ///< the ambient light times this...
+        float mGrey = 0.f; ///< ...and this on every channel
+    };
+    /// \param luminance of the room's ambient light, below \p minimum
+    inline AmbientLift ambientLift(float luminance, float minimum, bool colourStaysFaint)
+    {
+        if (luminance <= 0.f)
+            return { 0.f, minimum };
+        const float factor = minimum / luminance;
+        if (!colourStaysFaint)
+            return { factor, 0.f };
+        const float colour = std::sqrt(factor);
+        return { colour, minimum - luminance * colour };
     }
 
     // OT3-2791: what the lift to the minimum interior brightness leaves of a dark room's shape. The lift raises only the
@@ -76,6 +97,42 @@ namespace SceneUtil::WebClamps
     }
     constexpr float sModellessConstantAttenuation = 1.f;
 
+    // OT3-1263 (?calmflash=1): lightning for eyes that cannot bear flashes. The game adds a strike, 0.25 to 1, to the fog, the
+    // ambient light and the sun, and it is gone within a quarter of a second. At night that is the whole picture from
+    // nearly black to white, and strikes that follow each other add up. Here the brightest strike is as bright as the
+    // game's faintest, and the picture rises at most once a second; who strikes when, and the thunder, stay as they are.
+    struct CalmFlash
+    {
+        static constexpr float sPeak = 0.25f;
+        static constexpr float sLasts = 0.25f; ///< seconds the brightest one takes to fade, as in the game
+        static constexpr float sApart = 1.f; ///< seconds from one rise to the next
+
+        float mShown = 0.f;
+        float mGame = 0.f; ///< the game's own flash when last asked
+        float mSince = sApart;
+
+        /// \param game the game's own flash now \param dt seconds since the last call, 0 while paused
+        float next(float game, float dt)
+        {
+            mSince += dt;
+            mShown = std::max(0.f, mShown - dt * sPeak / sLasts);
+            if (game > mGame && mSince >= sApart)
+            {
+                mShown = std::max(mShown, sPeak * std::min(game, 1.f));
+                mSince = 0.f;
+            }
+            mGame = game;
+            return mShown;
+        }
+    };
+
+    // OT3-1249: how much of the room's own light one of the game's lights that darken (all white) takes at its middle. 15
+    // percent stay, so no corner is black.
+    inline float darkLightStrength(float red, float green, float blue)
+    {
+        return 0.85f * std::clamp(std::max({ red, green, blue }), 0.f, 1.f);
+    }
+
     // OT3-2792: the game's lights for molten rock indoors, which are model-less too. With the constant 1 above, a third of
     // the way out they give half of what the original does (its light was 1 there, the sum's stop). This constant gives
     // 0.77 there and 0.9 of the original's at the radius. They keep a lamp's reach.
@@ -103,7 +160,63 @@ namespace SceneUtil::WebClamps
     // face, the hand and the torch burnt out. The original stops the sum at 1. Theirs is at least 1 (dayCapPoint) everywhere.
     inline float actorCapLevel(float scene)
     {
-        return std::max(scene, 1.f);
+        return scene > 1.5f ? scene : 1.f; // snowCapLevel's 1.25 is for snow, not for people in white
+    }
+
+    // OT3-1317: Solstheim and the sea round it: every land cell of Bloodmoon lies at x -28..-16, y 14..28, and of Vvardenfell only
+    // open sea. The place decides, so that nothing pale on Vvardenfell changes.
+    inline bool onSolstheim(float x, float y)
+    {
+        return x < -15.f * 8192.f && y > 14.f * 8192.f;
+    }
+
+    // OT3-1317: the webDayCap uniform outdoors with [Shaders] web snow soft: 1.25 = the lamps' roll-off and clamp.glsl's snowLight.
+    // Only where the light sum may pass 1, under a float scene's display curve; elsewhere it stops at 1 and snow keeps its paint.
+    inline float snowCapLevel(float level, bool soft, bool floatScene, float x, float y)
+    {
+        return soft && floatScene && level == 1.f && onSolstheim(x, y) ? 1.25f : level;
+    }
+
+    // OT3-1317: the scalar twin of snowLight in files/shaders/lib/light/clamp.glsl: the light left of `most` (the strongest channel)
+    // on paint whose darkest channel is `darkest`.
+    constexpr float sSnowRoom = 0.25f;
+    inline float snowLight(float darkest, float most)
+    {
+        if (most <= 1.f)
+            return most;
+        const float t = std::clamp((darkest - 0.4f) / 0.35f, 0.f, 1.f), pale = t * t * (3.f - 2.f * t);
+        const float held = 1.f + sSnowRoom * (1.f - std::exp((1.f - most) / sSnowRoom));
+        return most + (held - most) * pale;
+    }
+
+    // OT3-1213, OT3-1262: webDayCap on what glows brighter than white ([Shaders] web flame glow; glowPaint in objects.frag): a spell
+    // effect (all it adds to the picture, sprites and flat meshes), or a flame, 3 plus its gain. From 4 on dayCapPoint leaves the
+    // light alone. A candle's nine sprites lie on one another and reach four times white by themselves, so it gets the stronger hue
+    // alone. A torch and a campfire reach 1.6: with more than 1.4 their hottest spot would be paler than it was.
+    constexpr float sSpellGlow = 3.f;
+    inline float flameGlow(bool added, float size)
+    {
+        return added && size <= 5.f ? 4.f : 4.3f;
+    }
+
+    // OT3-1240: how far a flame is from its mean while its lamp moves between 0.25 and 1 (LightController): a tenth from the darkest to
+    // the brightest. Around the mean, so that no flame is darker for it on the whole.
+    inline float flameBreath(float lamp)
+    {
+        return std::clamp((lamp - 0.625f) * (0.1f / 0.75f), -0.05f, 0.05f);
+    }
+
+    // OT3-1213: is this the picture of a flame or its sparks? By the name, for most candles do not say in their file that they shine.
+    // Any path, any case. Smoke, steam and ash (tx_fireash00) are not.
+    inline bool isFlame(std::string_view path)
+    {
+        path.remove_prefix(std::min(path.find_last_of("/\\") + 1, path.size()));
+        constexpr std::string_view names[] = { "tx_firealpha", "tx_firespark", "tx_lavaspark", "tx_bm_karstaag_fire", "vfx_firealpha" };
+        const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; };
+        return std::any_of(std::begin(names), std::end(names), [&](std::string_view name) {
+            return path.size() >= name.size()
+                && std::equal(name.begin(), name.end(), path.begin(), [&](char a, char b) { return a == lower(b); });
+        });
     }
 
     // OT3-1312 GL1: particle systems that are light sources in the fiction (fire, frost and storm
@@ -165,6 +278,31 @@ namespace SceneUtil::WebClamps
     inline float plumeColour(float key, float emission)
     {
         return std::min(0.8f, key + emission);
+    }
+
+    // OT3-1320: which particle systems are lit as if they lay open to the sky (a normal that points up in the world) instead of along
+    // (1, 1, 1) of their model, which is lit by how the object was turned: blood, dust, smoke, the exhaust of centurions, the puffs of
+    // storms and snow. Not what shines: what is added to the picture, but for the steam over the pools of caves. Not spells, which
+    // have a white light of their own, and not the smoke of a lamp, whose light is beside or below it. A path as above.
+    inline bool isEvenlyLit(std::string_view path, bool additive)
+    {
+        for (std::string_view own : { "meshes/e/", "meshes/w/", "meshes/l/" })
+            if (path.substr(0, own.size()) == own)
+                return false;
+        if (!additive)
+            return true;
+        for (std::string_view pool : { "mold", "mud", "lava", "bone", "py" })
+            if (path.substr(0, 14) == "meshes/f/furn_" && path.substr(14, pool.size()) == pool
+                && path.substr(14 + pool.size()) == "cave_pool00.nif")
+                return true;
+        return false;
+    }
+
+    // OT3-1284: the glow of the ash puffs (an emission of 0.22, 0.14, 0 in ashcloud.nif) is the daylight inside a cloud of
+    // dust: of one channel, how much of the day's light (sun and sky) there is at this hour. Never more than by day.
+    inline float shareOfDay(float now, float day)
+    {
+        return day > 0.f ? std::clamp(now / day, 0.f, 1.f) : 1.f;
     }
 
     // Finding 1679: how many lights fit in the uniforms of a shader. A light is a mat4, four vectors. The Options menu

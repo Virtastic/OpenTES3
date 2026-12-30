@@ -32,7 +32,7 @@ test('OT3-2188: no scenario has a page switch in it that the WebGPU bake does no
   for (const f of readdirSync(DIR).filter((x) => x.endsWith('.mjs') && x !== '_bakeswitch.mjs')) {
     const code = readFileSync(join(DIR, f), 'utf8').replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '').replace(/\s\/\/ .*$/gm, '');
     read++;
-    for (const m of code.matchAll(/[?&][a-z0-9]+=[^&#'"`\s\\]*/gi)) for (const s of offBake(m[0])) bad.push(`${f}: ${s}`);
+    for (const m of code.matchAll(/(?:[?&][a-z0-9]+=[^&#'"`\s\\]*)+/gi)) for (const s of offBake(m[0])) bad.push(`${f}: ${s}`);
   }
   assert.ok(read > 500, `${read} files read`);
   assert.deepEqual(bad, [], 'use _bakeswitch.mjs lowGfx(), or boot that client with { renderer: \'webgl2\' }');

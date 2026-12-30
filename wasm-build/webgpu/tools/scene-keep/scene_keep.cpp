@@ -262,6 +262,8 @@ extern "C" void wgpuQueueSubmit(WGPUQueue, size_t, const WGPUCommandBuffer*)
     gPicture = h;
     gDraws.clear();
 }
+// Finding 2582: nobody answers here.
+extern "C" void omw_wg_work_done_js(const void*, int) {}
 // The batched pass (the layout of wgpu_scene.cpp's omw_wg_pass_replay_js), through the calls above.
 extern "C" int omw_wg_pass_replay_js(const void* pass, const void* words, int count)
 {

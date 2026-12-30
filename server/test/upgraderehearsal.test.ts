@@ -28,18 +28,23 @@ import { recentLogs } from '../src/log';
 import { readFullDoc, type PlayerDoc } from '../src/persist/playerstore';
 import { readFullCellDoc, type CellDoc } from '../src/persist/cellstore';
 
-// The fixture is written by OLD builds taken from git history (`git archive <commit>`). The image
-// build runs this suite on a copy of server/ with no repository: skip everything there.
-const HAVE_HISTORY = spawnSync('git', ['rev-parse', '--verify', '--quiet', '250907dd^{commit}'], { cwd: import.meta.dirname }).status === 0;
-const test = (HAVE_HISTORY ? nodeTest : nodeTest.skip) as typeof nodeTest;
 import { RecordStore } from '../src/persist/recordstore';
+import { NOT_FOR_THE_PAGE } from '../src/net/connection';
 import { validateRecord } from '../src/core/recordschema';
 import { TestClient } from './helpers';
 import {
   generateOldDataDir, runOld, writeTables, OLD_COMMIT, OLDEST_COMMIT, SETUP_WEEK_COMMIT, WORLD_ID, PEER_PASS, PASSWORD,
   L0, L1, SN, MH, SO, XC, FIXTURE_TAKEN, type OldDataDir,
-  LIVE_COMMIT, LIVE_ACCOUNTS, NEW_SINCE_LIVE_PLAYERS, NEW_SINCE_LIVE_CELLS, NEW_SINCE_LIVE_FACTS, MADE, liveSpec, runLive,
+  LIVE_COMMITS, BEFORE_CHRISTMAS, LIVE_ACCOUNTS, CHRISTMAS_PLAYERS, CHRISTMAS_CELLS, CHRISTMAS_FACTS,
+  NEW_SINCE_LIVE_PLAYERS, NEW_SINCE_LIVE_CELLS, NEW_PARTS, MADE, liveSpec, runLive,
 } from './upgradefixture';
+
+// The fixture is written by OLD builds taken from git history (`git archive <commit>`). The image build runs this suite on a copy
+// of server/ with no repository: everything here is skipped there, and says so. SO BEFORE A RELEASE IT IS RUN ONCE IN A CHECKOUT.
+const NOT_HERE = [OLD_COMMIT, OLDEST_COMMIT, SETUP_WEEK_COMMIT, BEFORE_CHRISTMAS, ...LIVE_COMMITS]
+  .filter((c) => spawnSync('git', ['rev-parse', '--verify', '--quiet', `${c}^{commit}`], { cwd: import.meta.dirname }).status !== 0);
+const NO_HISTORY = NOT_HERE.length > 0 ? `needs the git history, and it is not here: ${NOT_HERE.join(', ')}` : undefined;
+const test = ((name: string, a: never, b: never) => (NO_HISTORY ? nodeTest(name, { skip: NO_HISTORY }, () => {}) : nodeTest(name, a, b))) as typeof nodeTest;
 
 const N = Number(process.env.UPGRADE_REHEARSAL_N ?? 300);
 const SERVER_DIR = join(import.meta.dirname, '..');
@@ -485,8 +490,9 @@ test('alternative order: repair + migrate before the first boot ends in the same
   await b.close();
   const altP = players(dir);
   assert.equal(altP.size, finalPlayers.size);
-  // (positions: E's logins stamped a fresh `at` on the main path; huntsSeen: set by a login, finding 2125)
-  const facty = (d: PlayerDoc) => { const { positions: _p, huntsSeen: _h, ...r } = withoutKeyspace(d); return r; };
+  // (positions: E's logins stamped a fresh `at` on the main path; huntsSeen: set by a login, finding 2125; the days away: finding 748; where the clock
+  // of a character with Corprus stood: finding 2678, written at each login. When it worsens next, `corprus`, stays in the comparison: it is not due for weeks)
+  const facty = (d: PlayerDoc) => { const { positions: _p, huntsSeen: _h, clockSeenH: _c, awayHours: _a, corprusSeenH: _s, exited: _x, ...r } = withoutKeyspace(d); return r; };
   for (const [k, d] of finalPlayers) assert.deepEqual(facty(altP.get(k)!), facty(d), `${k}`);
   sameBig(cells(dir), finalCells, 'cell docs');
 });
@@ -543,22 +549,23 @@ for (const commit of [OLDEST_COMMIT, SETUP_WEEK_COMMIT]) test(`a build before fa
 });
 
 // ------------------------------------------------------------------------------------------
-// OT3-2120: THE CHRISTMAS RELEASE. The live server runs 8093645c; the release jumps over several
-// hundred commits. The live build itself writes the data (people play on it over the wire, see
+// OT3-2120: THE BUILD THAT IS LIVE, AND THIS ONE. The live build itself writes the data (people play on it over the wire, see
 // fixtures/livebuild.mjs), then: this build opens it, everybody is told exactly what the live build
 // would tell them, a second start changes nothing, parked sessions come back, and the live build put
-// back on the data this one has written (a deploy's rollback is images only) still opens it.
+// back on the data this one has written (a deploy's rollback is images only) still opens it and loses
+// nothing this build finds again. For every build of LIVE_COMMITS.
 
 interface Seen { charId: string; record: Record<string, unknown> | null; cell: Record<string, unknown>; told: Record<string, unknown> }
 interface Look { startMs: number; helloMs: number; seen: Record<string, Seen> }
 let live: { root: string; tables: string; chars: Record<string, string>; tokens: Record<string, string> };
-let toldByLive: Record<string, Seen>;
 const liveChar = (a: string): string => live.chars[a]!;
 const liveSpecOn = (root: string): Record<string, unknown> => liveSpec(root, live.tables);
 const placedIn = (root: string, cell = SN): CellDoc['placed'] => cells(root).get(cell)!.placed;
 /** Sent on a server tick, so whether one falls inside the short visit is chance. */
 const ON_A_TICK = ['PlayerTitles', 'FactionChannels', 'PlayerBusyMarks', 'WorldTime'];
-const settledView = (s: Seen): Seen => ({ ...s, record: noFights(s.record), told: Object.fromEntries(Object.entries(s.told)
+/** Finding 2672: the release no longer sends the page what it does not read of its record; the live build does. */
+const asThePageReads = (r: Seen['record']): Seen['record'] => r && Object.fromEntries(Object.entries(r).filter(([k]) => !(NOT_FOR_THE_PAGE as readonly string[]).includes(k)));
+const settledView = (s: Seen): Seen => ({ ...s, record: asThePageReads(noCorprusClock(noFights(s.record))), told: Object.fromEntries(Object.entries(s.told)
   .filter(([k, v]) => !ON_A_TICK.includes(k) && !(k === 'ObjectRelocate' && saysAgain(s.record, v as Record<string, unknown>)) && !(k === 'ObjectEnabled' && JSON.stringify(v).includes('"index":9401'))) ) }); // 9401: noFights
 type Facts = NonNullable<PlayerDoc['facts']>;
 /** The first pass after a start takes the mark of a walk that is over off an NPC, on both builds. The live build then
@@ -570,6 +577,12 @@ function saysAgain(r: Seen['record'], v: Record<string, unknown>): boolean {
 /** The record without those marks: whether the pass has been there is the visit's pace, not the build. */
 const walksOver = (r: Record<string, unknown>): Record<string, unknown> => (r['facts'] === undefined ? r : { ...r, facts: Object.fromEntries(Object.entries(r['facts'] as Facts)
   .map(([c, refs]) => [c, Object.fromEntries(Object.entries(refs).map(([k, f]) => { if (f.t !== 'moved') return [k, f]; const { id: _i, ...rest } = f; return [k, rest]; }))])) });
+/** Finding 2678: only this build says how far the character's Corprus has counted. */
+function noCorprusClock(r: Seen['record']): Seen['record'] {
+  if (!r) return r;
+  const { corprusSeenH: _c, ...rest } = r as Record<string, unknown>;
+  return rest as Seen['record'];
+}
 /** A private fight ends with its server, on both builds: a sweep on a timer clears its mark and
  *  tells the player that the original stands there again, inside a short visit or after it. */
 function noFights(r: Seen['record']): Seen['record'] {
@@ -580,7 +593,7 @@ function noFights(r: Seen['record']): Seen['record'] {
   return Object.keys(facts).length > 0 ? { ...rest, facts } : rest;
 }
 /** The files a graceful stop writes for the next start to read once (and what counts starts). */
-const HANDOVER = /(resume-tickets|departures|refusals|downed|dropped-talks)\.json$/;
+const HANDOVER = /(resume-tickets|departures|refusals|downed|dropped-talks|waiting-steps|inside-before)\.json$/;
 /** The data dir without those files, the sim peer's own login, and the world clock, which runs
  *  while a server is up: that is compared by itself. */
 function lasting(root: string): { rows: Record<string, unknown>; clock: { gameHour: number; day: number; month: number; year: number } } {
@@ -602,266 +615,311 @@ function sameButTheClock(root: string, was: ReturnType<typeof lasting>, msg: str
   return now;
 }
 
-test('live build: people play on 8093645c, and it writes the data dir', { timeout: 300_000 }, () => {
+interface Played { chars: Record<string, string>; tokens: Record<string, string>; refused: unknown[]; events: Record<string, { ok?: boolean } | null> }
+/** A fresh world, played on by `commit`'s own code. */
+function playOn(commit: string): { world: typeof live; played: Played } {
   const base = tmpDir('omw-live-');
   const root = join(base, 'data'), tables = writeTables(join(base, 'phase-tables'), true);
-  const p = runLive<{ chars: Record<string, string>; tokens: Record<string, string>; refused: unknown[]; events: Record<string, { ok?: boolean } | null> }>(LIVE_COMMIT, 'play', liveSpec(root, tables));
-  live = { root, tables, chars: p.chars, tokens: p.tokens };
-  assert.deepEqual(p.refused, [], 'the live server took everything they did');
-  for (const e of ['take', 'loot', 'mail']) assert.equal(p.events[e]?.ok, true, e);
-  // The world is worth rehearsing on: each kind of state is there.
-  const ava = players(root).get(liveChar('ava'))! as unknown as Record<string, unknown>;
-  for (const k of ['appearance', 'position', 'stats', 'spells', 'inventory', 'itemStates', 'equipment', 'quickKeys', 'mapNotes', 'mark', 'talkedTo', 'usedBooks', 'powers', 'corprus',
-    'selection', 'actives', 'journal', 'journalLog', 'topicLog', 'topics', 'globals', 'scripts', 'scriptVars', 'factions', 'factionReactions', 'memberVars', 'kills', 'timeOffsetHours', 'dispositions',
-    'questLoot', 'questLootOwed', 'creditedItems', 'claims', 'explored', 'shrines', 'settlement', 'lastDoor', 'weatherOverrides', 'lootWindows', 'facts']) assert.ok(ava[k] !== undefined, `ava has ${k}`);
-  const cleo = players(root).get(liveChar('cleo'))!;
-  assert.equal(cleo.bounty, 40);
-  assert.equal(cleo.stolen?.length, 1);
-  const sn = cells(root).get(SN)! as unknown as Record<string, unknown>;
-  for (const k of ['placed', 'deleted', 'moved', 'locks', 'traps', 'doors', 'containers', 'actorDeaths', 'enabled', 'follows', 'taken', 'unlocked', 'disarmed', 'awayActors', 'forkCorpses']) assert.ok(sn[k] !== undefined, `the cell has ${k}`);
-  assert.equal(Object.keys(placedIn(root)).length, 3);
-  const social = dumpDb(join(root, 'social.sqlite'));
-  for (const t of ['party', 'friend', 'mute', 'block']) assert.equal(social[t]!.length, 1, t);
-  assert.equal(social['party_member']!.length, 2);
-  assert.equal(dumpDb(join(root, 'players.db'))['mail']!.length, 1);
-  assert.ok(fs.existsSync(join(root, 'worlds', WORLD_ID, 'resume-tickets.json')), 'the graceful stop parked the sessions');
-});
-
-test('live build -> this one: the first start loses nothing, takes no time, and a second start changes nothing', { timeout: 300_000 }, async () => {
-  const root = copyDir(live.root);
-  const was = lasting(root);
-  const b = await boot(root, L0);
-  await b.close();
-  note('live.boot', { ...b.ms });
-  // The image's health check allows 10 s before the first failure counts, then three misses 30 s apart.
-  assert.ok(b.ms.start + b.ms.hello < 10_000, `the first start took ${b.ms.start + b.ms.hello} ms`);
-  // A migration may add a table: it starts empty, and is noted as applied. Nothing else may be new.
-  const now = lasting(root).rows;
-  for (const [f, tables] of Object.entries(was.rows)) {
-    if (typeof tables !== 'object' || !tables) continue;
-    const t = tables as Record<string, unknown>, after = now[f] as Record<string, unknown>;
-    for (const name of Object.keys(after)) if (!(name in t)) { assert.deepEqual(after[name], [], `${f}: the new table ${name} starts empty`); t[name] = []; }
-    if (t['schema_migrations']) {
-      const done = after['schema_migrations'] as string[];
-      assert.ok((t['schema_migrations'] as string[]).every((r) => done.includes(r)), `${f}: a migration already applied stays applied`);
-      t['schema_migrations'] = done;
-    }
+  const played = runLive<Played>(commit, 'play', liveSpec(root, tables));
+  return { world: { root, tables, chars: played.chars, tokens: played.tokens }, played };
+}
+/** sameBig for many: every place that differs in one run, not only the first. */
+class Differences {
+  private readonly found: string[] = [];
+  same(actual: unknown, expected: unknown, msg: string): void { try { sameBig(actual, expected, msg); } catch (e) { this.found.push(String((e as Error).message).slice(0, 400)); } }
+  none(msg: string): void { assert.ok(this.found.length === 0, `${msg}:\n${this.found.join('\n')}`); }
+}
+/** What the stored documents consist of: a type, and where it is written (`file:Name`: under another name; what it extends). */
+const STORED: Record<string, string[]> = {
+  PlayerDoc: ['persist/playerstore.ts'], PlacedObject: ['persist/cellstore.ts'], CellDoc: ['persist/cellstore.ts'],
+  FollowerPack: ['phase/followerpack.ts'], StolenLot: ['phase/followerpack.ts'], EscortWait: ['phase/escort.ts', 'phase/walkend.ts:StoredEnd'], EscortGuest: ['phase/escort.ts'],
+  SavedTake: ['persist/playerstore.ts'], OpenMenu: ['persist/playerstore.ts'], OwedSpawn: ['persist/playerstore.ts'], ItemStateDoc: ['persist/playerstore.ts'],
+  WalkOrder: ['core/walkorders.ts'], RespawnDue: ['phase/respawndead.ts', 'phase/respawndead.ts:DeadAt'], StandingGift: ['core/standinggifts.ts'], LawTalk: ['core/lawtalk.ts'],
+  CalledOut: ['core/calledout.ts'], DeathScene: ['core/deathscene.ts'], StolenEntry: ['core/stolen.ts'], MadeOrder: ['core/scriptmade.ts'], Fact: ['phase/facts.ts'],
+};
+type Parts = Map<string, Set<string>>;
+/** Every part of the type `name`, at any depth: `gains.srv` -> what it is declared as (up to a brace: what stands in it has rows of its own). */
+function partsOf(src: string, name: string): Parts {
+  const out: Parts = new Map(), at = src.search(new RegExp(`^(?:export )?(?:interface|type) ${name}\\b`, 'm'));
+  if (at < 0) return out;
+  const isType = /^(?:export )?type /.test(src.slice(at)), s = src.slice(at, at + 60_000).replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, ''), into: string[] = [];
+  let last = '';
+  const re = /(\w+)\??:([^{};]*)|[{};]/g;
+  re.lastIndex = s.indexOf(name) + name.length;
+  for (let m = re.exec(s); m; m = re.exec(s)) {
+    if (m[1]) {
+      last = m[1];
+      const path = [...into, last].filter(Boolean).join('.');
+      (out.get(path) ?? out.set(path, new Set()).get(path)!).add(m[2]!.replace(/\s+/g, ' ').trim());
+    } else if (m[0] === '{') { into.push(last); last = ''; } else if (m[0] === '}') {
+      last = into.pop() ?? '';
+      if (!isType && into.length === 0) return out;
+    } else { if (isType && into.length === 0) return out; last = ''; }
   }
-  const first = sameButTheClock(root, was, 'the first start changed or lost a stored row');
-  const again = await boot(root, L0);
-  await again.close();
-  sameButTheClock(root, first, 'a second start changed something');
-});
-
-test('live build -> this one: everybody is told exactly what the live build tells them', { timeout: 300_000 }, () => {
-  const old = runLive<Look>(LIVE_COMMIT, 'look', liveSpecOn(copyDir(live.root)));
-  const now = runLive<Look>('current', 'look', liveSpecOn(copyDir(live.root)));
-  toldByLive = old.seen;
-  // Finding 752: they come in one after the other, so nobody's friend is there. The release says so, however long a
-  // login takes; the live build could still call the one who had just left online, or not, by the pace of the machine.
-  const slow = runLive<Look>('current', 'look', { ...liveSpecOn(copyDir(live.root)), slowMs: 1_100 });
-  type Row = { name: string; online: boolean; playerId?: number; cellKey?: string };
-  const rows = (s: Seen, e: 'FriendList' | 'PartyState'): Row[] => ((s.told[e] as Record<string, unknown> | undefined)?.[e === 'FriendList' ? 'friends' : 'members'] ?? []) as Row[];
-  const there = (s: Seen) => [...rows(s, 'FriendList'), ...rows(s, 'PartyState')].filter((r) => r.online).map((r) => r.name);
-  assert.deepEqual(['ava', 'bram'].map((a) => [rows(now.seen[a]!, 'FriendList').length, rows(now.seen[a]!, 'PartyState').length]), [[1, 2], [1, 2]], 'a friend and a party to say it of');
-  for (const a of LIVE_ACCOUNTS) {
-    const me = rows(now.seen[a]!, 'PartyState').length > 0 ? 1 : 0;
-    for (const s of [now.seen[a]!, slow.seen[a]!]) assert.equal(there(s).length, me, `${a} is told who is here: ${there(s).join()}`);
-    for (const e of ['FriendList', 'PartyState'] as const) sameBig(slow.seen[a]!.told[e], now.seen[a]!.told[e], `${a}: a slow login is told another ${e}`);
-    for (const e of ['FriendList', 'PartyState'] as const) for (const [i, r] of rows(old.seen[a]!, e).entries()) {
-      if (r.online && rows(now.seen[a]!, e)[i]?.name === r.name && !rows(now.seen[a]!, e)[i]!.online) { r.online = false; delete r.cellKey; }
-    }
+  return out;
+}
+/** `commit`: a live build; undefined: this tree. */
+function storedParts(commit: string | undefined, name: string): Parts {
+  const all: Parts = new Map();
+  for (const where of STORED[name]!) {
+    const [file, as] = where.split(':') as [string, string | undefined];
+    const r = commit === undefined ? undefined : spawnSync('git', ['show', `${commit}:server/src/${file}`], { cwd: SERVER_DIR, encoding: 'utf8' });
+    const src = r ? (r.status === 0 ? r.stdout : '') : fs.readFileSync(join(SERVER_DIR, 'src', file), 'utf8');
+    for (const [k, v] of partsOf(src, as ?? name)) all.set(k, new Set([...(all.get(k) ?? []), ...v]));
   }
-  for (const a of LIVE_ACCOUNTS) {
-    assert.ok(old.seen[a]!.record, `${a} has a record`);
-    // What the release adds to the friend list, and what it says for somebody who set nothing (findings 1100, 1101).
-    const friends = now.seen[a]!.told['FriendList'] as Record<string, unknown> | undefined, before = old.seen[a]!.told['FriendList'] as Record<string, unknown> | undefined;
-    if (friends && before) {
-      const added = Object.keys(friends).filter((k) => !(k in before));
-      assert.deepEqual(Object.fromEntries(added.map((k) => [k, friends[k]])), { availability: 'online', partyInvites: [], presence: 'friends' }, `${a}: the friend list`);
-      for (const k of added) delete friends[k];
-    }
-    if (a === 'ava') { // Finding 1140: the body of her own fight lies there with its loot; the live build hid it at the next load.
-      const mine = now.seen[a]!.cell as { deaths: string[]; disabled: string[] }, body = 'c:100:1';
-      assert.ok(mine.deaths.includes(body) && !mine.disabled.includes(body) && (old.seen[a]!.cell['disabled'] as string[]).includes(body), 'her kill lies there');
-      now.seen[a]!.cell = { ...mine, deaths: mine.deaths.filter((k) => k !== body), disabled: old.seen[a]!.cell['disabled'] };
-      assert.deepEqual([...mine.disabled, body].sort(), [...(old.seen[a]!.cell['disabled'] as string[])].sort(), 'and nothing else that was hidden shows');
-    }
-    // Finding 1121: when the login works out the maximum again, magicka and fatigue keep their share of it. The live build kept the number.
-    const bars = (r: Seen['record']) => (r as unknown as PlayerDoc).stats?.dynamic as Record<string, { c: number; b: number }> | undefined;
-    const saved = bars(players(live.root).get(liveChar(a))! as unknown as Seen['record']), mine = bars(now.seen[a]!.record), theirs = bars(old.seen[a]!.record);
-    if (saved && mine && theirs) for (const k of ['mp', 'ft'] as const) {
-      if (!saved[k] || !mine[k] || !theirs[k] || saved[k].b <= 0 || mine[k].b === saved[k].b) continue;
-      assert.ok(Math.abs(mine[k].c / mine[k].b - Math.min(1, saved[k].c / saved[k].b)) < 1e-6, `${a}: ${k} ${saved[k].c}/${saved[k].b} -> ${mine[k].c}/${mine[k].b}`);
-      mine[k].c = theirs[k].c;
-    }
-    // Finding 1460: the release adds where somebody hidden here has gone, by this character's own facts, and only for those hidden on both builds.
-    const cell = now.seen[a]!.cell as { cellKey?: string; disabled?: string[]; elsewhere?: Record<string, string> };
-    if (cell.elsewhere) {
-      assert.ok(!('elsewhere' in old.seen[a]!.cell), 'the live build has no such field');
-      const facts = ((now.seen[a]!.record?.['facts'] ?? {}) as Facts)[SN] ?? {};
-      for (const [r, at] of Object.entries(cell.elsewhere)) {
-        const f = facts[r];
-        assert.ok(cell.disabled?.includes(r) && f?.t === 'moved' && f.cell === at, `${a}: ${r} is said to be in ${at}`);
+  return all;
+}
+/** Declared in other words, with the same in it. */
+const SAME_BUT_NAMED: Record<string, string> = { 'CellDoc follows.escort': 'EscortOrder' }; // an x, y, z and duration on both: a Follow's end has another place (finding 1064)
+/** Without the moment of a visit (positions.at, a corpse's own clock). */
+// (corprusSeenH: the world's clock at the last look, another at every visit)
+const timeless = <T>(v: T): T => JSON.parse(JSON.stringify(v).replace(/"corprusSeenH":-?[\d.e+-]+/g, '"corprusSeenH":"then"').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'then').replace(/\b1[789]\d{11}\b/g, '0')) as T;
+/** What this build may tell somebody at a login that the live one does not: the event, and why. */
+const NEWS: Record<string, string> = { TalkNotCounted: 'OT3-3428: a refused talk does not count as the first one, said again to a page that lost its line' };
+/** What a server that was killed held beside the packs: two gems picked up, a glove it gave, five coins paid; and cleo paid her last. */
+const held = (cleosGold: number) => ({ plantGains: { ava: [['rh_gem', 2]] }, plantOwed: { ava: [{ id: 'rh_glove', n: 1, behind: 1 }] }, plantCoins: { ava: -5, cleo: -cleosGold } });
+const packOf = (s: Seen): Record<string, number> => Object.fromEntries(((s.record?.['inventory'] ?? []) as { id: string; n: number }[]).map((i) => [i.id, i.n]));
+
+for (const [nth, LIVE] of LIVE_COMMITS.entries()) {
+  test(`live build ${LIVE}: people play on it, and it writes the data dir`, { timeout: 300_000 }, () => {
+    live = undefined!; // the tests after this one never go on with another build's world
+    const { world, played } = playOn(LIVE), { root } = world;
+    assert.deepEqual(played.refused, [], 'the live server took everything they did');
+    for (const e of ['take', 'loot', 'mail']) assert.equal(played.events[e]?.ok, true, e);
+    // The world is worth rehearsing on: each kind of state is there.
+    const ava = players(root).get(world.chars['ava']!)! as unknown as Record<string, unknown>;
+    for (const k of ['appearance', 'position', 'stats', 'spells', 'inventory', 'itemStates', 'equipment', 'quickKeys', 'mapNotes', 'mark', 'talkedTo', 'usedBooks', 'powers', 'corprus',
+      'selection', 'actives', 'journal', 'journalLog', 'topicLog', 'topics', 'globals', 'scripts', 'scriptVars', 'factions', 'factionReactions', 'memberVars', 'kills', 'timeOffsetHours', 'dispositions',
+      'questLoot', 'questLootOwed', 'creditedItems', 'claims', 'explored', 'shrines', 'settlement', 'lastDoor', 'weatherOverrides', 'lootWindows', 'facts']) assert.ok(ava[k] !== undefined, `ava has ${k}`);
+    const cleo = players(root).get(world.chars['cleo']!)!;
+    assert.equal(cleo.bounty, 40);
+    assert.equal(cleo.stolen?.length, 1);
+    const sn = cells(root).get(SN)! as unknown as Record<string, unknown>;
+    for (const k of ['placed', 'deleted', 'moved', 'locks', 'traps', 'doors', 'containers', 'actorDeaths', 'enabled', 'follows', 'taken', 'unlocked', 'disarmed', 'awayActors', 'forkCorpses']) assert.ok(sn[k] !== undefined, `the cell has ${k}`);
+    assert.equal(Object.keys(placedIn(root)).length, 3);
+    const social = dumpDb(join(root, 'social.sqlite'));
+    for (const t of ['party', 'friend', 'mute', 'block']) assert.equal(social[t]!.length, 1, t);
+    assert.equal(social['party_member']!.length, 2);
+    assert.equal(dumpDb(join(root, 'players.db'))['mail']!.length, 1);
+    assert.ok(fs.existsSync(join(root, 'worlds', WORLD_ID, 'resume-tickets.json')), 'the graceful stop parked the sessions');
+    // And what the Christmas release keeps beside that, through the live build's own stores.
+    runLive(LIVE, 'plant', { ...liveSpec(root, world.tables), chars: world.chars, kills: [], plantCells: CHRISTMAS_CELLS,
+      plantPlayers: { ...CHRISTMAS_PLAYERS, ava: { ...CHRISTMAS_PLAYERS.ava, facts: CHRISTMAS_FACTS } } });
+    const rich = players(root).get(world.chars['ava']!)! as unknown as Record<string, unknown>;
+    for (const k of Object.keys(CHRISTMAS_PLAYERS.ava)) assert.ok(rich[k] !== undefined, `ava has ${k}`);
+    live = world;
+  });
+
+  test(`live build ${LIVE} -> this one: the first start loses nothing, takes no time, and a second start changes nothing`, { timeout: 300_000 }, async () => {
+    const root = copyDir(live.root);
+    const was = lasting(root);
+    const b = await boot(root, L0);
+    await b.close();
+    note('live.boot', { live: LIVE, ...b.ms });
+    // The image's health check allows 10 s before the first failure counts, then three misses 30 s apart.
+    assert.ok(b.ms.start + b.ms.hello < 10_000, `the first start took ${b.ms.start + b.ms.hello} ms`);
+    // A migration may add a table: it starts empty, and is noted as applied. Nothing else may be new.
+    const now = lasting(root).rows;
+    for (const [f, tables] of Object.entries(was.rows)) {
+      if (typeof tables !== 'object' || !tables) continue;
+      const t = tables as Record<string, unknown>, after = now[f] as Record<string, unknown>;
+      for (const name of Object.keys(after)) if (!(name in t)) { assert.deepEqual(after[name], [], `${f}: the new table ${name} starts empty`); t[name] = []; }
+      if (t['schema_migrations']) {
+        const done = after['schema_migrations'] as string[];
+        assert.ok((t['schema_migrations'] as string[]).every((r) => done.includes(r)), `${f}: a migration already applied stays applied`);
+        t['schema_migrations'] = done;
       }
-      delete cell.elsewhere;
     }
-    sameBig(settledView(now.seen[a]!), settledView(old.seen[a]!), `${a}: the release tells this character something else`);
-  }
-  // Not an empty comparison: the parts that would hurt.
-  const ava = now.seen['ava']!, bram = now.seen['bram']!, cleo = now.seen['cleo']!;
-  assert.deepEqual((ava.told['JournalSync'] as { quests: unknown }).quests, { rh_qa: 20, rh_qt: 10 });
-  assert.ok((ava.cell['deaths'] as string[]).includes('c:9301:1'), 'a shared corpse still lies there');
-  assert.equal((ava.cell['doors'] as Record<string, boolean>)['c:9101:1'], true);
-  assert.equal((bram.told['MailBox'] as { mails: { items: unknown[] }[] }).mails[0]!.items.length, 2, 'the letter still holds both things');
-  assert.equal((bram.told['PartyState'] as { members: unknown[] }).members.length, 2);
-  assert.equal((cleo.told['FriendList'] as { muted: unknown[] }).muted.length, 1);
-  assert.equal(cleo.record!['bounty'], 40);
-});
+    const first = sameButTheClock(root, was, 'the first start changed or lost a stored row');
+    const again = await boot(root, L0);
+    await again.close();
+    sameButTheClock(root, first, 'a second start changed something');
+  });
 
-test('live build -> this one: script classes switched on, and off again: everybody is told the same, and nothing stored differs', { timeout: 300_000 }, () => {
-  const tables = writeTables(join(tmpDir('omw-classes-'), 'phase-tables'), true);
-  fs.writeFileSync(join(tables, 'script-classes.json'), JSON.stringify({ sleepers: { run: 'client' }, rh_timer: { run: 'client' }, rh_script: { run: 'client' }, rh_world: { run: 'world' } }));
-  /** Without the moment of a visit (positions.at, a corpse's own clock). */
-  const timeless = <T>(v: T): T => JSON.parse(JSON.stringify(v).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'then').replace(/\b1[789]\d{11}\b/g, '0')) as T;
-  const visit = (root: string, scriptClasses: boolean) => {
-    const seen = runLive<Look>('current', 'look', { ...liveSpecOn(root), tables, sharing: { scriptClasses } }).seen;
-    return { seen, rows: timeless([...players(root), ...cells(root)]) };
-  };
-  const [kept, turned] = [copyDir(live.root), copyDir(live.root)];
-  const news = new Set<string>();
-  for (const [i, on] of [true, false].entries()) {
-    const off = visit(kept, false), now = visit(turned, on);
+  test(`live build ${LIVE} -> this one: everybody is told exactly what the live build tells them`, { timeout: 300_000 }, () => {
+    const old = runLive<Look>(LIVE, 'look', liveSpecOn(copyDir(live.root)));
+    const now = runLive<Look>('current', 'look', liveSpecOn(copyDir(live.root)));
+    // Finding 752: they come in one after the other, so nobody's friend is there. It is said so, however long a login takes.
+    const slow = runLive<Look>('current', 'look', { ...liveSpecOn(copyDir(live.root)), slowMs: 1_100 });
+    type Row = { name: string; online: boolean; playerId?: number; cellKey?: string };
+    const rows = (s: Seen, e: 'FriendList' | 'PartyState'): Row[] => ((s.told[e] as Record<string, unknown> | undefined)?.[e === 'FriendList' ? 'friends' : 'members'] ?? []) as Row[];
+    const there = (s: Seen) => [...rows(s, 'FriendList'), ...rows(s, 'PartyState')].filter((r) => r.online).map((r) => r.name);
+    assert.deepEqual(['ava', 'bram'].map((a) => [rows(now.seen[a]!, 'FriendList').length, rows(now.seen[a]!, 'PartyState').length]), [[1, 2], [1, 2]], 'a friend and a party to say it of');
+    const differ = new Differences();
     for (const a of LIVE_ACCOUNTS) {
-      const [was, is] = [timeless(settledView(off.seen[a]!)), timeless(settledView(now.seen[a]!))];
-      for (const k of new Set([...Object.keys(was.told), ...Object.keys(is.told)])) {
-        if (JSON.stringify(was.told[k]) === JSON.stringify(is.told[k])) continue;
-        if (on) { news.add(k); continue; }
-        sameBig(is.told[k], was.told[k], `${a}: switched off again, told another ${k}`);
+      const me = rows(now.seen[a]!, 'PartyState').length > 0 ? 1 : 0;
+      for (const s of [now.seen[a]!, slow.seen[a]!]) assert.equal(there(s).length, me, `${a} is told who is here: ${there(s).join()}`);
+      for (const e of ['FriendList', 'PartyState'] as const) differ.same(slow.seen[a]!.told[e], now.seen[a]!.told[e], `${a}: a slow login is told another ${e}`);
+      assert.ok(old.seen[a]!.record, `${a} has a record`);
+      const [is, was] = [settledView(now.seen[a]!), settledView(old.seen[a]!)];
+      // Finding 2597: whoever has no story global is told so. The build before said nothing. Whoever has one is compared as ever.
+      const globals = is.told['GlobalVarSync'] as { globals?: Record<string, unknown> } | undefined;
+      if (globals && was.told['GlobalVarSync'] === undefined) {
+        differ.same(Object.keys(globals.globals ?? {}).length, 0, `${a}: story globals the build before did not tell`);
+        delete is.told['GlobalVarSync'];
       }
-      sameBig(is.record, was.record, `${a}: visit ${i + 1}, the record`);
-      sameBig(is.cell, was.cell, `${a}: visit ${i + 1}, the cell`);
+      differ.same(is.record, was.record, `${a}: the record`);
+      differ.same(is.cell, was.cell, `${a}: the cell`);
+      for (const e of new Set([...Object.keys(is.told), ...Object.keys(was.told)])) if (!(NEWS[e] && was.told[e] === undefined)) differ.same(is.told[e], was.told[e], `${a}: told another ${e}`);
     }
-    sameBig(now.rows, off.rows, `visit ${i + 1}: what is stored`);
-  }
-  note('classes.news', { told: [...news].sort() });
-  assert.deepEqual([...news].filter((k) => !/^(ScriptClasses|OwnLocalScripts|OwnScripts|ContentTables?)$/.test(k)), [], 'on, only the table of the classes is news');
-});
+    differ.none('this build tells somebody something else');
+    assert.ok(JSON.stringify(now.seen['ava']!.told['TalkNotCounted']).includes('"index":9405'), 'and the one piece of news is said, of whom it is about');
+    // Not an empty comparison: the parts that would hurt.
+    const ava = now.seen['ava']!, bram = now.seen['bram']!, cleo = now.seen['cleo']!;
+    assert.equal(typeof ava.record?.['corprusSeenH'], 'number', 'finding 2678: the clock the comparison leaves out is stored');
+    assert.deepEqual((ava.told['JournalSync'] as { quests: unknown }).quests, { rh_qa: 20, rh_qt: 10 });
+    assert.ok((ava.cell['deaths'] as string[]).includes('c:9301:1'), 'a shared corpse still lies there');
+    assert.equal((ava.cell['doors'] as Record<string, boolean>)['c:9101:1'], true);
+    assert.equal((bram.told['MailBox'] as { mails: { items: unknown[] }[] }).mails[0]!.items.length, 2, 'the letter still holds both things');
+    assert.equal((bram.told['PartyState'] as { members: unknown[] }).members.length, 2);
+    assert.equal((cleo.told['FriendList'] as { muted: unknown[] }).muted.length, 1);
+    assert.equal(cleo.record!['bounty'], 40);
+  });
 
-test('live build -> this one: the sessions parked by the stop come back as the same characters', { timeout: 120_000 }, () => {
-  const r = runLive<{ resumed: Record<string, unknown> }>('current', 'resume', { ...liveSpecOn(copyDir(live.root)), tokens: live.tokens });
-  assert.deepEqual(r.resumed, live.chars);
-});
+  // This build against itself, so on the first world only.
+  if (nth === 0) test(`live build ${LIVE} -> this one: script classes switched on, and off again: everybody is told the same, and nothing stored differs`, { timeout: 300_000 }, () => {
+    const tables = writeTables(join(tmpDir('omw-classes-'), 'phase-tables'), true);
+    fs.writeFileSync(join(tables, 'script-classes.json'), JSON.stringify({ sleepers: { run: 'client' }, rh_timer: { run: 'client' }, rh_script: { run: 'client' }, rh_world: { run: 'world' } }));
+    const visit = (root: string, scriptClasses: boolean) => {
+      const seen = runLive<Look>('current', 'look', { ...liveSpecOn(root), tables, sharing: { scriptClasses } }).seen;
+      return { seen, rows: timeless([...players(root), ...cells(root)]) };
+    };
+    const [kept, turned] = [copyDir(live.root), copyDir(live.root)];
+    const news = new Set<string>();
+    for (const [i, on] of [true, false].entries()) {
+      const off = visit(kept, false), now = visit(turned, on);
+      for (const a of LIVE_ACCOUNTS) {
+        const [was, is] = [timeless(settledView(off.seen[a]!)), timeless(settledView(now.seen[a]!))];
+        for (const k of new Set([...Object.keys(was.told), ...Object.keys(is.told)])) {
+          if (JSON.stringify(was.told[k]) === JSON.stringify(is.told[k])) continue;
+          if (on) { news.add(k); continue; }
+          sameBig(is.told[k], was.told[k], `${a}: switched off again, told another ${k}`);
+        }
+        sameBig(is.record, was.record, `${a}: visit ${i + 1}, the record`);
+        sameBig(is.cell, was.cell, `${a}: visit ${i + 1}, the cell`);
+      }
+      sameBig(now.rows, off.rows, `visit ${i + 1}: what is stored`);
+    }
+    note('classes.news', { told: [...news].sort() });
+    assert.deepEqual([...news].filter((k) => !/^(ScriptClasses|OwnLocalScripts|OwnScripts|ContentTables?)$/.test(k)), [], 'on, only the table of the classes is news');
+  });
 
-test('live build put back on what this one wrote (images-only rollback): what it opens, what it cannot see, what it breaks', { timeout: 300_000 }, async () => {
-  // The release starts, people log in and out, and it leaves every field the live build does not know.
-  const root = copyDir(live.root);
-  runLive('current', 'look', liveSpecOn(root));
-  runLive('current', 'plant', { ...liveSpecOn(root), chars: live.chars, kills: [], plantPlayers: { ...NEW_SINCE_LIVE_PLAYERS, ava: { ...NEW_SINCE_LIVE_PLAYERS.ava, facts: NEW_SINCE_LIVE_FACTS } }, plantCells: NEW_SINCE_LIVE_CELLS, plantGains: { ava: [['rh_gem', 2]] }, plantOwed: { ava: [{ id: 'rh_glove', n: 1 }] } });
-  const written = players(root), writtenCells = cells(root);
-  const sql = <T>(q: string, ...a: string[]): T => { const db = new DatabaseSync(join(root, 'players.db')); try { return db.prepare(q).get(...a) as T; } finally { db.close(); } };
-  sql('INSERT INTO map_tiles (key, cell, px) VALUES (?, ?, ?)', liveChar('ava'), SN, 'px'); // finding 723: a table the live build has not
-  const store = new RecordStore(root), made: Record<string, string> = {}; // finding 1921
-  await store.ready();
-  for (const [k, [kind, data]] of Object.entries(MADE)) {
-    assert.equal(validateRecord(kind, data as never), undefined, `${k}: the release makes it`);
-    made[k] = (await store.create(kind, data as never, 'ava')).recordNetId;
-  }
-  await store.close();
-  const ava = () => players(root).get(liveChar('ava'))! as unknown as Record<string, unknown>;
-  for (const k of Object.keys(NEW_SINCE_LIVE_PLAYERS.ava)) assert.ok(ava()[k] !== undefined, `the release wrote ${k}`);
-  assert.deepEqual(ava()['gains'], [{ id: 'rh_gem', n: 2 }], 'a killed release leaves the last pickups beside the pack');
-  assert.deepEqual(ava()['owed'], [{ id: 'rh_glove', n: 1 }], '...and what it gave and no declaration has shown (finding 1161)');
+  test(`live build ${LIVE} -> this one: the sessions parked by the stop come back as the same characters`, { timeout: 120_000 }, () => {
+    const r = runLive<{ resumed: Record<string, unknown> }>('current', 'resume', { ...liveSpecOn(copyDir(live.root)), tokens: live.tokens });
+    assert.deepEqual(r.resumed, live.chars);
+  });
 
-  // The answer is only as good as the list: a field of PlayerDoc or CellDoc the live build lacks and nobody planted here.
-  const fieldsOf = (src: string, name: string): string[] => {
-    const at = src.indexOf(`export interface ${name} {`);
-    return [...src.slice(at, src.indexOf('\n}', at)).matchAll(/^  (\w+)\??:/gm)].map((m) => m[1]!);
-  };
-  for (const [name, file, planted] of [['PlayerDoc', 'playerstore.ts', [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains', 'owed']], ['CellDoc', 'cellstore.ts', Object.keys(NEW_SINCE_LIVE_CELLS[0]!.doc)]] as const) {
-    const then = fieldsOf(spawnSync('git', ['show', `${LIVE_COMMIT}:./src/persist/${file}`], { cwd: SERVER_DIR, encoding: 'utf8' }).stdout, name);
-    const now = fieldsOf(fs.readFileSync(join(SERVER_DIR, 'src', 'persist', file), 'utf8'), name);
-    assert.ok(then.length > 10 && now.length >= then.length, `${name}: read ${then.length} and ${now.length} fields`);
-    assert.deepEqual(now.filter((f) => !then.includes(f) && !(planted as readonly string[]).includes(f)), [], `new ${name} fields: add them to NEW_SINCE_LIVE_* (upgradefixture.ts) and see what a rollback does with them`);
-  }
-  // Nor may a field the live build knows change its shape, at any depth: it reads the new one as the old (finding 917: a
-  // list of ids became counts under the same name, and every such shop would have thrown). An optional part more at the end of a
-  // row (dispositions, forkCorpses) does not count: the live build does not read it.
-  const shapes = (src: string): Map<string, Set<string>> => {
-    const out = new Map<string, Set<string>>();
-    for (const m of src.replace(/\/\/.*$/gm, '').matchAll(/^ +(\w+)\??: ([^;=(]+);/gm)) out.set(m[1]!, (out.get(m[1]!) ?? new Set()).add(m[2]!.trim()));
-    return out;
-  };
-  const reshaped: string[] = [];
-  for (const file of ['playerstore.ts', 'cellstore.ts']) {
-    const then = shapes(spawnSync('git', ['show', `${LIVE_COMMIT}:./src/persist/${file}`], { cwd: SERVER_DIR, encoding: 'utf8' }).stdout);
-    const now = shapes(fs.readFileSync(join(SERVER_DIR, 'src', 'persist', file), 'utf8'));
-    assert.ok(then.size > 50, `${file}: read ${then.size} fields`);
-    for (const [k, types] of then) if (now.has(k) && [...types].some((x) => !now.get(k)!.has(x))) reshaped.push(k);
-  }
-  // corprus (finding 1782): `k` stands beside w and next, or alone. The old page (its own lines, run) takes a record without w for none and says so, and its server
-  // then forgets the k: after-rollback.mjs puts it back (the last test here).
-  assert.deepEqual(reshaped.filter((k) => k !== 'corprus'), [], 'a stored field changed its shape: what does the live build do with it?');
+  test(`this build -> ${LIVE}: every stored part it does not know is on the list, and none it knows became another`, () => {
+    // The next test is only as good as the list: a part the live build lacks and nobody laid down there.
+    const unlisted: string[] = [], other: string[] = [];
+    for (const name of Object.keys(STORED)) {
+      const then = storedParts(LIVE, name), now = storedParts(undefined, name);
+      assert.ok(then.size > 1 && now.size > 1, `${name}: read ${then.size} and ${now.size} parts`);
+      const fresh = [...now.keys()].filter((k) => !then.has(k) && !Object.keys(NEW_PARTS[name] ?? {}).some((x) => k === x || k.startsWith(`${x}.`)));
+      unlisted.push(...fresh.map((k) => `${name} ${k}`));
+      // Nor may a part it knows be something else, or gone: it reads the new one as the old (finding 917: a list of ids became
+      // counts under the same name, and every such shop would have thrown).
+      for (const [k, types] of then) if (!now.has(k)) other.push(`${name} ${k}: gone`);
+      else if ([...types].some((x) => !now.get(k)!.has(x)) && !now.get(k)!.has(SAME_BUT_NAMED[`${name} ${k}`] ?? '-')) other.push(`${name} ${k}: ${[...types].join(' | ')} -> ${[...now.get(k)!].join(' | ')}`);
+    }
+    assert.deepEqual(unlisted, [], 'add it to NEW_PARTS and NEW_SINCE_LIVE_* (upgradefixture.ts) and see what a rollback does with it');
+    assert.deepEqual(other, [], 'what does the live build do with it?');
+  });
 
-  // Back to the live build. Everybody gets in, and every field it knows reads as before.
-  const old = runLive<Look>(LIVE_COMMIT, 'look', { ...liveSpecOn(root),
-    then: { ava: [['ContainerOpen', { ref: { __refnum: { index: 9426, contentFile: 1 } }, cellKey: SN }]],
-      bram: [['PlayerAttributes', { strength: 125, intelligence: 45 }], ['PlayerSkills', { longblade: 31, sneak: 120 }]] } });
-  const known = (r: Record<string, unknown> | null): Record<string, unknown> => { // the record without what is new, the clock-stamped position and what was planted
-    const { positions: _p, creditedItems: _c, stats: _s, ...rest } = noFights(r)!;
-    for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains', 'owed']) if (k !== 'creditedItems') delete (rest as Record<string, unknown>)[k];
-    const facts = structuredClone((rest as { facts?: Facts }).facts);
-    for (const ref of Object.keys(NEW_SINCE_LIVE_FACTS[SN]!)) delete facts?.[SN]?.[ref];
-    return walksOver({ ...rest, ...(facts ? { facts } : {}) });
-  };
-  for (const a of LIVE_ACCOUNTS) sameBig(known(old.seen[a]!.record), known(toldByLive[a]!.record), `${a} back on the live build`);
-  for (const a of LIVE_ACCOUNTS) for (const e of ['JournalSync', 'GlobalVarSync', 'GlobalScriptsSync', 'SelfTalkedTo', 'MailBox', 'WeatherOverrides']) {
-    const unread = (v: unknown): unknown => JSON.parse(JSON.stringify(v ?? null).replace(/"seen":true/g, '"seen":false').replace(/"unseen":\d+/g, '"unseen":0')); // they read it in between
-    sameBig(unread(old.seen[a]!.told[e]), unread(toldByLive[a]!.told[e]), `${a}: ${e}`);
-  }
-  // CANNOT SEE: the last pickups of a release that was killed (a graceful stop counts them first).
-  assert.equal((old.seen['ava']!.record!['inventory'] as { id: string }[]).some((i) => i.id === 'rh_gem'), false);
-  // ...and the bodies of those whom a quest's script killed (finding 1490): dead and hidden, as the live build has always had them.
-  const hidden = old.seen['ava']!.cell['disabled'] as string[], planted = Object.entries(NEW_SINCE_LIVE_FACTS[SN]!);
-  for (const [ref, f] of planted) assert.equal(hidden.includes(ref), f.t === 'dead' || f.t === 'disabled', `${ref} (${f.t}) on the live build`);
-  // NOT GIVEN TO ANYBODY (finding 1921): a potion or an enchantment past the old bounds. The page of the live build puts the pack back
-  // without it and says so, and then it is gone from the pack for good. Its record stays.
-  const recordsTold = (l: Look): string => JSON.stringify(l.seen['ava']!.told['RecordsSync'] ?? null);
-  assert.deepEqual(Object.keys(made).filter((k) => recordsTold(old).includes(`"${made[k]}"`)), ['plain']);
-  // BREAKS, FOR GOOD: a base value past 110 is stored as 110 at the next declaration.
-  const bram = players(root).get(liveChar('bram'))!;
-  assert.equal(bram.stats!.attributes!['strength'], 110);
-  assert.equal(bram.stats!.skills!['sneak'], 110);
-  // Everything else new is carried through untouched, so putting the release on again finds it.
-  for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains', 'owed']) assert.deepEqual(ava()[k], (written.get(liveChar('ava'))! as unknown as Record<string, unknown>)[k], `${k} survives the live build`);
-  for (const [ref, f] of planted) assert.deepEqual((ava()['facts'] as Facts)[SN]?.[ref], f, `the fact on ${ref} survives the live build`);
-  assert.equal(sql<{ n: number }>('SELECT count(*) n FROM map_tiles').n, 1, 'the painted map waits');
-  const sn = cells(root).get(SN)!, was = writtenCells.get(SN)!;
-  assert.deepEqual(sn.stuckArrows, was.stuckArrows);
-  assert.deepEqual((sn as { leftOn?: unknown }).leftOn, (was as { leftOn?: unknown }).leftOn);
-  assert.ok((sn as { leftOn?: unknown }).leftOn);
-  assert.deepEqual(sn.farBodies, was.farBodies); // finding 1143
-  assert.deepEqual([sn.leftOn, sn.drawnOff], [was.leftOn, was.drawnOff]); // findings 1721, 1472
-  // Finding 1840: a killer's body older than six hours is not swept at the start or at a login, only when that killer opens it. They do
-  // not see it (dead and hidden, above) unless a script enables it. Finding 1841: `paid` waits beside the death.
-  const { 'c:9426:1': opened, ...bodies } = was.forkCorpses!;
-  assert.ok(opened && bodies['c:9425:1']);
-  assert.deepEqual(sn.forkCorpses, bodies);
-  assert.ok(was.actorDeaths!['c:9407:1']!.paid);
-  assert.deepEqual(sn.actorDeaths!['c:9407:1'], was.actorDeaths!['c:9407:1']);
-  assert.deepEqual(sn.placed['n:5003'], was.placed['n:5003']);
+  test(`this build -> ${LIVE} -> this build (images-only rollback, and forward again): everybody gets in and nothing is lost`, { timeout: 300_000 }, async () => {
+    // This build starts, people log in and out, and it is killed: every part the live build does not know is there.
+    const root = copyDir(live.root), sn = () => cells(root).get(SN)!, doc = (a: string, at = root) => players(at).get(liveChar(a))! as unknown as Record<string, unknown>;
+    const stored = (a: string, k: 'inventory' | 'gives', id: string, at = root): number | undefined => (doc(a, at)[k] as { id: string; n: number }[] | undefined)?.filter((i) => i.id === id).reduce<number | undefined>((n, i) => (n ?? 0) + i.n, undefined);
+    const goldOf = (a: string): number => stored(a, 'inventory', 'gold_001')!;
+    runLive('current', 'look', liveSpecOn(root));
+    runLive('current', 'plant', { ...liveSpecOn(root), chars: live.chars, kills: [], plantPlayers: NEW_SINCE_LIVE_PLAYERS, plantCells: NEW_SINCE_LIVE_CELLS, ...held(goldOf('cleo')) });
+    const store = new RecordStore(root), made: Record<string, string> = {}; // finding 1921
+    await store.ready();
+    for (const [k, [kind, data]] of Object.entries(MADE)) {
+      assert.equal(validateRecord(kind, data as never), undefined, `${k}: this build makes it`);
+      made[k] = (await store.create(kind, data as never, 'ava')).recordNetId;
+    }
+    await store.close();
+    const ava = () => doc('ava');
+    const written = structuredClone(ava()), writtenBram = structuredClone(doc('bram')), writtenCell = structuredClone(sn());
+    for (const k of Object.keys(NEW_SINCE_LIVE_PLAYERS.ava)) assert.ok(written[k] !== undefined, `this build wrote ${k}`);
+    assert.deepEqual(written['gains'], [{ id: 'rh_gem', n: 2 }, { id: 'gold_001', n: -5, srv: true }], 'the last pickups and the price lie beside the pack');
+    assert.deepEqual(written['owed'], [{ id: 'rh_glove', n: 1, behind: 1 }], '...and what it gave and no declaration has shown (finding 1161)');
+    assert.deepEqual([writtenCell.homes, writtenCell.homesBy], [{ 'n:5003': liveChar('ava') }, { 'n:5003': liveChar('bram') }]);
 
-  // Forward again: the release reads its own fields back, and the last pickups are in the pack.
-  const again = runLive<Look>('current', 'look', liveSpecOn(root));
-  assert.equal((again.seen['ava']!.record!['inventory'] as { id: string; n: number }[]).find((i) => i.id === 'rh_gem')?.n, 2);
-  assert.equal(ava()['gains'], undefined);
-  assert.deepEqual(Object.keys(made).filter((k) => recordsTold(again).includes(`"${made[k]}"`)), Object.keys(MADE), 'the release gives all of them again');
-  assert.equal((again.seen['ava']!.record!['inventory'] as { id: string; n: number }[]).find((i) => i.id === 'rh_glove')?.n, 1);
-  assert.equal(ava()['owed'], undefined);
-  assert.ok((again.seen['ava']!.cell['deaths'] as string[]).includes('c:9421:1'), 'and the body lies there again');
-});
+    // The live build again. Beside it a world this build never touched, and as many visits: what the live build itself says then.
+    const alone = copyDir(live.root);
+    runLive(LIVE, 'look', liveSpecOn(alone));
+    const want = runLive<Look>(LIVE, 'look', liveSpecOn(alone)), back = runLive<Look>(LIVE, 'look', liveSpecOn(root));
+    const known = (s: Seen): Record<string, unknown> => { // without what is new, the clock-stamped position, and the pack (below)
+      const r = walksOver(noFights(s.record)!);
+      for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'openTakes', 'positions', 'inventory', 'gains', 'owed', 'gives', 'invSrv']) delete r[k];
+      return r;
+    };
+    const differ = new Differences();
+    for (const a of LIVE_ACCOUNTS) {
+      differ.same(known(back.seen[a]!), known(want.seen[a]!), `${a}: the record`);
+      differ.same(back.seen[a]!.cell, want.seen[a]!.cell, `${a}: the cell`);
+      for (const e of ['JournalSync', 'GlobalVarSync', 'GlobalScriptsSync', 'SelfTalkedTo', 'MailBox', 'WeatherOverrides', 'FriendList', 'PartyState']) differ.same(back.seen[a]!.told[e], want.seen[a]!.told[e], `${a}: told another ${e}`);
+      if (a === 'bram') differ.same(packOf(back.seen[a]!), packOf(want.seen[a]!), `${a}: the pack`);
+    }
+    // The cells as they are stored, but for what is new.
+    const cellsOf = (at: string): unknown => timeless([...cells(at)].filter(([k]) => k !== '').map(([k, d]) => { // '': below
+      const { fought: _f, homes: _h, homesBy: _b, soldLeft: _s, ...c } = structuredClone(d);
+      delete c.follows?.['c:9402:1']?.followTo;
+      const o = c.placed['n:5001']?.owner;
+      if (o) { delete o.tag; delete o.k; delete o.reading; }
+      return [k, c];
+    }).sort((x, y) => (String(x[0]) < String(y[0]) ? -1 : 1)));
+    differ.same(cellsOf(root), cellsOf(alone), 'the stored cells');
+    // The live build undoes dmitri's open pickup in a room without a name: an empty record, and nothing in it (docs/OPS-RECOVERY.md section 9).
+    for (const [part, v] of Object.entries(cells(root).get('') ?? {})) differ.same(Object.keys(v ?? {}).length, 0, `the room without a name: ${part}`);
+    differ.none(`somebody comes back to something else on ${LIVE}`);
+    // What this build held when it was killed is in the pack, once: the gems, the glove, and the coins paid.
+    const pack = { ...packOf(want.seen['ava']!), rh_gem: 2, rh_glove: 1, gold_001: packOf(want.seen['ava']!)['gold_001']! - 5 };
+    assert.deepEqual(packOf(back.seen['ava']!), pack, 'the pack on the live build');
+    assert.equal(stored('ava', 'gives', 'rh_glove'), stored('ava', 'gives', 'rh_glove', alone)! + 1, 'the glove is on the list of what it gave, once'); // counted again from there when a page tells its pack
+    // Somebody who paid their last coins: an entry of none, not a debt. The first change in their pack puts it right.
+    assert.deepEqual(packOf(back.seen['cleo']!), { ...packOf(want.seen['cleo']!), gold_001: 0 }, 'cleo has none left');
+    // A dropped pile picked up as the server died (finding 1500): this build puts it into the pack at the next start; that one may not. Never twice.
+    note('rollback.dropped', { live: LIVE, back: stored('dmitri', 'inventory', 'rh_dropped') ?? 0, open: doc('dmitri')['openTakes'] ?? null });
+    assert.ok((stored('dmitri', 'inventory', 'rh_dropped') ?? 0) <= 1);
+    const recordsTold = (l: Look): string[] => Object.keys(made).filter((k) => JSON.stringify(l.seen['ava']!.told['RecordsSync'] ?? null).includes(`"${made[k]}"`));
+    assert.deepEqual(recordsTold(back), Object.keys(MADE), 'what was made is known there');
+    // Everything new is carried through untouched, so this build finds it again.
+    for (const k of Object.keys(NEW_SINCE_LIVE_PLAYERS.ava)) assert.deepEqual(ava()[k], written[k], `${k} survives the live build`);
+    // NOT proof that a pack kept under a body (`was`, finding 2559) is safe there. A visit does not write a companion's pack; the first one written for this
+    // character takes the row away, and `was` with it (that build's phase/followerpack.ts seed): docs/OPS-RECOVERY.md section 9, tools/before-rollback.mjs.
+    assert.deepEqual(doc('bram')['followerPacks'], writtenBram['followerPacks'], 'a visit alone leaves the packs');
+    const kept = sn();
+    for (const k of ['fought', 'homes', 'homesBy', 'soldLeft', 'follows'] as const) assert.deepEqual(kept[k], writtenCell[k], `${k} survives the live build`);
+    const theirs = { ...writtenCell.placed['n:5001']!.owner! };
+    if (storedParts(LIVE, 'PlacedObject').has('owner.reading')) delete theirs.reading; // that build judges it itself (finding 1555): nothing was owed
+    assert.deepEqual(kept.placed['n:5001']!.owner, theirs, 'whose spawn it is');
+    assert.deepEqual(kept.placed['n:5003'], writtenCell.placed['n:5003']);
 
-test('live build put back, and the release again: tools/after-rollback.mjs gives back what the old limits took, once, and doubles nothing', { timeout: 300_000 }, async () => {
+    // Forward again: nothing is counted twice, and whose the thing in the home is, is still known.
+    const again = runLive<Look>('current', 'look', liveSpecOn(root));
+    assert.deepEqual(packOf(again.seen['ava']!), pack, 'the pack, once more');
+    assert.deepEqual([ava()['gains'], ava()['owed'], doc('cleo')['gains']], [undefined, undefined, undefined]);
+    assert.equal(stored('ava', 'gives', 'rh_glove'), stored('ava', 'gives', 'rh_glove', alone)! + 1, 'the glove, still once');
+    assert.ok(!(stored('cleo', 'inventory', 'gold_001')! > 0), 'cleo still has none');
+    assert.ok((stored('dmitri', 'inventory', 'rh_dropped') ?? 0) <= 1);
+    assert.deepEqual(recordsTold(again), Object.keys(MADE));
+    assert.deepEqual([sn().homes, sn().homesBy], [writtenCell.homes, writtenCell.homesBy], 'whose the things in a home are');
+    assert.deepEqual((doc('bram')['followerPacks'] as Record<string, unknown>)['c:9427:1'], (writtenBram['followerPacks'] as Record<string, unknown>)['c:9427:1'], 'and the pack under the body');
+  });
+
+  test(`this build -> ${LIVE}: who was playing when it was stopped for the way back comes back as the same character`, { timeout: 300_000 }, () => {
+    const { world } = playOn('current');
+    const r = runLive<{ resumed: Record<string, unknown> }>(LIVE, 'resume', { ...liveSpec(world.root, world.tables), tokens: world.tokens });
+    assert.deepEqual(r.resumed, world.chars);
+  });
+}
+
+test('8093645c put back, and this build again: tools/after-rollback.mjs gives back what the old limits took, once, and doubles nothing', { timeout: 300_000 }, async () => {
+  live = undefined!;
+  live = playOn(BEFORE_CHRISTMAS).world;
   const root = copyDir(live.root), keep = join(root, '..', 'kept'), copy = join(keep, 'players-before-rollback.db');
   runLive('current', 'look', liveSpecOn(root));
   const store = new RecordStore(root), made: Record<string, string> = {};
@@ -899,7 +957,7 @@ test('live build put back, and the release again: tools/after-rollback.mjs gives
 
   // The old build plays. Ava's page says what it could put back. Bram has also drunk, sold and found other things. Cleo stays away.
   const gold = (n: number) => ({ id: 'gold_001', n });
-  runLive<Look>(LIVE_COMMIT, 'look', { ...liveSpecOn(root), then: {
+  runLive<Look>(BEFORE_CHRISTMAS, 'look', { ...liveSpecOn(root), then: {
     ava: [['PlayerInventory', { items: [gold(225), { id: 'iron_longsword', n: 1 }, { id: made['plain'], n: 5 }] }],
       ['PlayerAttributes', { strength: 125, intelligence: 45 }], ['PlayerSkills', { longblade: 31, sneak: 120 }], ['PlayerMapNotes', { list: [{ ...at, note: cutNote }] }], ['PlayerCorprus', {}]],
     bram: [['PlayerInventory', { items: [gold(180), { id: made['plain'], n: 2 }, { id: 'iron dagger', n: 1 }] }],
@@ -956,7 +1014,7 @@ test('live build put back, and the release again: tools/after-rollback.mjs gives
   assert.ok(JSON.stringify(again.seen['ava']!.told['RecordsSync']).includes(made['long']!));
 });
 
-test('after-rollback.mjs: what is left out, and never lowered', async () => {
+nodeTest('after-rollback.mjs: what is left out, and never lowered', async () => {
   // @ts-ignore -- a plain .mjs tool, no types
   const { giveBack } = await import('../tools/after-rollback.mjs');
   const strong = { effects: [{ magnitudeMin: 5, magnitudeMax: 101, duration: 10 }] }, records: Record<string, unknown> = { mp_potion_1: strong, mp_potion_2: strong };

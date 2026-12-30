@@ -15,6 +15,7 @@
 #include "luastateptr.hpp"
 #include "scriptscontainer.hpp"
 #include "utf8.hpp"
+#include "webgc.hpp"
 
 #if SOL_IS_ON(SOL_PROPAGATE_EXCEPTIONS)
 #error SOL_PROPAGATE_EXCEPTIONS inhibits error checking
@@ -204,8 +205,8 @@ namespace LuaUtil
         // default is not itself evidence either way, and this is the cheap half of finding out.
         // OPENMW_LUA_GC_INCREMENTAL=1 restores the default collector for A/B; measure with
         // lua_gc(LUA_GCCOUNT) against the frame stats before concluding anything.
-        if (std::getenv("OPENMW_LUA_GC_INCREMENTAL") == nullptr)
-            lua_gc(mLuaState.get(), LUA_GCGEN, 0, 0);
+        if (WebGc::generational())
+            lua_gc(mLuaState.get(), LUA_GCGEN, WebGc::askedYoungPercent(), 0); // 0: Lua's own 20 % (webgc.hpp)
 #endif
 
         protectedCall([&](LuaView& view) {

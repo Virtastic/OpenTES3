@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { loadConfig, FX_EFFECTS } from '../src/config';
 import { productKeys } from '../src/configcheck';
 import { WorldSupervisor } from '../src/gateway/worlds';
-import { startDirectory } from '../src/gateway/directory';
+import { fxPolicy, startDirectory } from '../src/gateway/directory';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
 const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the server image' };
@@ -36,6 +36,17 @@ test('[fx] off: empty by default, parsed, validated, deduplicated; configcheck l
   assert.throws(() => loadConfig(dir, { fx: { off: ['lensflare'] } }), /\[fx\]\.off/, 'a name the page ignores would turn nothing off, silently');
   // Rows 33-36 (maintainer 2026-12-10): the new mid/high defaults are kill-listable too.
   assert.deepEqual(loadConfig(dir, { fx: { off: ['pbr', 'gennormals', 'bloom', 'vd24k'] } }).fx, { off: ['pbr', 'gennormals', 'bloom', 'vd24k'] });
+  assert.deepEqual(loadConfig(dir, { fx: { off: ['farfriends'] } }).fx, { off: ['farfriends'] }); // OT3-3529
+  // OT3-1127: what no browser does unasked; left out of the answer while it is empty.
+  assert.deepEqual(loadConfig(dir, { fx: { on: ['dynres', 'dynres'] } }).fx, { off: [], on: ['dynres'] });
+  assert.deepEqual(loadConfig(dir, { fx: { on: ['cardtier'] } }).fx, { off: [], on: ['cardtier'] }); // OT3-1134
+  assert.deepEqual(loadConfig(dir, { fx: { on: ['calmflash'] } }).fx, { off: [], on: ['calmflash'] }); // OT3-1263
+  assert.deepEqual(loadConfig(dir, { fx: { on: ['applecap'] } }).fx, { off: [], on: ['applecap'] }); // OT3-1229
+  assert.deepEqual(loadConfig(dir, { fx: { on: ['truemem'] } }).fx, { off: [], on: ['truemem'] }); // OT3-3641
+  assert.throws(() => loadConfig(dir, { fx: { on: ['ssao'] } }), /\[fx\]\.on/, 'a look is on per tier already');
+  assert.deepEqual(fxPolicy([], '/shared', () => false, ['dynres'])(), { off: [], on: ['dynres'] });
+  assert.deepEqual(fxPolicy([], '/shared', () => false)(), { off: [] });
+  if (html) srcMatch(html, /window\.__omwFxOn = body\.fx && Array\.isArray\(body\.fx\.on\) \? body\.fx\.on : \[\];/);
   const old = tmpDir('omw-fx-old-');
   writeFileSync(join(old, 'config.toml'), '[fx]\noff = ["hdr"]\n');
   assert.deepEqual(loadConfig(old).fx, { off: ['hdr'] });
@@ -84,7 +95,7 @@ test('827, 829, 1420: the kill list reaches the engine\'s own switches through t
   assert.deepEqual(flags('', ['wgfadehold']), { __omwFadeHold: false });
   assert.deepEqual(flags('', ['wgkeep']), { __omwWgpuKeep: false });
   assert.deepEqual([flags('?wgappear=1', ['wgappear']), flags('?wgkeep=1', ['wgkeep'])], [{}, {}], 'an explicit ?wgappear=1 or ?wgkeep=1 keeps it on');
-  srcMatch(html, /window\.__omwFx = \{ off: __fxOff \}; omwGpuSwitches\(__fxQ, window\);/);
+  srcMatch(html, /window\.__omwFx = \{ off: __fxOff \}; if \(__kill\) window\.__omwFx\.killstep = true; omwGpuSwitches\(__fxQ, window\);/);
 });
 
 // The settings writer's own switches, run on the kill-listed query string.

@@ -43,6 +43,7 @@ export default async function run(ctx) {
   ctx.log(`before the heal: ${before.c}/${before.b}`);
   assert.ok(before.b - before.c >= 56, `no headroom for a 50-point heal to land once and a doubled one to show (${before.c}/${before.b})`);
 
+  // The hook asks the window's price (15) since OT3-3125: on an engine baked before it the server refuses the spell, and a red here is the hook's.
   // The cast: a minted restorehealth 10 x 5 s, learned and selected by the engine, cast
   // through the spell stance and the use key on THIS engine (the s147 castSelf idiom). A
   // fresh character fizzles most self-spells; skill up inside the server's legal step.

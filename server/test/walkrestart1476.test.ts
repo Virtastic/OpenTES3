@@ -236,3 +236,64 @@ test('finding 1476: a walk that no simulator takes is offered five times, not fo
   w.sweep(2_000_000);
   assert.equal(doc.walkOrders, undefined);
 });
+
+// Finding 2509: MEHRA MILO, SENT TO THE BACK OF THE LIBRARY BY HER OWN LINE. Since finding 2465 she walks herself, not as a copy, and only
+// a copy's walk was kept: after a restart on her way she stood at home and said "follow me" until somebody new came to her.
+const MEHRA = 210;
+const library = async (t: test.TestContext, more: { dataDir?: string; peerName?: string } = {}) => {
+  const w = await questWorld(t, { [MEHRA]: 'mehra milo' }, { ...more,
+    config: { sharing: { scriptClasses: true }, limits: { harness: true, maxConnsPerIp: 64, loginPerMinPerIp: 200 } },
+    tables: { 'script-classes.json': { MehraMiloScript: { run: 'world', why: ['world-only', 'self-kept'], attachedTo: ['mehra milo'] } } } });
+  w.server.world.acceptScriptOrders = true;
+  w.server.world.simExpected = () => true;
+  return { w, sim: { c: w.peer, epoch: w.epoch } as Sim };
+};
+/** Every walk of hers this simulator was told of, by whichever road. */
+const herWalks = (s: Sim): Body[] => [...evs(s.c, 'ActorAI').filter((e) => e['travel']), ...orders(s)];
+const follow = async (p: Who): Promise<void> => { // her line "follow me", heard in a conversation
+  p.c.sendEvent('DialogueLock', { cellKey: CELL, ref: R(MEHRA), want: true });
+  await p.c.waitEvent('DialogueLockResult');
+  p.c.sendEvent('ActorAI', { cellKey: CELL, epoch: 0, ref: R(MEHRA), travel: { x: 5000, y: 5000, z: 0 } as never });
+  await settle();
+  p.c.sendEvent('DialogueLock', { cellKey: CELL, ref: R(MEHRA), want: false });
+};
+const sheIsThere = (s: Sim) => s.c.sendEvent('ActorAI', { cellKey: CELL, epoch: s.epoch, ref: R(MEHRA), done: true });
+
+test('finding 2509: the server restarts while Mehra Milo is on her way: she is sent on, herself, and not again once she is there', async (t) => {
+  let { w, sim: s } = await library(t);
+  let a = await w.join('Ana');
+  const restart = async (name: string): Promise<void> => {
+    a.c.close(); s.c.close();
+    await w.close();
+    ({ w, sim: s } = await library(t, { dataDir: w.dataDir, peerName: name }));
+    a = await w.join('Ana', true);
+  };
+  await follow(a);
+  await s.c.waitUntil(() => herWalks(s).length === 1, 'she goes', 4000);
+  assert.equal(herWalks(s)[0]!['vphase'], undefined, 'no copy');
+  await settle(2500);
+  await restart('simpeer-second');
+  await s.c.waitUntil(() => herWalks(s).length > 0, 'the new simulator is told', 12_000);
+  await settle(5000); // two more passes of the server
+  assert.equal(herWalks(s).length, 1, 'once');
+  const again = herWalks(s)[0]!;
+  assert.equal(again['vphase'], undefined, 'it is she who walks');
+  assert.deepEqual([(again['args'] as Body)['x'], (again['args'] as Body)['y']], [5000, 5000], 'to the same place');
+  sheIsThere(s);
+  await settle(4500); // the server's pass files that she is there
+  await restart('simpeer-third');
+  await settle(9000);
+  assert.deepEqual(herWalks(s), [], 'she has been there: she is not sent again');
+});
+
+test('finding 2509: two friends she asked to follow, one simulator lost: one walk for the next one', async (t) => {
+  const { w, sim } = await library(t);
+  const a = await w.join('Ana'), b = await w.join('Bo');
+  await follow(a);
+  await follow(b);
+  await sim.c.waitUntil(() => herWalks(sim).length > 0, 'she goes', 4000);
+  const s = await newSim(t, w, sim, 'simpeer-second');
+  await s.c.waitUntil(() => herWalks(s).length > 0, 'the new simulator is told', 12_000);
+  await settle(5000);
+  assert.equal(herWalks(s).length, 1, 'one body, one walk');
+});

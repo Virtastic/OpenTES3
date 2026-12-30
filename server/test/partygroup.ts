@@ -45,7 +45,8 @@ export interface GroupWorld {
   epoch: number;
   /** Stops the server (again: nothing); a groupWorld with its `dataDir` as `again` is the restart. */
   stop: () => Promise<void>;
-  join: (name: string, existing?: boolean) => Promise<Friend>;
+  /** `cell`: where the page says it stands (a reconnect goes on where it was). */
+  join: (name: string, existing?: boolean, cell?: string) => Promise<Friend>;
   /** Walks a friend to another cell (its centre when an exterior). */
   walk: (f: Friend, cellKey: string) => Promise<void>;
   /** The first friend leads; everyone else is invited and accepts. */
@@ -88,15 +89,15 @@ export async function groupWorld(t: TestContext, extraConfig: Record<string, unk
   let deaths = 0;
   return {
     dataDir, server, peer, epoch, awake, stop,
-    join: async (name, existing = false) => {
+    join: async (name, existing = false, cell = GROUP_CELL) => {
       const c = await TestClient.connect(server.port);
       t.after(() => c.close());
       if (existing) await c.joinExisting(name); else await c.joinAsNew(name);
       // As every page past creation does on each connection. Without it the next login of this character counts as one
       // still in creation (no mark, no journal), and nobody in creation is credited or follows a party (finding 1586).
       c.sendEvent('ChargenComplete', {});
-      c.sendCellChange(GROUP_CELL, 4096, 4096, 0);
-      await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === GROUP_CELL), `${name} arrived`);
+      if (cell === GROUP_CELL) c.sendCellChange(GROUP_CELL, 4096, 4096, 0); else c.sendCellChange(cell, 0, 0, 0);
+      await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === cell), `${name} arrived`);
       const me = server.roster.inWorld().find((p) => p.name === name)!;
       const f = { c, id: me.id, name, charId: me.charId, me };
       awake(f);

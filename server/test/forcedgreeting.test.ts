@@ -213,3 +213,109 @@ test('OT3-815: when the fight is over the record goes and every viewer is unbloc
   assert.equal(q.fightOver('0,0', 'c:4242:2'), 0, 'an actor nobody fought: nothing sent');
   assert.equal(sentOf(b, 'ForcedGreeting').length, nb);
 });
+
+// OT3-3268: a bystander's page plays on through a restart of the server and holds the greeting until it hears nothing more of the
+// fight (finding 2003, 15 s). The new server knew of no fight, so the bystander then got the greeting of a fight they had watched.
+test('OT3-3268: who fought whom is kept over a restart: the watcher is told again that the greeting is not theirs, the fighter that it is', async (t) => {
+  const dir = tmpDataDir();
+  const boot = async (peerName: string) => {
+    const server = await startServer({
+      requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
+      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 } },
+    });
+    let closed = false;
+    const stop = async () => { if (!closed) { closed = true; await server.flush(); await server.close(); } };
+    t.after(stop);
+    const peer = await TestClient.simPeer(server.port, PEER_PASS, peerName);
+    t.after(() => peer.close());
+    peer.sendCellChange('0,0', 0, 0, 0);
+    await peer.waitEvent('PlayerCellChange');
+    const join = async (name: string, existing = false) => {
+      const c = await TestClient.connect(server.port);
+      t.after(() => c.close());
+      if (existing) await c.joinExisting(name); else await c.joinAsNew(name);
+      c.sendCellChange('0,0', 0, 0, 0);
+      await c.waitEvent('WorldCellState', (v) => (v as { cellKey?: string }).cellKey === '0,0');
+      return { c, id: server.roster.inWorld().find((p) => p.name === name)!.id };
+    };
+    return { peer, join, stop };
+  };
+  const one = await boot('Peer1');
+  const fighter = await one.join('Fighter'), watcher = await one.join('Watcher');
+  one.peer.sendEvent('ActorFought', { ref: DANDRAS, cellKey: '0,0', by: fighter.id });
+  assert.deepEqual((await watcher.c.waitEvent('ForcedGreeting')).value, { ref: DANDRAS, cellKey: '0,0', mine: false });
+  await one.stop();
+
+  const two = await boot('Peer2');
+  const again = await two.join('Watcher', true); // first: the fighter need not be back
+  assert.deepEqual((await again.c.waitEvent('ForcedGreeting', undefined, 5000)).value, { ref: DANDRAS, cellKey: '0,0', mine: false }, 'the watcher');
+  const back = await two.join('Fighter', true);
+  assert.deepEqual((await back.c.waitEvent('ForcedGreeting', undefined, 5000)).value, { ref: DANDRAS, cellKey: '0,0', mine: true }, 'the fighter');
+});
+
+test('OT3-3268: the kept list: merged with a new blow, gone when the fight is over, and lapsed after six hours', () => {
+  const docs: Record<string, Record<string, unknown>> = { '0,0': {} };
+  const start = (): GreetOwners => {
+    const g = new GreetOwners();
+    g.keep = { read: (ck) => docs[ck] as never, write: (ck, rows) => { docs[ck] = JSON.parse(JSON.stringify(rows)) as Record<string, unknown>; } };
+    return g;
+  };
+  const ref = { kind: 'ref' as const, index: 4242, contentFile: 2, key: 'c:4242:2' }, t0 = Date.now();
+  const first = start();
+  first.note('0,0', ref, undefined, 'a', t0);
+  first.note('0,0', ref, 'ph:x', 'b', t0);
+  // The next process: the first thing it hears of the cell is another blow.
+  const second = start();
+  const { row } = second.note('0,0', ref, undefined, 'c', t0 + 1000);
+  assert.deepEqual([...row.owners.keys()], ['a', 'c']);
+  assert.deepEqual(second.rowsOf('0,0', ref.key).map((r) => r.vphase ?? 'original').sort(), ['original', 'ph:x']);
+  // Six hours after the last blow nobody remembers, whichever process asks.
+  assert.equal(start().rowsIn('0,0', t0 + 1001 + GreetOwners.MEMORY_MS).length, 0);
+  assert.equal(start().rowsIn('0,0', t0 + 2000).length, 2);
+  // The fight is over: the next process does not know of it either.
+  const third = start();
+  assert.equal(third.forget('0,0', ref.key), 2);
+  assert.equal(start().rowsIn('0,0', t0 + 2000).length, 0);
+  // A cell that is not loaded is asked again later.
+  const late = start(); const kept = docs['0,0']; delete docs['0,0'];
+  assert.equal(late.rowsIn('0,0', t0).length, 0);
+  docs['0,0'] = kept!; first.save('0,0', t0);
+  assert.equal(late.rowsIn('0,0', t0).length, 2);
+});
+
+test('finding 2921: the blow that makes the striker a copy of their own leaves no fight on the one that stands for everybody', () => {
+  const routes = new Map<number, string>();
+  const { q, players, peerP, a, b } = rig((p) => routes.get(p.id));
+  const c = fake(4, '0,0'), late = fake(5, '0,0');
+  players.set(4, c);
+  const last = (p: Player) => sentOf(p, 'ForcedGreeting').at(-1)?.mine;
+  // A strikes Lette. B, in A's party, and C, a stranger, stand by. The blow is told first, and the copy is made of it 0.1 s later: B sees it as well.
+  q.handleEvent(peerP, 'ActorFought', ev({ ref: DANDRAS, cellKey: '0,0', by: 1 }));
+  assert.deepEqual([last(a), last(b), last(c)], [true, false, false]);
+  routes.set(1, 'K'); routes.set(2, 'K');
+  q.fightGoesToCopy(a, '0,0', 'c:4242:2');
+  assert.deepEqual([last(a), last(b), last(c)], [true, false, true], 'B watches the copy; the one C sees has no fight, and its script runs again for C');
+  q.settleGreetings();
+  assert.equal(last(b), false, 'B is held for as long as B sees the copy');
+  // The next blow is at the copy. A's fight is over, the copy is gone, and she lives for B.
+  q.handleEvent(peerP, 'ActorFought', ev({ ref: DANDRAS, cellKey: '0,0', by: 1, vphase: 'K' }));
+  routes.clear();
+  q.settleGreetings();
+  assert.equal(last(b), true, 'she stands there for B, and her own script runs for B');
+  players.set(5, late);
+  q.replayForcedGreetings(late, '0,0');
+  assert.deepEqual(sentOf(late, 'ForcedGreeting'), [], 'whoever comes in the next six hours hears of no fight');
+});
+
+test('finding 2921: who fights the shared one still, because no copy could be made, keeps that fight', () => {
+  const routes = new Map<number, string>();
+  const { q, peerP, a, b } = rig((p) => routes.get(p.id));
+  for (const by of [1, 2]) q.handleEvent(peerP, 'ActorFought', ev({ ref: DANDRAS, cellKey: '0,0', by }));
+  routes.set(1, 'K');
+  q.fightGoesToCopy(a, '0,0', 'c:4242:2');
+  assert.deepEqual(q.greetOwners.rowsOf('0,0', 'c:4242:2').map((r) => [r.vphase, [...r.owners.keys()]]).sort(), [['K', ['p1']], [undefined, ['p2']]].sort());
+  assert.equal(sentOf(b, 'ForcedGreeting').at(-1)!.mine, true);
+  // Nobody of the copy's: nothing moves.
+  q.fightGoesToCopy(b, '0,0', 'c:4242:2');
+  assert.deepEqual(q.greetOwners.recentFighters('0,0', 'c:4242:2', 60_000), ['p2']);
+});

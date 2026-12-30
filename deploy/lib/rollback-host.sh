@@ -13,8 +13,8 @@
 #   WANT     the engine build to go back to; anything else under ENGINE_PREV is refused ('-': whatever :prev holds)
 #
 # Stops both (GRACE), keeps a copy of the players' records for after-rollback.mjs, puts the pin back, moves the tags, starts
-# both, and waits until both RUN the old images and answer. IMAGES AND PIN ONLY: the data stays as the new server left it.
-# Exit: 0 the old build runs. 3 it does not: the site is down. 4 refused, nothing was changed.
+# both, and waits until both RUN the old images and answer, the simulator too. IMAGES AND PIN ONLY: the data stays as the new server left it.
+# Exit: 0 the old build runs. 3 it does not, or its simulator does not: nobody can play. 4 refused, nothing was changed.
 main() {
   set -u
   [ $# -eq 14 ] || { echo "usage: rollback-host.sh SUDO ENGINE_DIR PEER_DIR ENGINE_TAG PEER_TAG ENGINE_PREV PEER_PREV CONFIG BACKUP_DIR GRACE TIMEOUT COMPOSE_FILE STAMP WANT" >&2; return 4; }
@@ -87,13 +87,15 @@ fix_pin() {
   else echo "FAIL THE OLD PIN IS NOT BACK in $CFG: put pin = \"$want\" there by hand and restart the game container, or nobody can join" >&2; return 1; fi
 }
 wait_for() {
-  local end=$((SECONDS + TIMEOUT)) h p
+  local end=$((SECONDS + TIMEOUT)) h p s
   while :; do
     h="$(docker inspect -f '{{.State.Health.Status}}' "$(cid "$PD")" 2>/dev/null)" p=no
     docker exec "$(cid "$ED")" wget -qO /dev/null http://127.0.0.1:8080/ >/dev/null 2>&1 && p=ok
     [ "$(image "$ED")" = "$1" ] && [ "$(image "$PD")" = "$2" ] || { echo "FAIL the containers do not run the old images" >&2; return 3; }
-    [ "$h" = healthy ] && [ "$p" = ok ] && { echo "ok   both containers run the old build and answer"; return 0; }
-    [ "$SECONDS" -lt "$end" ] || { echo "FAIL not healthy after ${TIMEOUT}s (game $h, front page $p)" >&2; return 3; }
+    # OT3-3654: "healthy" is the gateway's word alone. The world says whether its simulator runs (deploy-compose.sh wait_healthy).
+    s="$(docker exec "$(cid "$PD")" sh -c 'b="${OPENTES3_BASE_PORT:-${OMW_BASE_PORT:-9000}}"; for i in 0 1 2 3; do wget -qO- -T 3 "http://127.0.0.1:$((b + i))/status"; done' 2>/dev/null | grep -o '"sim":{"state":"[a-z]*' | head -n1 | sed 's/.*"//')"
+    [ "$h" = healthy ] && [ "$p" = ok ] && [ "$s" = up ] && { echo "ok   both containers run the old build and answer, and its simulator runs"; return 0; }
+    [ "$SECONDS" -lt "$end" ] || { echo "FAIL not healthy after ${TIMEOUT}s (game $h, front page $p, simulator ${s:-no answer})" >&2; return 3; }
     sleep 3
   done
 }

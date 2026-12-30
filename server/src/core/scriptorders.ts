@@ -108,8 +108,10 @@ import { cellsVisible, MAX_ABS_COORD } from './movement';
 import { metrics } from '../metrics';
 import { log } from '../log';
 import type { WalkCopy } from './walkqueue';
+import { orderedWalkEnd, type EscortOrder } from '../phase/walkend';
 import type { Player } from './players';
 import { guardedTimeout } from './beat';
+import { BAR_OF, isBar } from './scriptmade';
 
 const MAX_RECORD_ID = 64;
 /** forkrule.lua HOSTILE_FIGHT: at or above this Fight an NPC attacks on sight. */
@@ -118,9 +120,9 @@ const HOSTILE_FIGHT = 80;
 const BY_LEVEL = new Set(['plague_gedna']);
 
 /** Every ScriptEffect kind that can arrive as an order. */
-export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop', 'arm']);
+export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop', 'arm', 'face']);
 /** The kinds that exist ONLY as orders (worldstate.ts SCRIPT_EFFECT_KINDS adds them). */
-export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop', 'arm'] as const;
+export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop', 'arm', 'face'] as const;
 
 const AI_SETTINGS = new Set(['fight', 'flee', 'alarm', 'hello']);
 const DYNAMIC_STATS = new Set(['health', 'magicka', 'fatigue']);
@@ -171,6 +173,8 @@ export function orderArgsOk(kind: string, a: Record<string, JsLike>): boolean {
       return id(a.item) && fin(a.count) && Number.isInteger(a.count) && a.count >= 1 && a.count <= MAX_DROP;
     case 'arm': // OT3-1665: AddItem of a weapon/ammo on a peer actor (the holder tops up to count, never above)
       return id(a.item) && fin(a.count) && Number.isInteger(a.count) && a.count >= 1 && a.count <= MAX_DROP;
+    case 'face': // finding 2681: Face x y, the place to turn to
+      return fin(a.x) && fin(a.y) && Math.abs(a.x) <= MAX_ABS_COORD && Math.abs(a.y) <= MAX_ABS_COORD;
   }
   return false;
 }
@@ -185,7 +189,7 @@ export type OrderResult =
   | 'forwarded' | 'peer' | 'unknown' | 'early' | 'out_of_reach' | 'no_holder' | 'own_holder' | 'absent_in_phase'
   | 'target' | 'bounds' | 'duplicate' | 'idempotent' | 'rate' | 'follower_owned' | 'follower_cap'
   | 'escort_forked' | 'escort_already' | 'escort_capped' | 'escort_refused' | 'escort_ended' | 'fork_refused'
-  | 'relocated' | 'deferred' | 'story_mismatch' | 'server_computed' | 'mod_applied' | 'private';
+  | 'relocated' | 'relocate_refused' | 'deferred' | 'story_mismatch' | 'server_computed' | 'mod_applied' | 'private';
 
 /** OT3-902: the order kinds that change the ordered actor's own condition. */
 export const SELF_KINDS = new Set(['stat', 'spell', 'aisetting', 'resurrect', 'werewolf']);
@@ -213,6 +217,10 @@ export interface OrderInput {
   script?: string;
   /** Findings 1476 and 2001: no simulator there is has heard it: this one may still be loading the place. */
   again?: true;
+  /** Finding 2260: what the scripts made of him, for a new body: the number of this giving (scriptorders.lua). */
+  made?: number;
+  /** Finding 2543: from a closed page's stored tail: this page is still loading, so it waits longer for its cell. */
+  stored?: boolean;
 }
 
 export interface ScriptOrderDeps {
@@ -222,11 +230,11 @@ export interface ScriptOrderDeps {
   phaseRefused(p: Player, name: string, cellKey: string, refKey: string): boolean;
   /** The follower-claim arbitration (worldstate.ts followedBy): may `p` take this actor as its
    *  follower / escort? Stores the claim when it may. */
-  claimFollow(p: Player, ref: ObjRef, cellKey: string, escort?: Record<string, number>): Promise<'ok' | 'owned' | 'cap'>;
+  claimFollow(p: Player, ref: ObjRef, cellKey: string, escort?: EscortOrder): Promise<'ok' | 'owned' | 'cap'>;
   now?(): number;
   /** OT3-271: fork a phase-relevant NPC for an escort / follow of `p` (escort.ts). Unset or
    *  'not_relevant' = the shared follower claim above. */
-  escort?(p: Player, ref: ObjRef, cellKey: string, escort?: { x: number; y: number; z: number; duration: number }): 'forked' | 'already' | 'capped' | 'refused' | 'not_relevant';
+  escort?(p: Player, ref: ObjRef, cellKey: string, escort?: EscortOrder): 'forked' | 'already' | 'capped' | 'refused' | 'not_relevant';
   /** OT3-271: the variant `p`'s request about the ref reaches (worldstate.ts variantRouteFor). */
   variantRoute?(p: Player, cellKey: string, refKey: string): string | undefined;
   /** Finding 1992: the name of the reporter's copy that does not run yet; null = there will be none (worldstate.ts comingCopy). */
@@ -242,16 +250,29 @@ export interface ScriptOrderDeps {
   /** OT3-357: is the ref phase-relevant (phase-refs.json lists it in its home cell)? */
   phaseRelevant?(p: Player, cellKey: string, refKey: string): boolean;
   /** OT3-357: relocate the ref for `p` (an at-rest `moved` fact to `dest`). True = written. */
-  relocateForOrder?(p: Player, ref: ObjRef, cellKey: string, dest: { cellKey: string; x: number; y: number; z: number }, script?: string): boolean;
+  relocateForOrder?(p: Player, ref: ObjRef, cellKey: string, dest: { cellKey: string; x: number; y: number; z: number }, script?: string, home?: string): boolean;
+  /** Finding 2270: their script was told that a walk is over, and nobody has walked or was put there: it is on no record any more. */
+  walkUnwalked?(p: Player, refKey: string): void;
   /** Finding 1360: `p`'s own copy of the ref for a walk inside its cell (phase/fork.ts). None = the shared one walks;
    *  full = `later` is called when there is a place for it (finding 1400, walkqueue.ts). */
   walk?(p: Player, ref: ObjRef, cellKey: string, later: (p: Player) => void): WalkCopy;
   /** Finding 1400: is `p`'s walk of the ref still waiting for a copy, or over without one? */
   walkWaits?(p: Player, refKey: string): boolean;
+  /** Finding 2270: gone like that, asked of one whom phaseRefused lets through: whose home is elsewhere has no tag here. */
+  goneWithLeader?(p: Player, ref: ObjRef, cellKey: string): boolean;
+  /** Finding 2270: `p`'s walk of the ref is in that line, and their script has not been told yet. */
+  walkLined?(p: Player, refKey: string): boolean;
+  /** Finding 2270: the ref is not in the world `p` sees, a leader's, and stands in their own, in `at` (the named cell or one beside it; `home`: the
+   *  cell their story has it under). True = so it is. What `later` answers is called when they are in their own world again (the line of finding 1400). */
+  walkAway?(p: Player, ref: ObjRef, cellKey: string, later: (at: string, home: string) => ((p: Player) => void) | undefined): boolean;
   /** Finding 1400: it follows them or leaves the cell now: no walk waits any more. */
   walkDrop?(p: Player, refKey: string): void;
   /** Finding 1360: that walk is over (the next leg leaves the cell). True = there was one. */
   walkEnd?(p: Player, ref: ObjRef, cellKey: string): boolean;
+  /** OT3-2504: is the body (or `p`'s copy of it) in a fight with a player (worldstate.ts npcBusyFor)? Not every fight was a script's order. */
+  inFight?(p: Player, refKey: string, copy: { cellKey: string; vphase: string } | undefined): boolean;
+  /** OT3-2504: does the actor go with `p` by now (a line of talk is no order), or is it dead for them? */
+  walkGone?(p: Player, cellKey: string, refKey: string): boolean;
   /** OT3-357: is a character other than `p` in conversation with the ref? */
   talkedToByOther?(p: Player, refKey: string): boolean;
   /** OT3-902: does `p`'s story disagree with a fighter of the shared actor on a story global that
@@ -271,8 +292,14 @@ export interface ScriptOrderDeps {
   /** Finding 1378: `p`'s script set him on them, or called him off (core/calledout.ts). */
   fightBegun?(p: Player, o: OrderInput): void;
   fightOver?(p: Player, refKey: string): void;
+  /** Finding 2580: he was set on them and there is no place for one more private fight: it is owed. */
+  fightWaits?(p: Player, o: OrderInput): void;
   /** Finding 2260: `p`'s script says what becomes of a story actor (core/scriptmade.ts). */
   made?(p: Player, o: OrderInput): void;
+  /** OT3-3405: what the order takes from a bar is kept for their own copy (core/scriptmade.ts): the body everybody sees keeps it. */
+  barKept?(p: Player, refKey: string, o: OrderInput): boolean;
+  /** OT3-3405: `p`'s own copy is told of its health, or was made with that taken from it already. */
+  barTaken?(p: Player, cellKey: string, refKey: string, vphase: string, o: OrderInput): void;
   /** Finding 1453: `p`'s own quest brought this actor in (an `enabled` fact) -> the party friends in that cell who see it
    *  too; undefined = it stands there for everybody. */
   broughtIn?(p: Player, cellKey: string, refKey: string): Player[] | undefined;
@@ -282,6 +309,11 @@ export interface ScriptOrderDeps {
   aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, home: boolean, sig: string, walk?: { o: OrderInput; holder: number }): void;
   /** Finding 1475: an `ai` order of theirs was dropped as a repeat: their script waits for that walk all the same. */
   aiRepeated?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, sig: string): void;
+  /** OT3-3435: a walk of theirs was dropped. It is the one their script waits for all the same, not the one before it: until it is said to be over, or a friend's same order goes out. */
+  walkUnsent?(p: Player, o: OrderInput, vphase: string | undefined, sig: string): void;
+  /** Finding 2461: a walk of theirs that nobody carries out: as good as arrived for the script that waits. `p`: of them, only who they are (they
+   *  may have signed out, or in anew). `late`: said ten seconds after it was dropped, unless they have heard "done" of the NPC by then. */
+  walkRefused?(p: Player, ref: ObjRef, cellKey: string, sig: string, late?: boolean): void;
   /** Finding 2001: `p`'s script said this while nobody simulated the cell (core/unheard.ts). */
   unheard?(p: Player, o: OrderInput): void;
   /** Finding 2001: `p`'s script says this and there is a simulator to hear it. */
@@ -314,6 +346,9 @@ export class ScriptOrders {
   static ORDER_DEFER_STEP_MS = 2_000;
   static ORDER_DEFER_MAX_MS = 120_000;
   static RETURN_SETTLE_MS = 500;
+  /** OT3-3435: so long after a walk was dropped for the rate limit its script hears that it is over, as in walkqueue.ts: at once, a script that
+   *  goes to and fro would order the next leg at once, and never come under the limit again. */
+  static RATE_OVER_MS = 10_000;
   private static readonly MAX_REMEMBERED = 4096;
 
   private readonly recent = new Map<string, { at: number; n: number }>(); // dedupe key -> when, and in what order
@@ -324,6 +359,8 @@ export class ScriptOrders {
   private readonly applied = new Map<string, { sig: string; by: Set<number> }>();
   /** Finding 634: (character, actor, state slot) -> the order it went back to, waiting to settle. */
   private readonly returning = new Map<string, NodeJS.Timeout>();
+  /** OT3-2504: those of them that are walks which found the minute full, and the body each is for. `along`: it went with them when the script said it. */
+  private readonly fullWalks = new Map<string, { refKey: string; vphase: string | undefined; along: boolean; sig: string }>();
   /** Finding 124: one-shot relative stat orders, key -> { net, first } (see the header). */
   private readonly modNet = new Map<string, { net: number; first: number }>();
   /** Finding 1454: holder|copy|actor|stat -> what it was given in all, and what each character's script asked for. */
@@ -337,7 +374,44 @@ export class ScriptOrders {
    *  ordered last logged out. */
   private readonly deferred = new Map<string, { timer: NodeJS.Timeout; since: number; orders: Map<number, OrderInput> }>();
 
+  /** OT3-3435: `charId|refKey` -> the walk of theirs that was dropped (the rate limit, no body for it). */
+  private readonly unsent = new Map<string, { timer: NodeJS.Timeout; player: Player; o: OrderInput; vphase: string | undefined; sig: string }>();
+
   constructor(private readonly deps: ScriptOrderDeps) {}
+
+  /** Nobody was sent on this walk: their script waits for an arrival that will not come. A newer order of theirs ends the wait. It is said to
+   *  the character, not the login: whoever has reconnected meanwhile has the same script waiting, and whoever is away hears it when they are back. */
+  private overLater(player: Player, o: OrderInput, vphase: string | undefined, sig: string, unwalked = false): void {
+    const k = `${player.charId}|${o.ref.key}`;
+    if (this.unsent.get(k)?.sig === sig) return; // the same one said again: the ten seconds run
+    this.dropUnsent(k);
+    this.ownWalkIsPast(player.charId, o.ref.key, sig);
+    this.deps.walkUnsent?.(player, o, vphase, sig);
+    if (this.unsent.size >= ScriptOrders.MAX_REMEMBERED) return;
+    const arm = (): NodeJS.Timeout => { const x = guardedTimeout('script_walk_over', end, ScriptOrders.RATE_OVER_MS); x.unref?.(); return x; };
+    const end = (): void => {
+      // OT3-3637: it still waits for its minute and will be sent. Told "over", the script said its next leg, that one took this one's
+      // place, and he cut across to the last. Whoever has gone keeps no walk (settle), so for them it is over.
+      const u = this.unsent.get(k);
+      if (u && this.deps.player(player.id) !== undefined && this.ownWalkKept(player.charId, o.ref.key, sig)) { u.timer = arm(); return; }
+      this.unsent.delete(k);
+      this.deps.walkRefused?.(player, o.ref, o.cellKey, sig, true);
+      if (unwalked) this.deps.walkUnwalked?.(player, o.ref.key);
+    };
+    this.unsent.set(k, { timer: arm(), player, o, vphase, sig });
+  }
+  private dropUnsent(k: string): void {
+    const u = this.unsent.get(k);
+    if (u === undefined) return;
+    clearTimeout(u.timer);
+    this.unsent.delete(k);
+  }
+  /** The body is sent on this walk: whoever's same order was dropped before waits for it to arrive, as after a repeat. They heard "over" while it walked. */
+  private joinWalk(ref: ObjRef, vphase: string | undefined, sig: string): void {
+    for (const [k, u] of this.unsent) {
+      if (u.o.ref.key === ref.key && u.vphase === vphase && u.sig === sig) this.dropUnsent(k);
+    }
+  }
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
@@ -407,7 +481,23 @@ export class ScriptOrders {
     return cur?.n ?? 0;
   }
 
+  /** OT3-2504: the body has a newer order, or is sent into a fight (a walk given now would end it): a walk that still waits for its minute is past. */
+  private walkIsPast(charId: string, refKey: string, vphase: string | undefined): void {
+    for (const [k, w] of [...this.fullWalks]) if (w.refKey === refKey && (w.vphase === vphase || k.startsWith(`${charId}|`))) this.stopReturning(k);
+  }
+
+  private ownWalkKept(charId: string, refKey: string, sig: string): boolean {
+    for (const [k, w] of this.fullWalks) if (w.refKey === refKey && w.sig === sig && k.startsWith(`${charId}|`)) return true;
+    return false;
+  }
+  /** OT3-3637: their newer walk waits for a body of its own (walkqueue.ts) or was dropped: their older one is past; what others said of the
+   *  shared one is not. */
+  private ownWalkIsPast(charId: string, refKey: string, sig: string): void {
+    for (const [k, w] of [...this.fullWalks]) if (w.refKey === refKey && w.sig !== sig && k.startsWith(`${charId}|`)) this.stopReturning(k);
+  }
+
   private stopReturning(key: string): void {
+    this.fullWalks.delete(key);
     const t = this.returning.get(key);
     if (t) { clearTimeout(t); this.returning.delete(key); }
   }
@@ -419,11 +509,24 @@ export class ScriptOrders {
     const step = (): void => {
       this.returning.delete(key);
       const player = this.deps.player(playerId);
-      if (!player) return;
+      if (!player) { this.fullWalks.delete(key); return; }
       const at = this.now();
       const full = (k: string, max: number) => (this.rates.get(k) ?? []).filter((t) => at - t < 60_000).length >= max;
-      if ((full(rate.ref, ScriptOrders.perRef(o.kind)) || full(rate.char, rate.charMax))
+      // A walk that waited waits on while nobody holds the cell, and while the body fights a player: a walk given now would end the
+      // fight (AiSequence::stack), where the original, which said it at once, has it lie under the fight. Never past the limit.
+      const kept = this.fullWalks.get(key);
+      // They have asked him along since: the walk would send him away from them, also once they have parted again.
+      // Whoever went with them already is sent away by this very walk (finding 2464).
+      if (kept !== undefined && !kept.along && this.deps.walkGone?.(player, o.cellKey, kept.refKey) === true) { this.fullWalks.delete(key); return; }
+      // The body it would go to now: whoever struck him since has a copy of him, and that one fights.
+      const body = kept === undefined ? undefined : this.deps.variantRoute?.(player, o.cellKey, kept.refKey) ?? kept.vphase;
+      const fights = kept !== undefined
+        && this.deps.inFight?.(player, kept.refKey, body === undefined ? undefined : { cellKey: o.cellKey, vphase: body }) === true;
+      const nobody = kept !== undefined && this.deps.holderOf(o.cellKey) === undefined;
+      if ((nobody || fights || full(rate.ref, ScriptOrders.perRef(o.kind)) || full(rate.char, rate.charMax))
         && at - since < ScriptOrders.ORDER_DEFER_MAX_MS) { arm(); return; }
+      this.fullWalks.delete(key);
+      if (fights) return;
       this.handle(player, o, true).catch((err) => log('error', 'world.script_order_settle_failed', { from: player.name, key: o.ref.key, error: String(err) }));
     };
     const arm = (): void => {
@@ -439,6 +542,8 @@ export class ScriptOrders {
    *  only the cell stands against waits for the page's next cell and is then judged like any other, by every rule; the line of
    *  the drop comes when the wait is over. Player id -> theirs, in the order they were said. */
   static CELL_WAIT_MS = 2_000;
+  /** Finding 2543: a page that has just loaded names its first cell some seconds after its first word. */
+  static STORED_WAIT_MS = 60_000;
   /** Seven spells for each of a lair's ten vampires are one frame (finding 1326); what is over it is judged at once. */
   static readonly MAX_CELL_WAIT = 80;
   private readonly early = new Map<number, { player: Player; orders: { o: OrderInput; until: number }[]; timer?: NodeJS.Timeout }>();
@@ -461,7 +566,7 @@ export class ScriptOrders {
       this.keepEarly(e, e.orders.filter((x) => x.until > at));
       if (this.deps.player(e.player.id) !== e.player) return; // gone meanwhile
       for (const x of over) this.handle(e.player, x.o, false, true).catch((err) => log('error', 'world.script_order_cell_failed', { from: e.player.name, key: x.o.ref.key, error: String(err) }));
-    }, Math.max(1, orders[0]!.until - this.now()));
+    }, Math.max(1, Math.min(...orders.map((x) => x.until)) - this.now()));
     e.timer.unref?.();
   }
 
@@ -487,7 +592,7 @@ export class ScriptOrders {
     if (!cellsVisible(player.cellKey, cellKey)) {
       const e = this.early.get(player.id) ?? { player, orders: [] };
       if (settledReturn || waited || e.orders.length >= ScriptOrders.MAX_CELL_WAIT) return drop('out_of_reach');
-      this.keepEarly(e, [...e.orders, { o, until: this.now() + ScriptOrders.CELL_WAIT_MS }]);
+      this.keepEarly(e, [...e.orders, { o, until: this.now() + (o.stored ? ScriptOrders.STORED_WAIT_MS : ScriptOrders.CELL_WAIT_MS) }]);
       return this.count(kind, 'early');
     }
     // Before every check that is about the one body: another's same order, or nobody there to carry it out, leaves theirs as it is.
@@ -496,7 +601,11 @@ export class ScriptOrders {
     const holder = holderId === undefined ? undefined : this.deps.player(holderId);
     // No holder: nobody puppets the actor, so the client applied it itself (ordersPuppet is false
     // for a non-puppet) -- an order here raced a release. The reporter holding it: same.
-    if (!holder) { if (!settledReturn) this.deps.unheard?.(player, { ...o, args }); return drop('no_holder'); } // finding 2001
+    if (!holder) {
+      // Finding 2001: kept, and told when there is one. It is the newer order (OT3-3435), so what was dropped before it is not "over" any more.
+      if (!settledReturn) { this.deps.unheard?.(player, { ...o, args }); if (kind === 'ai') this.dropUnsent(`${player.charId}|${ref.key}`); }
+      return drop('no_holder');
+    }
     if (!settledReturn) this.deps.heard?.(player, { ...o, args }); // finding 2001
     if (holder.id === player.id) return drop('own_holder');
     // OT3-271: their world's copy of the NPC (an escort, a relocated NPC) is what the order is about.
@@ -508,10 +617,23 @@ export class ScriptOrders {
       : args.package === 'wander' ? this.deps.walkWaits?.(player, ref.key) === true
         : (args.package === 'follow' || args.package === 'escort') && typeof args.target === 'string' && args.target.toLowerCase() === 'player');
     if (coming !== undefined && !waits) {
-      if (coming === null) return drop('absent_in_phase');
+      if (coming === null) { // OT3-3435: out of the cell, so it cannot wait in the line either: nobody walks (as below)
+        if (kind === 'ai' && args.package === 'travel') this.overLater(player, { kind, cellKey, ref, args, script: o.script }, undefined, argSig(args));
+        return drop('absent_in_phase');
+      }
       vphase = coming;
     }
-    if (vphase === undefined && this.deps.phaseRefused(player, 'ScriptOrder', cellKey, ref.key)) return this.count(kind, 'absent_in_phase');
+    if (vphase === undefined && (this.deps.phaseRefused(player, 'ScriptOrder', cellKey, ref.key) || (kind === 'ai' && this.deps.goneWithLeader?.(player, ref, cellKey) === true))) {
+      if (kind !== 'ai') return this.count(kind, 'absent_in_phase');
+      // OT3-271, as below: whatever is no following ends one, also one that rests while the leader's world has no place for him (finding 747). It would
+      // begin again when the two part, and he would have two masters.
+      const follows = (args.package === 'follow' || args.package === 'escort') && typeof args.target === 'string' && args.target.toLowerCase() === 'player';
+      if (!follows && this.deps.escortOrderEnd?.(player, ref.key) === true) {
+        this.count(kind, 'escort_ended');
+        return args.package === 'travel' ? this.handle(player, o, true) : 'escort_ended';
+      }
+      return this.count(kind, this.orderWhileAway(player, { kind, cellKey, ref, args, script: o.script }));
+    }
 
     // Targets: "player" is the reporter, always; a player's body is never nameable.
     const target = typeof args.target === 'string' ? args.target.toLowerCase() : undefined;
@@ -535,6 +657,10 @@ export class ScriptOrders {
       && !o.script.startsWith('@dialogue:') && typeof args.setting === 'string' && typeof args.value === 'number'
       && this.deps.privateAi?.(player, cellKey, ref, args.setting, args.value, o.script) === true) {
       log('info', 'world.script_order', { from: player.name, kind, cellKey, key: ref.key, script: o.script, private: String(args.setting) });
+      return this.count(kind, 'private');
+    }
+    if (kind === 'stat' && vphase === undefined && this.deps.barKept?.(player, ref.key, { ...o, args }) === true) { // OT3-3405: taken from their own copy, when it stands
+      log('info', 'world.script_order', { from: player.name, kind, cellKey, key: ref.key, script: o.script ?? null, private: String(args.stat) });
       return this.count(kind, 'private');
     }
     if (kind === 'aisetting' && args.op === 'set' && args.setting === 'fight' && vphase !== undefined && o.script !== undefined && typeof args.value === 'number') {
@@ -562,6 +688,8 @@ export class ScriptOrders {
     }
 
     const mineKey = `c|${player.charId}|${ref.key}|${kind}|${argSig(args)}`;
+    // OT3-3435: a newer order, before the walks that wait in a line for a body (1400): theirs is said by that line.
+    if (kind === 'ai' && this.unsent.get(`${player.charId}|${ref.key}`)?.sig !== argSig(args)) this.dropUnsent(`${player.charId}|${ref.key}`);
     // Finding 1360: before the repeat checks: another character's same order moved another body.
     if (kind === 'ai' && args.package === 'travel' && this.deps.phaseRelevant?.(player, cellKey, ref.key) === true) {
       const leaves = leavesCell(cellKey, args);
@@ -569,12 +697,9 @@ export class ScriptOrders {
         if (vphase !== undefined && this.deps.walkEnd?.(player, ref, cellKey) === true) vphase = undefined;
         this.deps.walkDrop?.(player, ref.key);
       } else if (vphase === undefined && this.repeated(mineKey, this.now()) === undefined) {
-        const got = this.deps.walk?.(player, ref, cellKey, (p) => {
-          const id = this.deps.holderOf(cellKey), to = id === undefined ? undefined : this.deps.player(id);
-          if (to && to.id !== p.id) this.forward(to, p, { kind, cellKey, ref, args, script: o.script }, this.deps.variantRoute?.(p, cellKey, ref.key));
-        });
+        const got = this.deps.walk?.(player, ref, cellKey, this.sendsLater({ kind, cellKey, ref, args, script: o.script }));
         if (got === 'copy') vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
-        else if (got === 'full') { this.remember(mineKey, this.now()); this.deps.aiKept?.(player, o); return this.count(kind, 'deferred'); }
+        else if (got === 'full') { this.ownWalkIsPast(player.charId, ref.key, argSig(args)); this.dropUnsent(`${player.charId}|${ref.key}`); this.remember(mineKey, this.now()); this.deps.aiKept?.(player, o); return this.count(kind, 'deferred'); }
       }
     } else if (kind === 'ai' && vphase === undefined && this.deps.walkWaits?.(player, ref.key) === true) { // finding 1400
       // A wander about is the end of a walk (Hrisskar's last line, the script's last step); one on the spot is the pause
@@ -583,7 +708,12 @@ export class ScriptOrders {
       if (args.package === 'wander') return this.count(kind, 'private');
     }
     if (waits && vphase === undefined && !(args.package === 'follow' || args.package === 'escort')) { // said again while it waits
-      if (coming === null) return drop('absent_in_phase');
+      if (coming === null) {
+        // OT3-3435: nobody walks, and it was the newest order. Not at once: this is before the rate limit, and a script that goes to and fro would never meet it.
+        // One that waits in the line (1400) is no such walk: the line itself says when it is over.
+        if (args.package === 'travel' && this.deps.walkWaits?.(player, ref.key) !== true) this.overLater(player, { kind, cellKey, ref, args, script: o.script }, undefined, argSig(args));
+        return drop('absent_in_phase');
+      }
       vphase = coming;
     }
 
@@ -618,7 +748,7 @@ export class ScriptOrders {
     const putsForThem = kind === 'ai' && args.package === 'travel' && vphase === undefined && leavesCell(cellKey, args)
       && this.deps.phaseRelevant?.(player, cellKey, ref.key) === true;
     const anyKey = playerRelative || putsForThem ? undefined : `w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`;
-    const repeat = (why: 'duplicate' | 'idempotent'): OrderResult => {
+    const repeat = (why: 'duplicate' | 'idempotent' | 'rate'): OrderResult => {
       if (kind === 'ai') {
         this.deps.aiKept?.(player, o);
         // Finding 1361: nobody waits for a wander to arrive. "He is there", said for the pause, could meet the script's next walk.
@@ -626,8 +756,8 @@ export class ScriptOrders {
       }
       return drop(why);
     };
+    const askKey = `${player.charId}|${ref.key}|${slot ?? ''}`;
     if (!settledReturn) {
-      const askKey = `${player.charId}|${ref.key}|${slot ?? ''}`;
       const since = slot === undefined ? 0 : this.turned(askKey, sig);
       const mine = this.repeated(mineKey, at), anyone = anyKey === undefined ? undefined : this.repeated(anyKey, at);
       if (mine !== undefined && mine > since) return repeat('duplicate');
@@ -647,7 +777,6 @@ export class ScriptOrders {
     } else if (kind !== 'combat' && appliedKey !== undefined && this.applied.get(appliedKey)?.sig === sig) {
       return repeat('idempotent'); // it is what the actor was last told: the flicker ended where it began
     }
-    if (anyKey !== undefined) this.remember(anyKey, at);
     // Finding 065 (s1343): a stat order is rated per STAT. Ra'tesh's bribe is seven stat orders on
     // Karrod in one frame (Short Blade, Block, Medium Armor, Strength, Speed, Health, Fatigue) and
     // the duel's end seven more: one bucket of six for the kind dropped the seventh (`rate`), so the
@@ -658,9 +787,22 @@ export class ScriptOrders {
     // said once) was dropped. A repeat of what the actor was last told, by the same character where it is about them, has an
     // allowance of its own; the actor may be a new one (the simulator restarted), so it still goes out.
     const told = appliedKey === undefined ? undefined : this.applied.get(appliedKey);
-    if (told !== undefined && told.sig === sig && (!playerRelative || told.by.has(player.id))) {
-      if (!this.withinRate(`g|${player.charId}`, ScriptOrders.MAX_SAME_PER_CHAR_PER_MIN, at)) return drop('rate');
-    } else if (!this.withinRate(rate.ref, ScriptOrders.perRef(kind), at) || !this.withinRate(rate.char, rate.charMax, at)) return drop('rate');
+    const again = told !== undefined && told.sig === sig && (!playerRelative || told.by.has(player.id));
+    if (again ? !this.withinRate(`g|${player.charId}`, ScriptOrders.MAX_SAME_PER_CHAR_PER_MIN, at)
+      : !this.withinRate(rate.ref, ScriptOrders.perRef(kind), at) || !this.withinRate(rate.char, rate.charMax, at)) {
+      if (kind === 'ai' && args.package === 'travel') {
+        if (again) return repeat('rate'); // the body is on this very walk (a friend's, or theirs), or has done it
+        // OT3-2504: a script says a walk once and then waits for the arrival. It is sent as soon as the minute has room, unless something newer is said.
+        if (!settledReturn) {
+          this.walkIsPast(player.charId, ref.key, vphase); // the newest word for this body is the one that waits, whoever said it
+          this.settle(player.id, { kind, cellKey, ref, args, script: o.script }, askKey, rate);
+          this.fullWalks.set(askKey, { refKey: ref.key, vphase, along: this.deps.walkGone?.(player, cellKey, ref.key) === true, sig });
+        }
+        this.overLater(player, { kind, cellKey, ref, args, script: o.script }, vphase, sig);
+      } else if (kind === 'ai') this.deps.aiKept?.(player, o); // the walk before it is not wanted any more: left on the record, a restart gave it again
+      return drop('rate');
+    }
+    if (anyKey !== undefined) this.remember(anyKey, at); // sent, not only asked for: a friend's same order is a repeat of it from here on
     if (wkey !== undefined) {
       if (this.werewolf.size >= ScriptOrders.MAX_REMEMBERED && !this.werewolf.has(wkey)) this.werewolf.clear();
       this.werewolf.set(wkey, args.on === true);
@@ -690,12 +832,11 @@ export class ScriptOrders {
     } else if (relative && typeof args.value === 'number' && args.value !== 0 && !(o.script ?? '').startsWith('@dialogue:')) {
       if (!this.countMod(holder.id, vphase, ref.key, o.script, kind, args)) return drop('mod_applied', { stat: String(args.stat ?? args.setting), value: args.value });
     }
+    if (kind === 'stat' && args.stat === 'health' && vphase !== undefined) this.deps.barTaken?.(player, cellKey, ref.key, vphase, { ...o, args });
 
     // A follower / escort of THIS character: one owner per actor (the recruit's arbitration).
     if (kind === 'ai' && toPlayer && (args.package === 'follow' || args.package === 'escort')) {
-      const escort = args.package === 'escort'
-        ? { x: Number(args.x ?? 0), y: Number(args.y ?? 0), z: Number(args.z ?? 0), duration: Number(args.duration ?? 0) }
-        : undefined;
+      const escort = orderedWalkEnd(args, MAX_ABS_COORD); // finding 1064: a follow can have one as well
       // OT3-271: a phase-relevant NPC forks for this character; its copy carries the order.
       const forked = this.deps.escort?.(player, ref, cellKey, escort);
       if (appliedKey !== undefined) this.applied.delete(appliedKey); // finding 634: its escort drives it now
@@ -740,6 +881,9 @@ export class ScriptOrders {
           log('info', 'world.script_order', { from: player.name, kind, cellKey, key: ref.key, script: o.script ?? null, relocated: dest });
           return this.count(kind, 'relocated');
         }
+        // Finding 2461: not even for them, so for nobody. Handed on, it sent the NPC everybody shares out of the cell.
+        // Nobody walks, so nobody will say "arrived": their script hears it now, or waits for good (OT3-3435).
+        if (dest !== cellKey) { this.deps.walkRefused?.(player, ref, cellKey, sig); return drop('relocate_refused'); }
       }
       if (this.deps.talkedToByOther?.(player, ref.key) === true) {
         this.defer(player.id, { kind, cellKey, ref, args, script: o.script });
@@ -752,7 +896,10 @@ export class ScriptOrders {
     if ((turnsHostile || (kind === 'combat' && args.on !== false && toPlayer)) && vphase === undefined && this.deps.forkForCombat) {
       const forked = this.deps.forkForCombat(player, ref, cellKey);
       if (forked === 'forked' || forked === 'already') vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
-      else if (forked !== 'not_forkable') return drop('fork_refused', { fork: forked });
+      else if (forked !== 'not_forkable') {
+        if (forked === 'capped' && (kind === 'combat' || this.deps.onePerson?.(o.script) === true)) this.deps.fightWaits?.(player, { ...o, args });
+        return drop('fork_refused', { fork: forked });
+      }
       // Finding 1453: Almalexia in the Clockwork City. She stands there by the character's own quest, so there is no copy,
       // and the one body of the sim peer serves everybody who gets that far. Raised for good, it struck the next player in
       // her speech, their controls held. It is a fight with them, and with the friends they brought.
@@ -770,16 +917,62 @@ export class ScriptOrders {
     return this.count(kind, 'forwarded');
   }
 
+  /** The walk that waits in the line (findings 1400 and 2270) goes out to whichever body is theirs by then. */
+  private sendsLater(o: OrderInput): (p: Player) => void {
+    return (p) => {
+      const id = this.deps.holderOf(o.cellKey), to = id === undefined ? undefined : this.deps.player(id);
+      if (to && to.id !== p.id) this.forward(to, p, o, this.deps.variantRoute?.(p, o.cellKey, o.ref.key));
+    };
+  }
+
+  /** Finding 2270: THE LEADER'S STORY HAS PUT AWAY WHOM THIS FRIEND'S SCRIPT SENDS ON. The simulator has nobody to send while the friend sees
+   *  the leader's world, and the refused order was forgotten: the script waited for good, also after the two had parted. The walk waits in the
+   *  line of finding 1400: it goes out when the friend is in their own world again, and after a while the script hears that it is over. */
+  private orderWhileAway(player: Player, o: OrderInput): OrderResult {
+    const { cellKey, ref, args } = o, k = `${player.charId}|${ref.key}`, sig = argSig(args);
+    if (this.unsent.get(k)?.sig !== sig) this.dropUnsent(k);
+    if (args.package !== 'travel') { // on the spot: the pause between two legs. Anything else is the end of the walk
+      if (args.package !== 'wander' || Number(args.range) > 0) this.deps.walkDrop?.(player, ref.key);
+      return 'absent_in_phase';
+    }
+    const { x, y, z } = args;
+    if (typeof x !== 'number' || typeof y !== 'number' || ![x, y, z ?? 0].every((v) => typeof v === 'number' && Math.abs(v) <= MAX_ABS_COORD)) return 'absent_in_phase';
+    const key = `c|${player.charId}|${ref.key}|${o.kind}|${sig}`;
+    if (this.deps.walkLined?.(player, ref.key) === true && this.repeated(key, this.now()) !== undefined) return 'duplicate';
+    let theirs = o, home: string | undefined; // in the cell he stands in, in their own world
+    const away = this.deps.walkAway?.(player, ref, cellKey, (at, from) => {
+      theirs = { ...o, cellKey: at };
+      home = from;
+      return leavesCell(at, args) ? undefined : this.sendsLater(theirs);
+    });
+    if (away !== true) return 'absent_in_phase';
+    if (leavesCell(theirs.cellKey, args)) { // in their own world he stands there from now on, as in finding 1360, and nobody walks
+      this.deps.walkDrop?.(player, ref.key);
+      const at = /^(-?\d+),(-?\d+)$/.exec(theirs.cellKey);
+      const there = at !== null && Math.abs(Math.floor(x / 8192) - Number(at[1])) <= 2 && Math.abs(Math.floor(y / 8192) - Number(at[2])) <= 2
+        && this.deps.relocateForOrder?.(player, ref, theirs.cellKey, { cellKey: exteriorCellOf(x, y), x, y, z: typeof z === 'number' ? z : 0 }, o.script, home) === true;
+      this.overLater(player, theirs, undefined, sig, !there);
+      return 'absent_in_phase';
+    }
+    this.remember(key, this.now());
+    this.deps.aiKept?.(player, theirs);
+    log('info', 'world.script_order', { from: player.name, kind: o.kind, cellKey: theirs.cellKey, key: ref.key, script: o.script ?? null, deferred: 'away_with_leader' });
+    return 'deferred';
+  }
+
   private forward(holder: Player, player: Player, o: OrderInput, vphase: string | undefined): void {
     const { kind, cellKey, ref, args } = o;
     const script = o.script === undefined ? undefined : str(o.script, MAX_RECORD_ID + 16);
+    if (kind === 'ai') this.dropUnsent(`${player.charId}|${ref.key}`); // OT3-3435: whichever body it goes to (their copy may have come since)
+    if (kind === 'ai' || (kind === 'combat' && args.on !== false)) this.walkIsPast(player.charId, ref.key, vphase);
     holder.peer.sendEvent('ScriptOrder', {
       ...objRefToJs(ref), cellKey, kind, args, by: player.id, ...(script !== undefined ? { script } : {}),
-      ...(vphase !== undefined ? { vphase } : {}), ...(o.again ? { again: true } : {}),
+      ...(vphase !== undefined ? { vphase } : {}), ...(o.again ? { again: true } : {}), ...(o.made !== undefined ? { made: o.made } : {}),
     });
     if (kind === 'ai') this.deps.aiKept?.(player, o); // finding 1476
     if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase, cellKey, args.package === 'wander' && Number(args.range) > 0, argSig(args),
       args.package === 'travel' ? { o, holder: holder.id } : undefined); // findings 703, 1400 and 2001
+    if (kind === 'ai' && args.package === 'travel') this.joinWalk(ref, vphase, argSig(args));
     const slot = stateSlot(kind, args);
     if (slot !== undefined) {
       if (this.applied.size >= ScriptOrders.MAX_REMEMBERED) this.applied.clear();
@@ -836,24 +1029,63 @@ export class ScriptOrders {
     wait();
   }
 
+  private makes = 0;
   /** Finding 2260: a new private copy of theirs is as their scripts made him. Not through handle(): nothing here is a repeat. */
-  remake(holder: Player, player: Player, cellKey: string, ref: ObjRef, vphase: string, orders: readonly { kind: string; args: Record<string, JsLike>; script: string }[]): void {
+  remake(holder: Player, player: Player, cellKey: string, ref: ObjRef, vphase: string, orders: readonly { kind: string; args: Record<string, JsLike>; script: string }[],
+    again = false, // a simulator that takes the cell loads the place first (finding 1476), or has him still
+    waiting: (o: { kind: string; args: Record<string, JsLike>; script: string }) => OrderInput | undefined = () => undefined, // the same order, said while nobody had the cell
+    barsKnown: ReadonlySet<'hp' | 'mp' | 'ft'> = new Set()): void { // the bars the copy stands up with as it had them: taken from it already (OT3-3405)
+    const made = ++this.makes;
+    const unsaid: { o: OrderInput; undo: () => void }[] = [];
     for (const o of orders) {
       if (!orderArgsOk(o.kind, o.args)) continue; // a record from elsewhere
-      if (o.kind === 'werewolf') this.werewolf.set(`${holder.id}|${vphase}|${ref.key}`, o.args.on === true);
+      const w = again ? waiting(o) : undefined;
+      const known = isBar(o) && barsKnown.has(BAR_OF[String(o.args.stat)]!);
+      if (known && w !== undefined) continue; // what nobody has heard yet is told by itself (finding 2001)
+      if (isBar(o) && o.args.stat === 'health') this.deps.barTaken?.(player, cellKey, ref.key, vphase, { ...o, cellKey, ref });
+      if (known) { // counted, so a friend who pays now takes nothing more
+        this.countMod(holder.id, vphase, ref.key, o.script, o.kind, o.args, true);
+        continue;
+      }
+      const wolf = `${holder.id}|${vphase}|${ref.key}`, was = this.werewolf.get(wolf);
+      const mod = this.modKey(holder.id, vphase, ref.key, o.script, o.kind, o.args), had = this.modNet.get(mod);
+      if (o.kind === 'werewolf') this.werewolf.set(wolf, o.args.on === true);
       if (o.kind === 'stat' && (o.args.op === 'mod' || o.args.op === 'modcurrent') && Number(o.args.value) !== 0) {
         // The new body has nothing yet; counted, so a friend who pays while it stands does not take it from him twice.
         this.countMod(holder.id, vphase, ref.key, o.script, o.kind, o.args, true);
       }
-      this.forward(holder, player, { kind: o.kind, cellKey, ref, args: { ...o.args }, script: o.script }, vphase);
+      const now = this.modNet.get(mod);
+      if (w !== undefined) unsaid.push({ o: w, undo: () => {
+        if (o.kind === 'werewolf') { if (was === undefined) this.werewolf.delete(wolf); else this.werewolf.set(wolf, was); }
+        if (this.modNet.get(mod) === now) { if (had === undefined) this.modNet.delete(mod); else this.modNet.set(mod, had); }
+      } });
+      this.forward(holder, player, { kind: o.kind, cellKey, ref, args: { ...o.args }, script: o.script, made, ...(again ? { again: true as const } : {}) }, vphase);
     }
+    if (unsaid.length === 0) return;
+    if (this.unsaid.size >= 256) this.unsaid.delete(this.unsaid.keys().next().value!);
+    this.unsaid.set(made, { holder: holder.id, charId: player.charId, orders: unsaid });
+  }
+
+  /** Finding 2260: the givings with something in them that no simulator had heard, until the simulator says that the body stands already. */
+  private readonly unsaid = new Map<number, { holder: number; charId: string; orders: { o: OrderInput; undo: () => void }[] }>();
+  /** That simulator left the giving `made` out: what was said into the gap has not reached the body, and does not count as done. */
+  bodyStays(holderId: number, made: number): { charId: string; orders: OrderInput[] } | undefined {
+    const g = this.unsaid.get(made);
+    if (!g || g.holder !== holderId) return undefined;
+    this.unsaid.delete(made);
+    for (const x of g.orders) x.undo();
+    return { charId: g.charId, orders: g.orders.map((x) => x.o) };
+  }
+
+  private modKey(holderId: number, vphase: string | undefined, refKey: string, script: string | undefined, kind: string, args: Record<string, JsLike>): string {
+    const what = kind === 'stat' ? `${args.op}:${String(args.stat)}` : `ai:${String(args.setting)}`;
+    return `${holderId}|${vphase ?? ''}|${refKey}|${(script ?? '').toLowerCase()}|${what}|${Math.abs(Number(args.value))}`;
   }
 
   /** One script's relative change of one actor: false when the body has it already (once each way). */
   private countMod(holderId: number, vphase: string | undefined, refKey: string, script: string | undefined, kind: string, args: Record<string, JsLike>, fresh = false): boolean {
     const value = Number(args.value);
-    const what = kind === 'stat' ? `${args.op}:${String(args.stat)}` : `ai:${String(args.setting)}`;
-    const key = `${holderId}|${vphase ?? ''}|${refKey}|${(script ?? '').toLowerCase()}|${what}|${Math.abs(value)}`;
+    const key = this.modKey(holderId, vphase, refKey, script, kind, args);
     const sign = Math.sign(value);
     if (fresh) this.modNet.delete(key); // a new body
     const cur = this.modNet.get(key);
@@ -904,6 +1136,7 @@ export class ScriptOrders {
   close(): void {
     for (const d of this.deferred.values()) clearTimeout(d.timer);
     this.deferred.clear();
+    for (const k of [...this.unsent.keys()]) this.dropUnsent(k);
     for (const k of [...this.returning.keys()]) this.stopReturning(k);
     for (const e of this.early.values()) clearTimeout(e.timer);
     this.early.clear();

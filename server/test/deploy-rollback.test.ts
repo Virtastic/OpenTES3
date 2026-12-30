@@ -64,13 +64,14 @@ case "$1" in
       *Image*) echo "$img" ;;
     esac
     exit 0 ;;
-  exec) img="$(cat "$S/run/$(cid_proj "$2")" 2>/dev/null)"; unhealthy "$img" && exit 1; exit 0 ;;
+  exec) img="$(cat "$S/run/$(cid_proj "$2")" 2>/dev/null)"; unhealthy "$img" && exit 1; case "$*" in */status*) echo '{"sim":{"state":"up"}}' ;; esac; exit 0 ;;
   image)
     case "$4" in
       *Size*) echo 1048576 ;;
       *Id*) [ -f "$S/tags/$(key "$5")" ] && cat "$S/tags/$(key "$5")" && echo && exit 0; exit 1 ;;
     esac
     exit 0 ;;
+  logs) echo '{"ts":"2026-12-25T20:00:00.000Z","level":"info","event":"world.minute","players":0}'; exit 0 ;;   # deploy/lib/unsaved-host.sh: the game runs and has saved
   info) echo "$FAKE_STATE"; exit 0 ;;
   save) echo "$2=$(resolve "$2")"; exit 0 ;;
   load) while IFS='=' read -r t id; do [ -n "$t" ] && printf '%s' "$id" > "$S/tags/$(key "$t")"; done; exit 0 ;;

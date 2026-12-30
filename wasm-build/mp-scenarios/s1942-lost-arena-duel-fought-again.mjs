@@ -11,8 +11,8 @@
 //   4. A kills him: IL_Grandmaster 100.
 // B waits in the Council Chambers: Varus still stands there for B throughout.
 // SEAMS (logged): faction:, quest:, PositionCell trips, toughen before the second try.
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Varus kills an idle level-1 character within 3 minutes; the respawn point
-// is Seyda Neen, where an ex_nord_door_01 stands for the trip back.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Varus kills an idle level-1 character within 3 minutes.
+// Needs a server with finding 3855: before it A, who came to the pit by no door, stood up in the pit beside him.
 // RETAIL DATA + managed peer + TEST_HOOKS. Needs a peer rebuild. Unrun.
 import assert from 'node:assert/strict';
 import { barsOf, toughen } from './_journey.mjs';
@@ -61,7 +61,9 @@ export default async function run(ctx) {
   // --- 3. The second try: he fights without being struck first.
   await a.waitFor('Number(String(window.omw.state.selfStats||"0").split("/")[0]) > 0', 60_000, 'A is up again');
   await toughen(ctx, a, 5);
-  await intoPit(ctx, a, 'ex_nord_door_01');
+  // Back in the last town (finding 3855): the Council Chambers they came from; outdoors in Seyda Neen if there was none.
+  const outdoors = /^-?\d+,-?\d+$/.test(String(await a.eval('window.omw.state.cell||""')));
+  await intoPit(ctx, a, outdoors ? 'ex_nord_door_01' : 'in_impsmall_loaddoor_01');
   await duelReads(ctx, a, 1, 30_000, 'the second duel');
   const hp0 = await hp(a);
   let hurt = false;

@@ -23,7 +23,7 @@ import type { LedgerEntry } from './trade';
 import { newJournalEpoch, type PlayerDoc } from '../persist/playerstore';
 import type { Player, Roster } from './players';
 import type { AccountStore, DashboardRole } from './accounts';
-import type { BanStore } from '../persist/banstore';
+import { banWords, type BanStore } from '../persist/banstore';
 import type { ResumeStore } from './resume';
 import type { Moderation } from './moderation';
 import { refusals } from './refusals';
@@ -63,8 +63,11 @@ const MAX_ARG = 256;
 const BAN_USAGE = '/ban <account> [30m|12h|7d|perm] <reason>';
 const IPBAN_USAGE = '/ipban <player|ip> [30m|12h|7d|perm] <reason>';
 const HANDLE_USAGE = '/handle <player|account> <newHandle|@reset> -- <reason>';
-const RESTART_USAGE = '/restart <minutes 0.5-120> -- <reason> | /restart cancel | /restart status';
+const RESTART_USAGE = '/restart <minutes 0.5-120> [force] -- <reason> | /restart cancel | /restart status';
 const LAYER_USAGE = '/layer [status] | /layer where <account> | /layer move <player> <layer> -- <reason> | /layer drain <layer> -- <reason>';
+/** OT3-3243: this one word instead of a message of the day takes the message away. */
+export const isMotdClear = (text: string): boolean => text.toLowerCase() === 'clear';
+
 const SCHEDULE_USAGE = '/schedule <10m|2h|1d> [motd] <text> | /schedule list | /schedule cancel <id>';
 const MAX_SCHEDULE_MS = 30 * 86_400_000;
 const SPAN_MS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000 };
@@ -169,6 +172,8 @@ interface AdminCtx {
   };
   // OT3-323: the warned restart (core/restart.ts).
   restart?: Pick<RestartCountdown, 'start' | 'cancel' | 'pending'>;
+  /** OT3-3767: what cannot be saved now and a stop would lose, in words. */
+  unsaved?: () => string | undefined;
   // OT3-323: private escorts (phase/escort.ts EscortForks), listed and ended with /forks.
   escorts?: {
     all(): { id: string; home: string; refKey: string; cellKey: string; members: string[]; since: number; awaySince?: number }[];
@@ -406,13 +411,18 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
   },
   motd: {
     minRank: 0, // reading is public; SETTING is gated below (rank 2)
-    usage: '/motd [text]',
-    help: 'show the message of the day, or set it (rank 2)',
+    usage: '/motd [text|clear]',
+    help: 'show the message of the day, set it, or take it away with clear (rank 2)',
     run(ctx, actor, args, rec) {
       const text = args.join(' ').trim();
       if (!text) return `MOTD: ${ctx.motd()}`;
       if (actor.rank < 2) return rec.no('minrank', refusal('motd', 2, actor.rank));
       if (text.length > 512) return rec.no('args', 'MOTD too long (max 512 chars).');
+      if (isMotdClear(text)) { // OT3-3243: an empty text only asks what the message is
+        ctx.setMotd('');
+        audit(rec, actor, 'motd', { text: '' });
+        return 'MOTD cleared.';
+      }
       ctx.setMotd(text);
       broadcastChat(ctx.roster, operatorLine(text)); // the operator's own words
       audit(rec, actor, 'motd', { text });
@@ -1125,6 +1135,32 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       return `${fellBack}Restored ${count}x ${recordId} to ${got.label}; it is there on their next login.`;
     },
   },
+  // OT3-3623: how often a character's own story has somebody dead (GetDeadCount): lines and quests go by it, and neither /quest
+  // nor /facts touches it. The same way as /takeitem: disconnect, edit the stored doc; the old value is in the audit.
+  deathcount: {
+    minRank: 2,
+    usage: '/deathcount <player|account|charKey> <recordId> <0-100> <reason>',
+    help: 'set how often one actor is dead in a character\'s own story (online or offline); the mark that keeps them away is /facts',
+    async run(ctx, actor, args, rec) {
+      const who = arg(args, 0);
+      const recordId = arg(args, 1)?.toLowerCase();
+      const count = Number(args[2]);
+      const reason = args.slice(3).join(' ').slice(0, MAX_ARG);
+      if (!who || !recordId || !args[2] || !reason) return usage(rec, '/deathcount <player|account|charKey> <recordId> <0-100> <reason>');
+      rec.reason = reason;
+      if (!Number.isInteger(count) || count < 0 || count > 100) return rec.no('args', 'the count must be an integer 0-100.');
+      const got = await offlineChar(ctx, actor, who, rec, `${SERVER} is fixing your character; rejoin to continue.`);
+      if (typeof got === 'string') return got;
+      let was = 0;
+      ctx.chars!.edit(got.charKey, (doc) => {
+        const kills = (doc.kills ??= {});
+        for (const id of Object.keys(kills)) if (id.toLowerCase() === recordId) { was = Math.max(was, kills[id]!); delete kills[id]; }
+        if (count > 0) kills[recordId] = count;
+      });
+      audit(rec, actor, 'deathcount', { recordId, was, count, reason });
+      return `${got.label}: ${recordId} is counted dead ${count} time(s) now (was ${was}); it holds from their next login.`;
+    },
+  },
   // OT3-159: a duplicated item (or a quest item that should not be there) comes off, the same
   // way /restoreitem puts one on: disconnect, edit the stored doc, ledger it with the reason.
   takeitem: {
@@ -1361,7 +1397,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       // it can lift itself there (every login path checks bans.db too).
       ctx.accounts.setBanned(t.name, !until);
       ctx.resume.revokeAccount(t.name.toLowerCase()); // no rejoin-in-place for a banned account
-      t.online?.peer.disconnect('BANNED', reason);
+      t.online?.peer.disconnect('BANNED', banWords({ reason, until }));
       audit(rec, actor, 'ban', { reason, until: until ? new Date(until).toISOString() : 'perm' });
       return `Banned ${t.name}${forSpan(until)}: ${reason}`;
     },
@@ -1388,7 +1424,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       }
       const m = /^(\d+)([mhd])$/i.exec(args[0] ?? '');
       const ms = m ? Number(m[1]) * SPAN_MS[m[2]!.toLowerCase()]! : 0;
-      const kind = args[1] === 'motd' ? 'motd' : 'say';
+      const kind = args[1]?.toLowerCase() === 'motd' ? 'motd' : 'say';
       const text = args.slice(kind === 'motd' ? 2 : 1).join(' ').trim();
       if (!(ms > 0 && ms <= MAX_SCHEDULE_MS) || !text) return usage(rec, SCHEDULE_USAGE);
       if (text.length > 512) return rec.no('args', 'Text too long (max 512 chars).');
@@ -1463,7 +1499,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         if (refused(o)) return rec.no(o.refuse, `${o.text} (they are playing from ${ip})`);
       }
       ctx.bans.banIp(ip, actor.name, reason, until);
-      for (const p of ctx.roster.inWorld()) if (p.ip === ip) p.peer.disconnect('BANNED', reason);
+      for (const p of ctx.roster.inWorld()) if (p.ip === ip) p.peer.disconnect('BANNED', `This internet address is banned: ${banWords({ reason, until })}`);
       audit(rec, actor, 'ipban', { ip, reason, until: until ? new Date(until).toISOString() : 'perm' });
       return `IP-banned ${ip}${forSpan(until)}: ${reason}`;
     },
@@ -1563,12 +1599,16 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       }
       const minutes = Number(args[0]);
       const sep = args.indexOf('--');
-      const reason = sep === 1 ? args.slice(2).join(' ').trim().slice(0, MAX_ARG) : '';
+      const force = sep === 2 && args[1] === 'force';
+      const reason = sep === 1 || force ? args.slice(sep + 1).join(' ').trim().slice(0, MAX_ARG) : '';
       if (!(minutes >= 0.5 && minutes <= MAX_RESTART_MINUTES) || !reason) return usage(rec, RESTART_USAGE);
       rec.reason = reason;
+      const lost = force ? undefined : ctx.unsaved?.();
+      if (lost) return rec.no('invalid', `No restart: ${lost} cannot be saved now, and it would lose what is new of them. Make room first (docs/PLAYTEST-OPS.md, "While saves fail"). `
+        + 'To lose it all the same: /restart <minutes> force -- <reason>.');
       const ms = Math.round(minutes * 60_000);
-      if (!r.start(ms, reason, actor.name)) return rec.no('invalid', `A restart is already counting down (${r.pending?.by}); /restart cancel first.`);
-      audit(rec, actor, 'restart', { minutes, at: new Date(Date.now() + ms).toISOString(), reason });
+      if (!r.start(ms, reason, actor.name, force)) return rec.no('invalid', `A restart is already counting down (${r.pending?.by}); /restart cancel first.`);
+      audit(rec, actor, 'restart', { minutes, ...(force ? { force } : {}), at: new Date(Date.now() + ms).toISOString(), reason });
       return `Restart in ${minutes} min (${when(Date.now() + ms)} UTC). Broadcast now and at 10/5/3/2/1 min, 30 s, 10 s; joins refused (retryable) in the last 30 s; `
         + 'then the graceful path: players keep their place (resume tickets, downs saved) and redial automatically.';
     },

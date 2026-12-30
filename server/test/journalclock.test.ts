@@ -17,7 +17,7 @@ test('finding 100: clockOffsetHours follows the rest rules; calendarAfter rolls 
   assert.equal(clockOffsetHours(30), 30, 'restClock character (default): all of it');
   assert.equal(clockOffsetHours(30, 'shared', 'sky'), 24, 'the clock is the shared sky: whole days');
   assert.equal(clockOffsetHours(30, 'personal', 'sky'), 30, 'a personal sky: all of it');
-  assert.equal(clockOffsetHours(-5), 0);
+  assert.equal(clockOffsetHours(-5), -5, 'finding 748: behind the world, after days away');
   assert.deepEqual(calendarAfter({ gameHour: 20, day: 31, month: 12, year: 427 }, 5), { day: 1, month: 1, year: 428 });
   assert.deepEqual(calendarAfter({ gameHour: 9, day: 16, month: 7, year: 427 }, 14), { day: 16, month: 7, year: 427 });
 });

@@ -78,6 +78,9 @@ export interface WorldInfo {
   sim?: WorldSim;
 }
 
+/** OT3-3767: characters and places whose last write failed; only the server's memory has what is new of them. */
+export interface Unsaved { characters: number; places: number }
+
 /** OT3-278: what a world's /status says about its simulation. */
 export interface WorldSim { state: string; unsimulatedSec: number }
 
@@ -95,7 +98,7 @@ interface World {
   // longer startup grace (a first-play client can spend minutes downloading its data before it
   // connects); after someone has joined, the shorter idle-reap applies once they leave.
   everConnected?: boolean;
-  lastStatus?: { playerCount: number; connectedCount: number; peerCount: number; maxPlayers: number; name: string; players?: WorldPlayer[]; sim?: WorldSim };
+  lastStatus?: { playerCount: number; connectedCount: number; peerCount: number; maxPlayers: number; name: string; players?: WorldPlayer[]; sim?: WorldSim; unsaved?: Unsaved };
 }
 
 export interface WorldDeps {
@@ -104,7 +107,7 @@ export interface WorldDeps {
   // peerCount is OPTIONAL here and required on World.lastStatus: a world from an older build --
   // or a test fake that predates peers being per-cell -- simply does not report it, and poll()
   // normalises the absence to 1 rather than making every caller restate the default.
-  fetchStatus?: (port: number) => Promise<{ playerCount: number; connectedCount: number; peerCount?: number; maxPlayers: number; name: string; players?: WorldPlayer[]; sim?: WorldSim } | null>;
+  fetchStatus?: (port: number) => Promise<{ playerCount: number; connectedCount: number; peerCount?: number; maxPlayers: number; name: string; players?: WorldPlayer[]; sim?: WorldSim; unsaved?: Unsaved } | null>;
   now?: () => number;
 }
 
@@ -320,6 +323,12 @@ export class WorldSupervisor {
     return this.get(id)!;
   }
 
+  /** OT3-3767: what the worlds could not save, as of the last poll (5 s). Never on the public list. */
+  unsaved(): Unsaved {
+    const all = [...this.worlds.values()].map((w) => w.lastStatus?.unsaved);
+    return { characters: all.reduce((n, u) => n + (u?.characters ?? 0), 0), places: all.reduce((n, u) => n + (u?.places ?? 0), 0) };
+  }
+
   // Poll every world's /status: it is the same endpoint the lobby uses, so the directory
   // reports exactly what a player would see, and a world that stops answering is marked
   // down rather than silently listed as healthy.
@@ -532,11 +541,11 @@ function killGroup(child: ChildProcess, ownGroup: boolean): void {
   try { child.kill('SIGKILL'); } catch { /* already gone */ }
 }
 
-async function defaultFetchStatus(port: number): Promise<{ playerCount: number; connectedCount: number; peerCount: number; maxPlayers: number; name: string; players: WorldPlayer[]; sim?: WorldSim } | null> {
+async function defaultFetchStatus(port: number): Promise<{ playerCount: number; connectedCount: number; peerCount: number; maxPlayers: number; name: string; players: WorldPlayer[]; sim?: WorldSim; unsaved?: Unsaved } | null> {
   try {
     const r = await fetch(`http://127.0.0.1:${port}/status`, { signal: AbortSignal.timeout(2000) });
     if (!r.ok) return null;
-    const j = await r.json() as { playerCount?: number; connectedCount?: number; peerCount?: number; maxPlayers?: number; name?: string; players?: unknown; sim?: { state?: unknown; unsimulatedSec?: unknown } };
+    const j = await r.json() as { playerCount?: number; connectedCount?: number; peerCount?: number; maxPlayers?: number; name?: string; players?: unknown; sim?: { state?: unknown; unsimulatedSec?: unknown }; unsaved?: { characters?: unknown; places?: unknown } };
     // The roster, kept this time. Shape-checked row by row: a game from an older build sends
     // no list at all, and a row missing a name is not a player.
     const players: WorldPlayer[] = Array.isArray(j.players)
@@ -563,6 +572,7 @@ async function defaultFetchStatus(port: number): Promise<{ playerCount: number; 
       // OT3-278: absent from an older build (= nothing to say).
       ...(j.sim && typeof j.sim.state === 'string'
         ? { sim: { state: j.sim.state, unsimulatedSec: typeof j.sim.unsimulatedSec === 'number' ? j.sim.unsimulatedSec : 0 } } : {}),
+      ...(j.unsaved ? { unsaved: { characters: Number(j.unsaved.characters) || 0, places: Number(j.unsaved.places) || 0 } } : {}),
     };
   } catch {
     return null; // not up yet, or wedged — either way it is not joinable

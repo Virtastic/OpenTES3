@@ -5,6 +5,7 @@
 #include <osg/NodeVisitor>
 
 #include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/webclamps.hpp>
 
 #include <components/misc/rng.hpp>
 
@@ -66,6 +67,9 @@ namespace SceneUtil
                 mPhase = mPhase <= 0.5f ? 1.f : 0.25f;
         }
 
+        if (mBreath != nullptr)
+            mBreath->set(WebClamps::flameBreath(mBrightness));
+
         const float result = mBrightness * node->getActorFade();
 
         light->setDiffuse(mDiffuseColor * result);
@@ -82,6 +86,11 @@ namespace SceneUtil
     void LightController::setSpecular(const osg::Vec4f& color)
     {
         mSpecularColor = color;
+    }
+
+    void LightController::setBreath(osg::Uniform* breath)
+    {
+        mBreath = breath;
     }
 
 }

@@ -153,6 +153,36 @@ test('finding 915: two equal items taken in one breath: a declaration that count
   assert.deepEqual(back, [2]);
 });
 
+test('finding 1500: two equal items of the game files taken in one breath, and a pack sent before that: one shown settles one', () => {
+  const p = { charId: 'before', invDeclared: true } as unknown as Player;
+  const back: number[] = [];
+  for (const i of [1, 2]) openTake(p, { id: 'ingred_pearl_01', n: 1, base: 2, at: 1_000, undo: () => back.push(i) });
+  takesDeclared(p, [{ id: 'ingred_pearl_01', n: 2 }], false, 1_050);
+  takesDeclared(p, [{ id: 'ingred_pearl_01', n: 3 }], false, 1_100);
+  closeTakes(p, () => []);
+  assert.deepEqual(back, [2]);
+});
+
+test('finding 1500: the same, one of the two they had used up meanwhile and the pack told twice', () => {
+  const p = { charId: 'used', invDeclared: true } as unknown as Player;
+  const back: number[] = [];
+  for (const i of [1, 2]) openTake(p, { id: 'ingred_pearl_01', n: 1, base: 2, at: 1_000, undo: () => back.push(i) });
+  for (const [n, at] of [[1, 1_050], [1, 1_060], [2, 1_100]] as const) takesDeclared(p, [{ id: 'ingred_pearl_01', n }], false, at);
+  closeTakes(p, () => []);
+  assert.deepEqual(back, [2]);
+});
+
+test('finding 1500: one of the game files and a dropped one of the kind taken in one breath, only the first arrived: the second is put back into the record', () => {
+  const p = { charId: 'mixed', invDeclared: true } as unknown as Player;
+  openTake(p, { id: 'ingred_pearl_01', n: 1, base: 2, at: 1_000, undo: () => assert.fail('it arrived') });
+  openTake(p, { id: 'ingred_pearl_01', n: 1, base: 2, at: 1_000 });
+  takeArrived(p, 'ingred_pearl_01', 1);
+  const inv = [{ id: 'ingred_pearl_01', n: 3 }];
+  takesDeclared(p, inv, false, 1_100);
+  assert.deepEqual(closeTakes(p, () => inv).back, ['ingred_pearl_01']);
+  assert.equal(inv[0]!.n, 4);
+});
+
 test('finding 915: the server is killed outright inside the round trip: the item is there to take, once', async (t) => {
   const dataDir = tmpDataDir(t);
   const opts = { requireGameData: false, port: 0, host: '127.0.0.1', configOverride: { time: { scale: 0 }, limits: { maxConnsPerIp: 16 } } };

@@ -105,6 +105,50 @@ test('finding 1665: the AMD chips seen live are told from the cards', opts, () =
   assert.equal(omwTierGpuCap({ ...HIGH, vd: '24576' }, omwGpuClass({ vendor: 'amd', architecture: 'rdna-2' }, d3d(chips[0]![1]!)), '').tier.vd, '12288');
 });
 
+// OT3-3530: chips the page took for a card. "Live": a name a player's browser sent. "Memory": the chip's name is written from memory,
+// in the shape of the live one; nobody has seen it in our logs.
+test('OT3-3530: RX Vega 10 and 11, a Radeon 780M on Linux, the Steam Deck and Xe Graphics are chips, and no card is taken for one', opts, () => {
+  const { omwGpuClass, omwTierGpuCap, omwDeviceTier } = lib();
+  const mesa = (n: string) => `ANGLE (AMD, ${n}, OpenGL ES 3.2)`, d3d = (n: string) => `ANGLE (AMD, ${n} Direct3D11 vs_5_0 ps_5_0, D3D11)`;
+  const chips = [
+    mesa('AMD Radeon Vega 8 Graphics (radeonsi raven ACO)'), mesa('AMD Radeon R3 Graphics (stoney LLVM 15.0.7)'), // live
+    // memory, all of these:
+    mesa('AMD Radeon RX Vega 10 Graphics (radeonsi raven ACO)'), mesa('AMD Radeon RX Vega 11 Graphics (raven LLVM 15.0.7)'),
+    d3d('AMD Radeon(TM) RX Vega 10 Graphics'), d3d('AMD Radeon(TM) RX Vega 11 Graphics'),
+    mesa('AMD Radeon 780M (radeonsi phoenix ACO)'), mesa('AMD Radeon 680M (radeonsi, rembrandt, LLVM 17.0.6, DRM 3.57, 6.8.0)'), d3d('AMD Radeon(TM) 780M'),
+    mesa('AMD Radeon 890M (radeonsi strix1 ACO)'), mesa('AMD Radeon 8060S (radeonsi strix_halo ACO)'),
+    mesa('AMD Custom GPU 0405 (radeonsi vangogh ACO)'), 'ANGLE (AMD, Vulkan 1.3.255 (AMD Custom GPU 0405 (RADV VANGOGH) (0x0000163F)), radv)',
+  ];
+  const cards = [
+    d3d('Radeon RX 580 Series (0x000067DF)'), d3d('AMD Radeon RX 7900 XT (0x0000744C)'), d3d('Radeon (TM) RX 480 Graphics (0x000067DF)'), // live
+    // memory, all of these:
+    d3d('Radeon RX Vega (0x0000687F)'), d3d('AMD Radeon RX Vega 56'), d3d('Radeon RX Vega 64'), mesa('AMD Radeon RX Vega 64 (radeonsi vega10 ACO)'),
+    mesa('AMD Radeon RX Vega (vega10 LLVM 15.0.7)'), d3d('AMD Radeon VII'), mesa('AMD Radeon VII (radeonsi vega20 ACO)'),
+    d3d('AMD Radeon RX 6800M'), d3d('AMD Radeon RX 6800S'), d3d('AMD Radeon RX 7600M XT'), d3d('AMD Radeon RX 7700S'), d3d('AMD Radeon RX 7900M'),
+    mesa('AMD Radeon RX 7600 (radeonsi navi33 ACO)'), mesa('AMD Radeon RX 9070 XT (radeonsi navi48 ACO)'), mesa('AMD Radeon RX 580 Series (radeonsi polaris10 ACO)'),
+    'ANGLE (AMD, Vulkan 1.3.255 (AMD Radeon RX 6800 XT (RADV NAVI21) (0x000073BF)), radv)', d3d('AMD Radeon Pro W6800'),
+    mesa('AMD Radeon Graphics (radeonsi navi48 ACO)'), 'ANGLE (AMD, Vulkan 1.3.255 (AMD Radeon Graphics (RADV NAVI33) (0x00007480)), radv)', // a card its Mesa has no name for
+  ];
+  for (const [want, list] of [['igpu', chips], ['dgpu', cards]] as const) for (const gl of list) {
+    assert.equal(omwGpuClass(null, gl), want, 'WebGL 2: ' + gl);
+    assert.equal(omwGpuClass({ vendor: 'amd', architecture: 'x', description: '', device: '' }, gl), want, 'WebGPU: ' + gl);
+  }
+  assert.equal(omwGpuClass({ vendor: 'amd', architecture: 'rdna-3', description: 'AMD Radeon 780M (RADV PHOENIX)' }, ''), 'igpu', "WebGPU's own words; memory");
+  assert.equal(omwGpuClass({ vendor: 'amd', architecture: 'gcn-5', description: 'AMD Radeon RX Vega 64 (RADV VEGA10)' }, ''), 'dgpu', 'memory');
+  assert.equal(omwGpuClass({ vendor: 'nvidia', architecture: 'ampere' }, mesa('AMD Radeon 780M (radeonsi phoenix ACO)')), 'dgpu', 'two in one laptop, WebGPU on the card');
+  const both = mesa('AMD Radeon RX 7600M XT (radeonsi navi33 ACO)');
+  assert.equal(omwGpuClass({ vendor: 'amd', architecture: 'rdna-3', description: 'AMD Radeon 780M Graphics' }, both), 'igpu', 'two AMD in one laptop, WebGPU on the chip');
+  assert.equal(omwGpuClass({ vendor: 'amd', architecture: 'rdna-3', description: 'AMD Radeon RX 7600M XT (RADV NAVI33)' }, both), 'dgpu', 'and on the card');
+  const intel = (n: string) => `ANGLE (Intel, ${n}, OpenGL ES 3.2)`;
+  assert.equal(omwGpuClass(null, intel('Mesa Intel(R) Xe Graphics (TGL GT2)')), 'igpu', 'memory');
+  assert.equal(omwGpuClass(null, intel('Mesa Intel(R) Arc(tm) A750 Graphics (DG2)')), 'dgpu', 'our own card');
+  for (const n of ['Mesa Intel(R) Graphics (DG2)', 'Mesa Intel(R) Graphics (BMG G21)', 'Mesa Intel(R) Arc(tm) B580 Graphics (BMG G21)'])
+    assert.equal(omwGpuClass(null, intel(n)), 'dgpu', 'memory: ' + n);
+  // The limits, not the low quality: eight threads and more stay on what the memory gives.
+  for (const cores of [8, 16]) assert.equal(omwDeviceTier(8, cores, 'igpu', '').tier, 'high');
+  assert.equal(omwTierGpuCap({ ...HIGH, vd: '24576' }, omwGpuClass(null, chips[6]!), '').tier.vd, '12288');
+});
+
 test('omwTierGpuCap: igpu capped to shadow 2048 / vd 12288; dgpu, unknown and overrides untouched', opts, () => {
   const { omwTierGpuCap } = lib();
   const c = omwTierGpuCap(HIGH, 'igpu', '');
@@ -170,6 +214,16 @@ function bootCfg(gpu: string, mem: number, search = '', fxOff: string[] = [], co
   }
   return out;
 }
+// OT3-3529: how many other players are drawn past the actors' range (finding 1512).
+test('OT3-3529: 5 far players on built-in graphics and on low, the others as before; farfriends draws nobody', opts, () => {
+  const far = (gpu: string, mem: number, search = '', off: string[] = [], cores = 8) => bootCfg(gpu, mem, search, off, cores).get('Game/far players');
+  assert.deepEqual([far('igpu', 8), far('apu', 8), far('igpu', 6), far('igpu', 4), far('dgpu', 4)], ['5', '5', '5', '5', '5'], 'built-in on every quality, and low');
+  assert.deepEqual([far('dgpu', 8), far('arc', 8), far('dgpu', 6), far('igpu', 8, '?igpucap=0')], ['256', '256', '24', '256'], 'a card of its own');
+  assert.deepEqual([far('igpu', 8, '', ['farfriends']), far('dgpu', 8, '', ['farfriends']), far('dgpu', 4, '?farfriends=0')], ['0', '0', '0'], 'nobody there');
+  assert.deepEqual([far('igpu', 8, '?farfriends=1', ['farfriends']), far('dgpu', 8, '?farfriends=1', ['farfriends'])], ['5', '256'], 'the address wins');
+  assert.equal(bootCfg('dgpu', 8, '', ['farfriends']).get('Game/actors processing range'), '7168', 'near by nothing changes');
+});
+
 // Finding 1666.
 test('finding 1666: a hidden name without a WebGPU adapter keeps the picture it had; a Snapdragon is an integrated GPU', opts, () => {
   const { omwGpuClass, omwTierGpuCap } = lib();

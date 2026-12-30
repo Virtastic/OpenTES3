@@ -93,7 +93,7 @@ test('OT3-962: WebGL2 depth targets sample NEAREST (a LINEAR depth texture is in
 test('OT3-962: on the web omwfx depth is Tex_Depth (the scene depth WebGPU binds), Tex_OpaqueDepth elsewhere', opts, () => {
   const cull = body(read('postprocessor.cpp'), 'void PostProcessor::cull(unsigned frameId, osgUtil::CullVisitor* cv)');
   srcMatch(cull,
-    /#ifdef __EMSCRIPTEN__[\s\S]*?mCanvases\[frameId\]->setTextureDepth\(getTexture\(Tex_Depth, frameId\)\);\s*#else\s*mCanvases\[frameId\]->setTextureDepth\(getTexture\(Tex_OpaqueDepth, frameId\)\);\s*#endif/);
+    /#ifdef __EMSCRIPTEN__[\s\S]*?canvas\.setTextureDepth\(getTexture\(Tex_Depth, frameId\)\);\s*#else\s*canvas\.setTextureDepth\(getTexture\(Tex_OpaqueDepth, frameId\)\);\s*#endif/);
   // The in-scene readers keep the copy: soft particles' and the distortion bin's opaqueDepthTex.
   const rm = readFileSync(join(DIR, 'renderingmanager.cpp'), 'utf8');
   srcMatch(rm, /setOpaqueDepthTex\(\s*mPostProcessor->getTexture\(PostProcessor::Tex_OpaqueDepth, 0\),\s*mPostProcessor->getTexture\(PostProcessor::Tex_OpaqueDepth, 1\)\);/);

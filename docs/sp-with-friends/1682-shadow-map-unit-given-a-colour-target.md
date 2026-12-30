@@ -17,18 +17,25 @@
   bare stand-ins with the same samplers and targets, and WebGL2's rule for samplers checked before each draw. Without the fix 4 draws are refused after a start, 4 after a new size and
   4 after a new chain (with eye adaptation 6, 6 and 4), all on the second shadow map's unit; with it none of 486, and every sampler reads the texture State believes in.
   The program is not kept. `canvastargets1682.test.ts` reads the source. Syntax gate ok in all modes. **Not yet run in the game:** any WebGL2 scenario on mid or high on the next engine shows it.
-- **Not covered (OT3-3289):** one effect switched on or off, or one given up for lack of memory. Then `PostProcessor::dirtyTechniques(false)` drops every effect's
+- **Not covered then, mended since (OT3-3289, below):** one effect switched on or off, or one given up for lack of memory. Then `PostProcessor::dirtyTechniques(false)` drops every effect's
   target without handing the canvas its list, and a pass makes its target itself, on the active unit. In the program that was the distortion's unit, not a shadow map's:
   the shadow maps stay right, but for one frame a pass that reads the distortion gets a wrong picture. Only `internal_distortion.omwfx` reads it; it draws into no target of its own, so no refused draw is expected.
 - **Engine rebuild.**
 
-## Other places that make targets the same way (read only, not mended; OT3-3289)
+## The other places that made targets the same way (OT3-3289, read on 24 December)
 
-| place | when |
-|---|---|
-| OSG's `RenderStage::runCameraSetUp`: every camera that draws into a texture (local map, water's reflection and refraction, inventory figure, sky, shadow maps, rain's occlusion) | once for each new camera |
-| `ripples.cpp`: the two ripple textures | first ripples |
-| `compositemaprenderer.cpp`: distant land's composite maps | each new map |
-| `postprocessor.cpp`: `Tex_Normal`, which `makeTargets` leaves out | when an effect asks for normals |
+Mended on the engine's side, in `components/sceneutil/rendertargets.hpp`: the texture is made first, through State. OSG's own
+`createRequiredTexturesAndApplyGenerateMipMap` would be the one place for all, but a patch there needs the dependencies built again.
 
-Any of them can leave the wrong texture on one unit until State changes that unit. The logs named above show no refused draw from them; a wrong texture of the right kind would give no message.
+| place | when | state |
+|---|---|---|
+| Every camera that draws into a texture: water's reflection and refraction, sky, local map, inventory figure (`RTTNode`), shadow maps, rain's occlusion, world map. OSG's `RenderStage::runCameraSetUp` makes the texture | once for each new camera; the local map has a new one for each cell | mended: the camera's initial draw callback runs before that set-up and makes what is missing |
+| `ripples.cpp`: the two ripple textures | first ripples | mended |
+| `pingpongcanvas.cpp`: an effect switched on or off, or given up for lack of memory | that frame | mended |
+| `postprocessor.cpp`: `Tex_Normal` | when an effect asks for normals | mended, and only then made |
+| `compositemaprenderer.cpp`: distant land's composite maps | each new map | was harmless: right after the apply it tells State that it does not know what the active unit holds |
+| `luminancecalculator.cpp`: the other three framebuffers of eye adaptation | first frame | harmless: their textures are made on unit 0 too, which is the active one from the first call on, and unit 0 is bound anew for each pass (read) |
+| `distortion.cpp`, `transparentpass.cpp`, `npcanimation.cpp` | - | make nothing: their targets are the scene's, which `makeTargets` has made |
+
+**Proven by nothing yet:** the logs showed no refused draw from any of these places, so a run without one says little. s1010 and a scenario with the map, the
+inventory and the water on WebGL2 show that nothing got worse.

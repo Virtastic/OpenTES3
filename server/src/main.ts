@@ -11,7 +11,7 @@ import { parseArgs } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { startServer } from './server';
 import { deleteAccount } from './persist/erase';
-import { log, enableFileLog } from './log';
+import { log, enableFileLog, flushLogSync } from './log';
 import { metrics } from './metrics';
 
 const { values } = parseArgs({
@@ -160,6 +160,7 @@ process.on('SIGUSR1', () => {
 function lastGaspExit(kind: string, err: unknown): void {
   metrics.serverCrashes.inc({ kind });
   log('error', 'server.crash', { kind, error: String(err), stack: (err as Error)?.stack });
+  flushLogSync(); // OT3-3495: into the file before anything else is tried; the flush below may never come back
   if (shuttingDown) process.exit(1);
   shuttingDown = true;
   const deadline = setTimeout(() => {

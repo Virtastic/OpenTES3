@@ -63,6 +63,10 @@ namespace MWWorld
 
         bool mFirstAutoEquip = true;
 
+        int mUpdatesHeld = 0; // inOneUpdate
+        bool mUpdateDue = false;
+        void releaseUpdates();
+
         typedef std::vector<ContainerStoreIterator> TSlots;
 
         TSlots mSlots;
@@ -159,6 +163,24 @@ namespace MWWorld
         /// @return an iterator to the unequipped items that were previously
         /// in the slot (they can be re-stacked so its count may be different
         /// than the requested count).
+
+        /// OT3-3712: what \a change puts on and takes off is told to the listener once, at the end. Each time it is told,
+        /// an actor's animation takes off every part of what they wear and puts it on again (NpcAnimation::updateParts).
+        template <class Change>
+        void inOneUpdate(Change&& change)
+        {
+            ++mUpdatesHeld;
+            try
+            {
+                change();
+            }
+            catch (...)
+            {
+                releaseUpdates(); // what is on by now is shown, as before
+                throw;
+            }
+            releaseUpdates();
+        }
 
         void setInvListener(InventoryStoreListener* listener);
         ///< Set a listener for various events, see \a InventoryStoreListener

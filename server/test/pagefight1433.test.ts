@@ -89,7 +89,7 @@ test('finding 1433: the engine asks the rule before every aggression check, and 
   const read = (p: string) => readFileSync(join(ENG, p), 'utf8');
   const actors = read('mwmechanics/actors.cpp');
   srcMatch(actors, /const bool judges = MWMP::judgesItsFights\(actor\.getPtr\(\)\);\s*for \(const Actor& otherActor : mActors\)\s*\{\s*if \(!judges\)\s*break;/);
-  srcMatch(read('mwmp/puppets.cpp'), /bool judgesItsFights\(const MWWorld::Ptr& actor\)\s*\{\s*return !isClient\(\) \|\| !isHurtElsewhere\(actor\);/); // finding 1901
+  srcMatch(read('mwmp/puppets.cpp'), /bool judgesItsFights\(const MWWorld::Ptr& actor\)\s*\{\s*(?:\/\/[^\n]*\n\s*)*return !isClient\(\) \|\| !\(peerRulesBody\(\) \? isHurtElsewhere\(actor\) : isPuppet\(actor\.getCellRef\(\)\.getRefNum\(\)\)\);/); // findings 1901, 2139
   const mech = read('mwmechanics/mechanicsmanagerimp.cpp');
   srcMatch(mech, /MWMP::noteOwnFight\(ptr\.getCellRef\(\)\.getRefNum\(\)\);\s*stats\.getAiSequence\(\)\.stack\(MWMechanics::AiCombat\(target\), ptr\);/);
   srcMatch(read('mwlua/localscripts.cpp'), /MWMP::forgetOwnFight\(ptr\.getCellRef\(\)\.getRefNum\(\)\);\s*ai\.stack\(MWMechanics::AiCombat\(target\.ptr\(\)\), ptr, cancelOther\);/);
@@ -105,7 +105,8 @@ test('finding 1434: on the page the character\'s own calms and clan count for th
   srcMatch(cc, /const bool ownPage = MWMP::isClient\(\) && target == getPlayer\(\);/);
   srcMatch(cc, /avatar \|\| ownPage \? target/);
   srcMatch(cc, /if \(ownPage \|\| \(target != getPlayer\(\) && MWMP::isAvatar\(target\.getCellRef\(\)\.getRefNum\(\)\)\)\)/);
-  srcMatch(read('mwmp/puppets.cpp'), /calms\.empty\(\) \|\| \(!isClient\(\) && avatars\(\)\.find\(avatar\) == avatars\(\)\.end\(\)\)/);
+  // kept on the page, whose player is no avatar, and since finding 3860 on the simulator before the body is registered too
+  srcMatch(read('mwmp/puppets.cpp'), /void setAvatarCalms\([^)]*\)\s*\{(?:\s*\/\/[^\n]*)*\s*if \(calms\.empty\(\)\)\s*calmsOfAvatars\(\)\.erase\(avatar\);\s*else\s*calmsOfAvatars\(\)\[avatar\] = std::move\(calms\);/);
 });
 
 test('finding 1789: every blow, shot and spell of an actor asks the rule, also with the simulator away', src, () => {

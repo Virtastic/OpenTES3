@@ -21,11 +21,13 @@ test('s2158 has its JOURNEY.md row, the managed peer and the script classes on',
   assert.match(m.serverRules, /scriptClasses = true/);
   assert.ok(m.timeoutMs >= 12 * 60_000);
   assert.ok(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2158 | ${FILE} |`));
+  assert.match(readFileSync(join(DIR, FILE), 'utf8'), /await settledAfterRespawn\(ctx, a\)/, 'a death answered twice (finding 2807) is over before A moves');
 });
 
 test('each way of leaving has its own verdict line', { skip }, () => {
   const src = readFileSync(join(DIR, FILE), 'utf8');
   for (const [key, what] of [[13781, 'a Recall'], [13782, 'a death'], [13783, 'a reload']]) assert.ok(src.includes(`way(${key}, 'after ${what}'`), `no way for ${key}`);
+  assert.ok(src.includes('v.beat([25440]'), 'nor for the calm after a death (finding 2544)');
 });
 
 test('a return is judged by who struck, who ordered it and what it cost', { skip }, async () => {

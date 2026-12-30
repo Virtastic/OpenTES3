@@ -14,7 +14,7 @@
   (rare, but it ends the werewolf line).
 - **First fix (server):** the server keeps such an ask, with its place, for 15 minutes and gives it to the next peer that
   holds the cell, once. An ask whose peer died before naming it is given to the next one in the same way.
-  Kept in memory only: a restart of the server itself in those seconds still loses it.
+  Kept in memory only: a restart of the server itself in those seconds still lost it (mended for whoever a quest counts: [2528](2528-just-placed-and-the-server-stops.md)).
 - **It was only half of it.** s2032 on 65b8c54f (2026-12-23, script classes on): the simulator was away for 18 s, a hunter
   came due for each friend one second before its end, both counts rose, and 4 hunters stood for a count of 6. The log has
   no trace of the two asks. The first proof (`spawnaskoutage889.test.ts`) sent the ask by hand and so never saw that a
@@ -45,3 +45,4 @@
   `server/test/spawnaskoutage889.test.ts`: the server's half, also for two friends in one party who ask when the new peer is
   in the world and does not hold the cell yet. **Not played with the second fix: the 889 verdict of s2032 on the
   final build is the proof still to come.** Engine rebake and server rebuild. Plane OT3-2391.
+- **Later (finding 2138, January):** the page's `localSpawns` switch is gone altogether: a page makes no creature of its own in an outage, whoever asks for it.

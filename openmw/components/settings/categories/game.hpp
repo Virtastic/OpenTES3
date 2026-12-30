@@ -30,6 +30,8 @@ namespace Settings
         SettingValue<int> mActorsProcessingRange{ mIndex, "Game", "actors processing range",
             makeClampSanitizerInt(3584, 7168) };
         SettingValue<int> mFarPlayers{ mIndex, "Game", "far players", makeClampSanitizerInt(0, 256) }; // finding 1512
+        SettingValue<bool> mWebFarCreatures{ mIndex, "Game", "web far creatures" }; // OT3-3717
+        SettingValue<bool> mWebFarPlayersLeave{ mIndex, "Game", "web far players leave" }; // OT3-3725
         SettingValue<bool> mClassicReflectedAbsorbSpellsBehavior{ mIndex, "Game",
             "classic reflected absorb spells behavior" };
         SettingValue<bool> mClassicCalmSpellsBehavior{ mIndex, "Game", "classic calm spells behavior" };
@@ -41,6 +43,8 @@ namespace Settings
         SettingValue<bool> mRebalanceSoulGemValues{ mIndex, "Game", "rebalance soul gem values" };
         SettingValue<bool> mUseAdditionalAnimSources{ mIndex, "Game", "use additional anim sources" };
         SettingValue<bool> mSmoothAnimTransitions{ mIndex, "Game", "smooth animation transitions" };
+        SettingValue<bool> mWebLegTurn{ mIndex, "Game", "web leg turn" }; // OT3-3787
+        SettingValue<bool> mWebBodySlope{ mIndex, "Game", "web body slope" }; // OT3-3786
         SettingValue<bool> mBarterDispositionChangeIsPermanent{ mIndex, "Game",
             "barter disposition change is permanent" };
         SettingValue<int> mStrengthInfluencesHandToHand{ mIndex, "Game", "strength influences hand to hand",
@@ -78,7 +82,10 @@ namespace Settings
         SettingValue<bool> mTerrainObstructsFocus{ mIndex, "Game", "terrain obstructs focus" };
         SettingValue<bool> mWebEaseTimeOfDay{ mIndex, "Game", "web ease time of day" }; // OT3-1515
         SettingValue<bool> mWebBlizzardAnchor{ mIndex, "Game", "web blizzard anchor" }; // OT3-1651
+        SettingValue<bool> mWebAshStream{ mIndex, "Game", "web ash stream" }; // OT3-1272
+        SettingValue<bool> mWebCalmLightning{ mIndex, "Game", "web calm lightning" }; // OT3-1263
         SettingValue<bool> mWebIdleGestures{ mIndex, "Game", "web idle gestures" }; // OT3-1065 pass 333
+        SettingValue<bool> mWebOneName{ mIndex, "Game", "web one name" }; // OT3-3644
     };
 }
 

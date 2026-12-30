@@ -70,6 +70,22 @@ async function api(path, opts = {}) {
   return body;
 }
 
+/** OT3-3767: a restart is refused while something cannot be saved, for it would be lost. True when the server is going down. */
+async function askRestart() {
+  try { await api('/restart', { method: 'POST' }); return true; } catch (err) {
+    if (!err.body?.unsaved) throw err;
+    await new Promise((r) => setTimeout(r, 500)); // the first question is still fading out, and its end would close this one
+    const ok = await confirmAction({
+      title: 'Not everything is saved',
+      body: html`<p>The server cannot save ${err.body.unsaved} at the moment. What is new of them exists only in its memory:
+        a restart loses it. Make room on the disk first; then the server saves by itself.</p>`,
+      danger: 'Restart and lose it',
+    });
+    if (ok) await api('/restart?force=1', { method: 'POST' });
+    return ok;
+  }
+}
+
 async function refreshState() {
   try {
     state = await api('/state');
@@ -2536,7 +2552,7 @@ async function pageConsole() {
           'Lift a ban, or ban by address when someone keeps coming back on new accounts.',
           html`<div class="row g-2">
             <div class="col-12"><input class="form-control" id="bnName" placeholder="account name or IP address"></div>
-            <div class="col-12"><input class="form-control" id="bnWhy" placeholder="IP-ban reason, e.g. 7d ban evasion"></div>
+            <div class="col-12"><input class="form-control" id="bnWhy" placeholder="IP-ban reason (everybody behind the address reads it: no names), e.g. 7d ban evasion"></div>
           </div>`,
           'unbanGo', 'Unban', html`
           <button class="btn btn-sm btn-outline-danger mt-2 ms-1" id="ipbanGo">IP-ban</button>`))}
@@ -3056,8 +3072,7 @@ function restartPrompt() {
       danger: 'Restart',
     });
     if (!ok) return;
-    await api('/restart', { method: 'POST' });
-    waitForRestart();
+    if (await askRestart()) waitForRestart();
   };
 }
 
@@ -4605,7 +4620,7 @@ async function pageAudit() {
 
 // The front door and the world each keep a log and counters of their own. The world's are what an operator looks for: who
 // came, what happened to them, the simulator. Both pages showed the front door's only.
-// Owners only: the world's lines carry addresses.
+// Owners only: the world's lines carry addresses. The server says so too; a moderator gets the front door's, without them.
 let logFrom = 'world';
 const fromSelect = () => !can('owner') ? '' : html`<select class="form-select form-select-sm me-2" id="logFrom" aria-label="Whose" style="width:auto">
   <option value="world" ${raw(logFrom === 'world' ? 'selected' : '')}>the world</option>
@@ -4701,7 +4716,8 @@ async function pageMaintenance() {
       html`<input class="form-control" id="bcMsg" placeholder="Server restarting in five minutes">`,
       'bcGo', 'Send to everyone'))}
     ${raw(tool('bi-card-text', 'Message of the day',
-      'Shown to every player when they join. Leave it empty and press save to clear it.',
+      'Shown to every player when they join, and to everyone now. Leave it empty and press save to clear it. '
+        + 'A restart of the server brings back the message in its settings.',
       html`<input class="form-control" id="motdMsg"><div class="vt-out vt-mono mt-2" id="cmdOut"></div>`,
       'motdGo', 'Save message'))}`;
   view().innerHTML = html`
@@ -4734,7 +4750,7 @@ async function pageMaintenance() {
       $('#bcMsg').value = '';
     } catch (e) { toast(e.message, 'danger'); }
   };
-  $('#motdGo').onclick = () => { const t = $('#motdMsg').value.trim(); runCmd('motd', t ? [t] : []); };
+  $('#motdGo').onclick = () => { const t = $('#motdMsg').value.trim(); runCmd('motd', [t || 'clear']); };
   const mt = $('#mToggle');
   if (mt) mt.onclick = async () => {
     const on = !m.on;
@@ -4779,8 +4795,7 @@ async function pageRestart() {
       danger: 'Restart',
     });
     if (!ok) return;
-    await api('/restart', { method: 'POST' });
-    waitForRestart();
+    if (await askRestart()) waitForRestart();
   };
 }
 

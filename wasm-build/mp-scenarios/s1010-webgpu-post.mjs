@@ -48,13 +48,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodePng } from '../image-diff.mjs';
 import { SERVER_RULES } from '../look-ab.mjs';
+import { inBrowserDir } from '../firefox-cdp.mjs';
 import { CHAINS, CLEAR, HOUR, PAIR, POST_PLAN, SEYDA_REGIONS, BLOOM, bloomVerdict, depthViewProblems, depthViewStats, postProblems, shotFile, toggleChanged, toggleSame,
   viewOf } from '../webgpu-accept.mjs';
 import { RENDERERS, acceptSkip, apart, atPose, bootClient, chainNow, comparePngs, errMsg, faultLines, pairRow, poseHolds, sameWorld, setChain,
   shoot, TOGGLE_S, writeReport } from './_abrun.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const OUT = join(ROOT, 'wasm-build', 'harness-out', 's1010');
+const OUT = join(ROOT, 'wasm-build', 'harness-out', inBrowserDir('s1010'));
 const BOOTS = [POST_PLAN.live, POST_PLAN.msaa];
 
 export const windowSize = process.env.S1010_WINDOW || '1280,720';

@@ -3,8 +3,11 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include <osg/Uniform>
+#include <osg/Vec2f>
 #include <osg/Vec4f>
 #include <osg/ref_ptr>
 
@@ -20,6 +23,8 @@ namespace osg
     class Material;
     class PositionAttitudeTransform;
     class Camera;
+    class StateSet;
+    class Texture2D;
 }
 
 namespace osgParticle
@@ -98,6 +103,9 @@ namespace MWRender
             std::vector<VFS::Path::Normalized>& models, std::vector<VFS::Path::Normalized>& textures);
 
         float getBaseWindSpeed() const;
+        /// OT3-1337: the wind near the ground, as long as it is strong: the way the rain drifts while it rains, else the
+        /// way ash, blizzard and clouds go. 0 indoors.
+        osg::Vec2f getLowWind() const;
 
         void setSunglare(bool enabled);
 
@@ -105,11 +113,26 @@ namespace MWRender
 
         osg::Vec4f getSkyColor() const { return mSkyColour; }
 
+        /// OT3-1205: the pictures the clouds are drawn with, now and fading in (null: none yet), how far the change has come
+        /// (0..1) and how far they have drifted (in pictures, 0..4).
+        struct CloudLayers
+        {
+            osg::Texture2D* mNow = nullptr;
+            osg::Texture2D* mNext = nullptr;
+            float mBlend = 0.f;
+            float mDrift = 0.f;
+        };
+        CloudLayers getCloudLayers() const;
+
     private:
         void create();
         ///< no need to call this, automatically done on first enable()
 
         void createRain();
+        void createFarRain(); // OT3-1228
+        void setRainProgram(osg::StateSet& stateset, const std::string& name);
+        void createRainSplashes(osg::Texture2D* picture); // OT3-1256
+        void createStormGrit(const osgParticle::ParticleSystem& flakes); // OT3-1291
         void destroyRain();
         void switchUnderwaterRain();
         void updateRainParameters();
@@ -136,7 +159,6 @@ namespace MWRender
         osg::ref_ptr<osg::Node> mAtmosphereDay;
 
         osg::ref_ptr<osg::PositionAttitudeTransform> mAtmosphereNightNode;
-        float mAtmosphereNightRoll;
         osg::ref_ptr<AtmosphereNightUpdater> mAtmosphereNightUpdater;
         osg::ref_ptr<AtmosphereNightUpdater> mStarFieldUpdater; // OT3-2068, null when the look is off
 
@@ -151,6 +173,21 @@ namespace MWRender
         osg::ref_ptr<osgParticle::BoxPlacer> mPlacer;
         osg::ref_ptr<RainCounter> mCounter;
         osg::ref_ptr<RainShooter> mRainShooter;
+
+        // OT3-1284: the glow of the ash puffs in the air now, and what it is by day
+        std::vector<std::pair<osg::ref_ptr<osg::Uniform>, osg::Vec4f>> mAshGlow;
+
+        // OT3-1256: null while no splashes are drawn
+        osg::ref_ptr<osg::Uniform> mSplashLight;
+        osg::ref_ptr<osg::Uniform> mSplashAlpha;
+        osg::ref_ptr<osg::Uniform> mSplashWater;
+        float mWaterHeight = 0.f;
+        // OT3-1228: null while no far rain is drawn
+        osg::ref_ptr<osg::Uniform> mFarRainLook;
+        osg::ref_ptr<osg::Uniform> mFarRainFall;
+        float mFarRainFallen = 0.f;
+
+        osg::ref_ptr<osg::Group> mStormGrit; // OT3-1291: with the storm in the air now
 
         bool mPrecipitationOcclusion = false;
         std::unique_ptr<PrecipitationOccluder> mPrecipitationOccluder;

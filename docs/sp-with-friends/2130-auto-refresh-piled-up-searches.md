@@ -6,5 +6,6 @@
 - **Who:** everybody in the world, while an operator looks for something. **Severity:** medium. Not on the live build 8093645c (no such search there).
 - **Fix (OT3-3234, dashboard page):** the timer waits for the answer before it asks again.
 - **Proof:** `server/test/logtimer2130.test.ts` (red without the mend). Found by reading 2112.
-- **Corrected in 2112:** "owners only" holds for the page. The route `GET /admin/api/world/logs` lets a moderator in who calls it by hand, and has done so
-  since before the live build. Whether to close it to moderators is a choice for the maintainer.
+- **Owners only, by the server too (OT3-3234, decided 25 December):** the world's log is an owner's. Before, only the page kept to that. A moderator keeps the front door's log,
+  now without players' addresses. `server/test/worldlog3234.test.ts`. The other pages and buttons for owners were compared with their routes: each asks for the owner itself.
+  Written, not run. Server image.

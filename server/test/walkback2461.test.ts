@@ -6,6 +6,7 @@
 // and the next stage stood him up at the first stop again. Here: the edge between 0,0 (home) and 1,0, and a third cell 0,1.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ScriptOrders } from '../src/core/scriptorders';
 import { TestClient } from './helpers';
 import { groupWorld, settle, until, contentRef, eventsOf, GROUP_CELL as HOME, type Body, type Friend, type GroupWorld } from './partygroup';
 
@@ -51,7 +52,7 @@ async function first(t: Parameters<typeof groupWorld>[0], names: string[]): Prom
   await settle(300);
   for (const f of fs) send(f, HOME, FIRST);
   await sees(() => live(w, OVER).length === 1 && own(w, fs[0]!)?.cell === OVER, () => `he stands at the first stop: ${said(w, fs)}`);
-  // In the played run each friend had him there by their own script (the second one's asked again); here the second one's order was a repeat until finding 2536; now each has him there already.
+  // In the played run each friend had him there by their own script (the second one's asked again); here the second one's order is a repeat.
   for (const f of fs.slice(1)) if (!own(w, f)) assert.ok(w.server.world.writeFact!(f.charId, HOME, ROLF, { ...own(w, fs[0]!) } as never));
   return { w, fs, phase: live(w, OVER)[0]!.phase };
 }
@@ -180,6 +181,7 @@ test('finding 2461: a new simulator while he is on his way, after the edge: it i
   assert.deepEqual([walks(w)[0]!['cellKey'], walks(w)[0]!['vphase']], [HOME, now], said(w, [a!]));
 });
 
+// OT3-3435: what was left of it.
 test('finding 2461: two strangers whose scripts send him over the edge at the same time: he is there for each of them', async (t) => {
   const w = await ristaag(t), a = await w.join('Avis'), b = await w.join('Brannoc');
   await hold(w);
@@ -188,4 +190,190 @@ test('finding 2461: two strangers whose scripts send him over the edge at the sa
   await sees(() => own(w, a)?.cell === OVER, () => said(w, [a, b]));
   send(b, HOME, FIRST);
   await sees(() => own(w, b)?.cell === OVER, () => `for the second one, too: ${said(w, [a, b])}`, 3000);
+});
+
+test('finding 2461: with everybody gone his copy goes once, and is back when they are', async (t) => {
+  const { w, fs: [a] } = await first(t, ['Avis']);
+  const reg = w.server.world.variants, ask = reg.request.bind(reg);
+  let made = 0;
+  reg.request = ((...args: Parameters<typeof ask>) => { if (args[1] === ROLF) made++; return ask(...args); }) as typeof reg.request;
+  await w.walk(a!, '9,9');
+  await until(() => live(w, OVER).length === 0, 'nobody is there', 8000);
+  made = 0;
+  for (let i = 0; i < 3; i++) { w.peer.sendEvent('ResyncRequest', { cellKey: OVER }); await settle(2100); }
+  assert.equal(made, 0, 'and he is not stood up again for nobody');
+  await w.walk(a!, OVER);
+  await sees(() => live(w, OVER)[0]?.pose?.x === FIRST.x, () => `he stands at the first stop: ${said(w, [a!])}`);
+});
+
+test('finding 2461: two strangers with one Rolf between them and two worlds behind the edge: both hear that he is there', async (t) => {
+  const { w, fs: [a], phase } = await first(t, ['Avis']);
+  const b = await w.join('Brannoc');
+  assert.ok(w.server.world.writeFact!(b.charId, HOME, ROLF, { ...own(w, a!) } as never));
+  assert.ok(w.server.world.writeFact!(b.charId, HOME, GRERID, { t: 'dead' }));
+  await settle(300);
+  for (const f of [a!, b]) assert.equal(w.server.world.avatarPhaseKey(f.me, OVER), phase, 'one copy before the edge');
+  for (const f of [a!, b]) send(f, OVER, SECOND);
+  await until(() => walks(w).at(-1)?.['vphase'] === phase, 'the order names his copy');
+  await settle(150);
+  const before = [a!, b].map(told);
+  crosses(w, phase, OVER, HOME, { x: 8190, y: 4700 });
+  await sees(() => live(w, HOME).length === 2, () => `one for each world: ${said(w, [a!, b])}`, 4000);
+  const walker = live(w, HOME).find((v) => v.pose?.x === 8190)!;
+  assert.ok(walker, said(w, [a!, b]));
+  const [with_, other] = w.server.world.avatarPhaseKey(a!.me, HOME) === walker.phase ? [0, 1] : [1, 0];
+  await until(() => told([a!, b][other]!) === before[other]! + 1, 'whose copy stands there already', 3000);
+  assert.equal(told([a!, b][with_]!), before[with_], 'the one he walks with still waits');
+  arrives(w, walker.phase, HOME);
+  await until(() => told([a!, b][with_]!) === before[with_]! + 1, 'and hears it when he arrives', 3000);
+  assert.equal(told([a!, b][other]!), before[other]! + 1, 'nobody hears it twice');
+});
+
+/** Brannoc goes with Avis, and his script waits for the same walk. `same`: his own quest has Rolf at the same place, so he counts by his own
+ *  world wherever he stands; else he has nothing of his own about Rolf. */
+async function together(w: GroupWorld, a: Friend, phase: string, same = false): Promise<Friend> {
+  const b = await w.join('Brannoc');
+  if (same) assert.ok(w.server.world.writeFact!(b.charId, HOME, ROLF, { ...own(w, a) } as never));
+  w.party(a, b);
+  await sees(() => w.server.world.avatarPhaseKey(b.me, OVER) === phase, () => `he sees the leader's Rolf at the first stop: ${said(w, [a, b])}`);
+  assert.equal(own(w, b)?.cell, same ? OVER : undefined);
+  return b;
+}
+const WEST = '-1,0', FAR_WEST = '-2,0'; // beside the home cell and not beside the first stop's; and beside neither
+
+test('finding 2525: a friend two cells from the edge sees him come in; he goes with another world, and the friend hears that he is there', async (t) => {
+  const { w, fs: [a], phase } = await first(t, ['Avis']);
+  const strangers: Friend[] = [];
+  for (const n of ['Cyra', 'Dorn', 'Edra']) { // three, so that the body goes with their world and not with the two friends'
+    const s = await w.join(n);
+    assert.ok(w.server.world.writeFact!(s.charId, HOME, ROLF, { ...own(w, a!) } as never));
+    assert.ok(w.server.world.writeFact!(s.charId, HOME, GRERID, { t: 'dead' }));
+    strangers.push(s);
+  }
+  const b = await together(w, a!, phase), all = [a!, b, strangers[0]!];
+  for (const f of all) send(f, OVER, SECOND);
+  await until(() => walks(w).at(-1)?.['vphase'] === phase, 'the order names his copy');
+  await w.walk(b, WEST);
+  await sees(() => w.server.world.avatarPhaseKey(b.me, OVER) !== phase && w.server.world.avatarPhaseKey(b.me, HOME) === w.server.world.avatarPhaseKey(a!.me, HOME),
+    () => `the leader's world is his in the home cell only: ${said(w, all)}`);
+  const before = all.map(told);
+  crosses(w, phase, OVER, HOME, { x: 8190, y: 4700 });
+  await sees(() => live(w, HOME).length === 2, () => `one for each world: ${said(w, all)}`, 4000);
+  const walker = live(w, HOME).find((v) => v.pose?.x === 8190)!;
+  assert.equal(walker?.phase, w.server.world.avatarPhaseKey(strangers[0]!.me, HOME), `he goes with the three: ${said(w, all)}`);
+  await until(() => told(a!) === before[0]! + 1, 'the leader, whose copy stands there already', 3000);
+  await until(() => told(b) === before[1]! + 1, 'and the friend who sees that same copy', 3000);
+  arrives(w, walker.phase, HOME);
+  await until(() => told(strangers[0]!) === before[2]! + 1, 'the stranger when he arrives', 3000);
+  assert.deepEqual([told(a!), told(b)], [before[0]! + 1, before[1]! + 1], 'nobody hears it twice');
+  assert.equal(own(w, b), undefined, 'and nothing is written for the friend');
+});
+
+for (const same of [false, true]) test(`finding 2525: the leader has gone one cell further than the friend who sees him come in${same ? ', and whose own quest has him too' : ''}: he is there for the leader as well`, async (t) => {
+  const { w, fs: [a], phase } = await first(t, ['Avis']);
+  const b = await together(w, a!, phase, same);
+  for (const f of [a!, b]) send(f, OVER, SECOND);
+  await until(() => walks(w).at(-1)?.['vphase'] === phase, 'the order names his copy');
+  w.server.world.sweepVariants = () => 0; // nobody is near the first stop now: he goes over the edge before the next look, up to 2 s later, takes the copy away
+  await w.walk(b, WEST);
+  await w.walk(a!, WEST);
+  await w.walk(a!, FAR_WEST);
+  await settle(200);
+  assert.deepEqual([own(w, a!)?.cell, live(w, OVER).length], [OVER, 1], said(w, [a!, b]));
+  const before = [a!, b].map(told);
+  crosses(w, phase, OVER, HOME, { x: 8190, y: 4700 });
+  await sees(() => own(w, a!)?.cell === HOME, () => `the leader's record goes with him: ${said(w, [a!, b])}`, 3000);
+  assert.deepEqual([own(w, a!)?.pos, live(w, HOME).length, live(w, OVER).length], [[SECOND.x, SECOND.y, SECOND.z], 1, 0], said(w, [a!, b]));
+  assert.equal(own(w, b)?.cell, same ? HOME : undefined, 'and the friend\'s, if there is one');
+  arrives(w, live(w, HOME)[0]!.phase, HOME);
+  await until(() => told(b) === before[1]! + 1, 'the friend hears that he is there', 3000);
+  await w.walk(a!, HOME);
+  await until(() => told(a!) === before[0]! + 1, 'and the leader when he comes', 3000);
+});
+
+test('finding 2461: a walk out of the cell that the server refuses: the shared Rolf stays, and the script that waits hears that it is over', async (t) => {
+  const w = await ristaag(t), a = await w.join('Avis'), b = await w.join('Brannoc');
+  await hold(w);
+  await settle(300);
+  const capture = w.server.world.phaseCapture!;
+  const real = capture.capture.bind(capture);
+  capture.capture = ((ev: Parameters<typeof real>[0]) => (ev.kind === 'move' ? 'refused' : real(ev))) as typeof capture.capture;
+  const before = [a, b].map(told);
+  send(a, HOME, FIRST);
+  await until(() => told(a) === before[0]! + 1, 'their script hears that the walk is over', 3000);
+  assert.equal(walks(w).length, 0, 'nobody was sent');
+  assert.equal(own(w, a), undefined, said(w, [a]));
+  assert.equal(told(b), before[1], 'a stranger hears nothing of it');
+});
+
+/** Somebody nobody's quest names: the one body everybody shares. One order a minute for each character, and "over" after `ms`. */
+const NOBODY = contentRef(60);
+async function spent(t: Parameters<typeof groupWorld>[0], ms: number) {
+  const was = [ScriptOrders.MAX_AI_PER_REF_PER_MIN, ScriptOrders.RATE_OVER_MS] as const;
+  [ScriptOrders.MAX_AI_PER_REF_PER_MIN, ScriptOrders.RATE_OVER_MS] = [1, ms];
+  t.after(() => { [ScriptOrders.MAX_AI_PER_REF_PER_MIN, ScriptOrders.RATE_OVER_MS] = was; });
+  const w = await ristaag(t), a = await w.join('Avis'), b = await w.join('Brannoc');
+  await hold(w);
+  await settle(300);
+  const go = (f: Friend, x: number) => f.c.sendEvent('ScriptEffect', { kind: 'ai', cellKey: HOME, ref: NOBODY, script: 'trackerscript', args: { package: 'travel', x, y: 3000, z: 10, order: true } as never });
+  const goes = (x: number) => until(() => walks(w).some((o) => (o['args'] as Body)['x'] === x), `sent to ${x}`);
+  go(a, 3000);
+  await goes(3000);
+  return { w, a, b, go, goes };
+}
+
+test('OT3-3435: a walk was dropped for the rate limit, a friend\'s same one goes out: both hear "done" when he arrives, and not before', async (t) => {
+  const { w, a, b, go, goes } = await spent(t, 1500);
+  go(a, 4000);
+  await settle(300);
+  assert.equal(walks(w).length, 1, 'over the limit');
+  go(b, 4000);
+  await goes(4000);
+  const before = [a, b].map(told);
+  await settle(2000);
+  assert.deepEqual([a, b].map(told), before, 'he walks');
+  w.peer.sendEvent('ActorAI', { cellKey: HOME, epoch: epochOf(w, HOME), ref: NOBODY, done: true });
+  await until(() => [a, b].every((f, i) => told(f) === before[i]! + 1), 'both hear it');
+});
+
+const done = (w: GroupWorld) => w.peer.sendEvent('ActorAI', { cellKey: HOME, epoch: epochOf(w, HOME), ref: NOBODY, done: true });
+
+test('OT3-3435: a page that reconnects while its script waits for a dropped walk hears that it is over, once: the walk before it is not the one it waits for', async (t) => {
+  const { w, a, go } = await spent(t, 4000);
+  done(w);
+  await until(() => told(a) === 1, 'the first walk is done');
+  go(a, 4000);
+  await settle(300);
+  const dropped = Date.now();
+  assert.equal(walks(w).length, 1, 'over the limit');
+  a.c.close();
+  await until(() => !w.server.roster.inWorld().some((p) => p.id === a.id), 'gone');
+  const back = await w.join('Avis', true);
+  await until(() => told(back) > 0, 'before they were back or after', 8000);
+  await settle(Math.max(300, dropped + 4800 - Date.now()));
+  assert.equal(told(back), 1, 'once');
+});
+
+test('OT3-3435: he arrives from the walk before while a dropped one is waited for: "done" is heard once', async (t) => {
+  const { w, a, go } = await spent(t, 1200);
+  go(a, 4000);
+  await settle(300);
+  assert.equal(walks(w).length, 1, 'over the limit');
+  done(w);
+  await until(() => told(a) === 1, 'he stands');
+  await settle(1800);
+  assert.equal(told(a), 1);
+});
+
+test('OT3-3435: the server restarts while a dropped walk is waited for: it is given again', async (t) => {
+  const { w, a, go } = await spent(t, 60_000);
+  done(w);
+  await until(() => told(a) === 1, 'the first walk is done');
+  go(a, 4000);
+  await settle(300);
+  assert.equal(walks(w).length, 1, 'over the limit');
+  await w.stop();
+  const again = await ristaag(t, w.dataDir), back = await again.join('Avis', true);
+  await until(() => walks(again).some((o) => (o['args'] as Body)['x'] === 4000), 'he is sent there');
+  assert.equal(told(back), 0, 'and it is not over before');
 });

@@ -172,7 +172,7 @@ local SOCIAL_FAIL_BY_OP = {
 }
 
 local SOCIAL_OK = {}
-for _, op in ipairs({ 'InviteSend', 'InviteAccept', 'FriendAccept', 'FriendRemove', 'BlockAdd', 'WorldKick',
+for _, op in ipairs({ 'InviteSend', 'InviteAccept', 'InviteDecline', 'FriendAccept', 'FriendDecline', 'FriendRemove', 'BlockAdd', 'WorldKick',
     'BlockRemove', 'MuteAdd', 'MuteRemove', 'ReportPlayer', 'MentorOptIn', 'PartyInvite',
     'PartyAccept', 'PartyDecline', 'PartyLeave', 'PartyKick', 'PartyLead', 'PartySync',
     'SetLfg', 'PartyFollowDecline', 'SummonRequest', 'FellowshipCreate',
@@ -748,7 +748,7 @@ return guard.script({
             mailUnseenSaid = unseen
         end,
         MP_MailResult = function(data)
-            local m = mailText(tostring(data.op or ''), data.ok == true, data.detail)
+            local m = mailText(tostring(data.op or ''), data.ok == true, data.said or data.detail)
             notice(m)
             mailSeq = mailSeq + 1
             -- OT3-721: the page's line is rendered here; the code rides along.

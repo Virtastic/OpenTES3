@@ -358,7 +358,7 @@ test('m2 state sync end to end', async (t) => {
     const res = await a.waitEvent('PlayerResurrect');
     // [rules] respawnCellKey ships "" (backlog 355): back where they fell, the last cell
     // change Alice sent above.
-    assert.deepEqual(res.value, { cellKey: '0,0', x: 111, y: 222, z: 333, restoreHp: true });
+    assert.deepEqual(res.value, { cellKey: '0,0', x: 111, y: 222, z: 333, restoreHp: true, life: 1 }); // life: finding 2601
   });
 
   await t.test('/status includes level', async () => {

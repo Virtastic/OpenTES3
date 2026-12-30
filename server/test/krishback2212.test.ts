@@ -5,6 +5,7 @@
 // game hours of a shared story death, and goes up with them again.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { krishNeeded } from '../src/phase/respawndead';
 import { groupWorld, settle, until, eventsOf, contentRef, GROUP_CELL as CELL, type Friend, type GroupWorld } from './partygroup';
 
 const X = 'c:50:1', HALL = 'solstheim, castle karstaag, banquet hall', SKAAL = '9,9', Q = 'bm_frostgiant1', KRISH = 'bm_riekling_krish_uniqu';
@@ -13,6 +14,8 @@ const doc = (w: GroupWorld, f: Friend) => w.server.playerStore.getCached(f.charI
 const own = (w: GroupWorld, f: Friend, cell = CELL) => doc(w, f)?.facts?.[cell]?.[X]?.t;
 const sees = (w: GroupWorld, f: Friend, cell = CELL) => live(w, cell).find((v) => v.phase === w.server.world.avatarPhaseKey(f.me, cell));
 const at = (w: GroupWorld, f: Friend, stage: number, q = Q) => w.server.playerStore.update(f.charId, (d) => { (d.journal ??= {})[q] = stage; }, 'soon');
+/** What the page's scripts have counted: KrishCount and TrollsDead. */
+const counted = (w: GroupWorld, f: Friend, krish: number, trolls: number) => w.server.playerStore.update(f.charId, (d) => { Object.assign(d.globals ??= {}, { krishcount: krish, trollsdead: trolls }); }, 'soon');
 const said = (w: GroupWorld, ...fs: Friend[]) => JSON.stringify(fs.map((f) => [f.name, f.me.cellKey, doc(w, f)?.facts, doc(w, f)?.respawnDue, doc(w, f)?.escortWaits]));
 /** The trolls' work: nobody's kill. */
 const falls = (w: GroupWorld, cell = CELL) => w.peer.sendEvent('ActorDeath', { ref: contentRef(50), cellKey: cell, epoch: w.server.world['authority'].currentEpoch(cell), vphase: live(w, cell)[0]!.phase, deathNo: 1, killedRecordId: KRISH });
@@ -103,10 +106,10 @@ test('a death from before this mend ends as well', async (t) => {
   await until(() => sees(w, a!)?.follow === a!.id, `he walks with them: ${said(w, a!)}`, 20_000);
 });
 
-for (const [what, stage, wolf, id] of [['who has been up there (90)', 90, 0, KRISH], ['who has not been sent there yet (20)', 20, 0, KRISH], ['a werewolf, who has to kill him', 75, 50, KRISH], ['anybody else on the quest', 75, 0, 'lost pilgrim']] as const) {
+for (const [what, stage, wolf, id] of [['who has been up there (90)', 90, 0, KRISH], ['who has not been sent there yet (20)', 20, 0, KRISH], ['a werewolf, who had to kill him and did', 30, 50, KRISH], ['anybody else on the quest', 75, 0, 'lost pilgrim']] as const) {
   test(`he stays dead for ${what}`, async (t) => {
     const { w, fs: [a] } = await castle(t, ['Avis'], stage, id);
-    if (wolf) at(w, a!, wolf, 'bm_frostgiant2');
+    if (wolf) { at(w, a!, wolf, 'bm_frostgiant2'); counted(w, a!, 1, 0); } // Dulk has spoken: krishScript counts him on the page
     falls(w);
     await until(() => own(w, a!) === 'dead', `dead: ${said(w, a!)}`);
     await settle(2600);
@@ -115,6 +118,39 @@ for (const [what, stage, wolf, id] of [['who has been up there (90)', 90, 0, KRI
     assert.equal(own(w, a!), 'dead', said(w, a!));
   });
 }
+
+test('finding 2742: which deaths of his were never counted', () => {
+  for (const [one, two, count, trolls, back] of [
+    [0, 50, 8, 8, true], // eight trolls, and he was dead before Dulk spoke: 70 waits for the ninth
+    [0, 10, 0, 0, true], [40, 10, 3, 3, true],
+    [0, 50, 9, 8, false], [0, 50, 1, 0, false], [0, 50, 6, 5, false], // counted, whatever the trolls' number
+    [0, 70, 8, 8, false], [0, 100, 8, 8, false], // the siege is over
+    [74, 50, 8, 8, true], [75, 50, 8, 8, false], [89, 10, 0, 0, false], // from 75 on krishScript counts nothing for the werewolf: he would come back for ever
+    [0, 0, 0, 0, false], [29, 0, 0, 0, false], [30, 0, 8, 8, true], [89, 0, 8, 8, true], [90, 0, 8, 8, false], // the human's way, as before
+  ] as const) assert.equal(krishNeeded(one, two, count, trolls), back, `${one} ${two} ${count} ${trolls}`);
+});
+
+test('finding 2742: a werewolf who had him dead before Dulk spoke, long ago: at the next login he is due, stands again, and stays dead once his death is counted', async (t) => {
+  const w = await groupWorld(t, {}, REFS(KRISH));
+  let a = await w.join('Avis');
+  at(w, a, 50, 'bm_frostgiant2'); counted(w, a, 8, 8);
+  w.server.playerStore.update(a.charId, (d) => { ((d.facts ??= {})[CELL] ??= {})[X] = { t: 'dead' }; delete d.respawnDue; }, 'soon'); // as the Christmas server left it
+  a.c.close();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'gone');
+  a = await w.join('Avis', true);
+  await until(() => doc(w, a)?.respawnDue?.[X] !== undefined, `due: ${said(w, a)}`);
+  w.server.api.world.advanceTime(2.1);
+  await until(() => own(w, a) === undefined, `he stands again: ${said(w, a)}`, 20_000);
+  assert.equal(doc(w, a)?.escortWaits?.[X], undefined, 'and does not walk with a werewolf');
+  await struck(w, a);
+  await until(() => doc(w, a)?.respawnDue?.[X] !== undefined, 'the page has not told of its count yet');
+  counted(w, a, 9, 8);
+  await settle(2600);
+  w.server.api.world.advanceTime(2.1);
+  await until(() => doc(w, a)?.respawnDue?.[X] === undefined, `the two hours are over: ${said(w, a)}`, 20_000);
+  await settle(2600);
+  assert.equal(own(w, a), 'dead', `counted: he stays dead: ${said(w, a)}`);
+});
 
 test('by their own hand before he walked with them, and once more: he stands there again each time, and his things are found once', async (t) => {
   const w = await groupWorld(t, {}, REFS(KRISH)), a = await w.join('Avis');

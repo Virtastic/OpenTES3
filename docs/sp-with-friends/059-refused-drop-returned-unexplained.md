@@ -70,3 +70,11 @@ Proof: the Lua runner's "finding 059: only a refused DROP goes back into the pac
 `rate` is removed, not pocketed, no notice; a drop refused for `contained` still goes back and is said). It fails on
 the old objects.lua (3 checks: moveInto x1, removed x0). Runner 4053 passed, 0 failed. Needs an engine rebake (client
 Lua) and the peer (it runs the same objects.lua).
+
+## Since finding 2168 (25 December 2026, unbuilt)
+
+With [2168](2168-put-down-and-gone.md) the record keeps a refused thing by itself, so its return is no rise any more, and
+the credit was left over: staff's tally of unexplained items could miss one of the same kind. The credit is given now only
+for what a pack told before the drop had taken off the record already. Nothing changes for a player; the tally only
+counts. `probation.test.ts` "finding 059" was red in the joined tree (its last check) and has a second case for a pack
+that overtook the drop. Not run yet. Server image.

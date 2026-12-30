@@ -142,9 +142,10 @@ MWWorld::ContainerStoreIterator MWWorld::InventoryStore::add(
     const MWWorld::ContainerStoreIterator& retVal
         = MWWorld::ContainerStore::add(itemPtr, count, allowAutoEquip, resolve);
 
-    // Auto-equip items if an armor/clothing item is added, but not for the player nor werewolves
+    // Auto-equip items if an armor/clothing item is added, but not for the player nor werewolves.
+    // Finding 2787: a player's body on the simulator wears what its owner put on, so it does not dress itself either.
     const Ptr& actor = getPtr();
-    if (allowAutoEquip && actor != MWMechanics::getPlayer() && actor.getClass().isNpc()
+    if (allowAutoEquip && !MWMechanics::isPlayerOrAvatar(actor) && actor.getClass().isNpc()
         && !actor.getClass().getNpcStats(actor).isWerewolf())
     {
         auto type = itemPtr.getType();
@@ -589,7 +590,7 @@ int MWWorld::InventoryStore::remove(const Ptr& item, int count, bool equipReplac
     // but not for the player nor werewolves, and not if the RemoveItem script command
     // was used (equipReplacement is false)
     const Ptr& actor = getPtr();
-    if (equipReplacement && wasEquipped && (actor != MWMechanics::getPlayer()) && actor.getClass().isNpc()
+    if (equipReplacement && wasEquipped && !MWMechanics::isPlayerOrAvatar(actor) && actor.getClass().isNpc()
         && !actor.getClass().getNpcStats(actor).isWerewolf())
     {
         auto type = item.getType();
@@ -696,10 +697,23 @@ void MWWorld::InventoryStore::setInvListener(InventoryStoreListener* listener)
     mInventoryListener = listener;
 }
 
+void MWWorld::InventoryStore::releaseUpdates()
+{
+    if (--mUpdatesHeld > 0 || !mUpdateDue)
+        return;
+    mUpdateDue = false;
+    fireEquipmentChangedEvent();
+}
+
 void MWWorld::InventoryStore::fireEquipmentChangedEvent()
 {
     if (!mUpdatesEnabled)
         return;
+    if (mUpdatesHeld > 0)
+    {
+        mUpdateDue = true;
+        return;
+    }
     if (mInventoryListener)
         mInventoryListener->equipmentChanged();
 

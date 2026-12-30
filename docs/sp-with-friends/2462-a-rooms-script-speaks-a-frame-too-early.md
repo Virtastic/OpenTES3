@@ -17,8 +17,9 @@
   player keep their order, and what waited goes before what is said in the room. At most 80 wait for one player (a lair's ten vampires are given seven spells each in one frame); what is over that is dropped at once. If no such cell comes, the order is dropped with the same line as before, 2 seconds later.
   Who leaves meanwhile takes theirs along.
 - **Not touched:** what a script did to the world (`world.script_effect`, `phase.capture`) is taken before this check, once, and was not lost. No message about an object was refused too early in those logs.
-- **Left open** (from the review): an earlier check still drops such an order at once when nobody has loaded the room since the server started and the actor is in none of the tables (`object.out_of_reach`). Of the scripts above that is
-  only `mandasGuards`: whoever comes first to Mandas' seven guards in Milk is not left alone by them. The logs above had no such case.
+- **Left open by the review, mended in January (OT3-3450):** an earlier check dropped such an order at once when nobody had loaded the room since the server started and the actor is in none of the tables (`object.out_of_reach`). Of the scripts
+  above that is only `mandasGuards`: whoever came first to Mandas' seven guards in Milk was not left alone by them. Such an order waits for the cell with the others now; what is no order is dropped there as before. The last two cases of
+  `earlyorder2462.test.ts`; results on the ticket; not played; server rebuild.
 - **Proof:** `server/test/earlyorder2462.test.ts`, a real server with a stand-in simulator: the calm 29 ms before the cell; five orders around the change, in order, once each; from afar and into another room: dropped; a flood; a player who leaves and comes back;
   two friends who arrive beside Krish together, with both pages or only the leader's saying the calm: the simulator has him calm toward both. Of the first five, three are red without the fix, the other two guard the limits.
 - **Seen in a game** on 65b8c54f with the server mend laid over it (24 December, 09:58 UTC, `bm_skaalattack`, two friends, script classes on, `rc-65b8c54f/n6early-on-server.log`): `wereskaalScript` told both

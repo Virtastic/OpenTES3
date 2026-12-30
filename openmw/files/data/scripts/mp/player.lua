@@ -703,6 +703,10 @@ local lastMsgBoxSaid = nil
 local msgBoxView = require('scripts.mp.touch').msgBoxView
 local menuHides = require('scripts.mp.partyui').menuHides
 local function uiModeMirrorTick()
+    pcall(function() -- finding 2584
+        if shared.holdForPage(I.UI, ui._isInteractiveMessageBoxActive and ui._isInteractiveMessageBoxActive()) then pageHold = true end
+    end)
+    if mp.status().state ~= 'Joined' then return end -- the rest is said again from scratch once we are back (MP_SessionReset)
     local ok, mode = pcall(function()
         local m = I.UI.getMode()
         -- A tutorial popup has no UI mode: report one so the page leaves Enter to the engine.
@@ -795,6 +799,7 @@ local function movementTick()
         joinedSince = nil; announceHeldSaid = false
         simAcc = 0 -- time spent unjoined is not movement the avatar owes
         identity.reset() -- and the identity diffs re-upload
+        guard.step('movementTick.uiModeMirrorTick', uiModeMirrorTick) -- finding 2584: the hold only: the line drops while the card or the chat is up
         return
     end
     local now = core.getRealTime()
@@ -887,8 +892,11 @@ local function movementTick()
         local scriptCause = jumped and shared.scriptJumpCause(selfScriptMove, key, pos.x, pos.y, pos.z, now) or nil
         if scriptCause then selfScriptMove = nil end
         local alone = shared.loneJump(selfTeleport, key, pos.x, pos.y, pos.z, now) or nil
+        local light = alone and selfTeleport.light or nil -- OT3-2696: by an Intervention
+        if not alone and not selfTeleport and not hop and not scriptCause and shared.flungUp(types, self, mp) then alone = true end -- finding 2810
         if alone or selfTeleport and selfTeleport.carries then selfTeleport = nil end
-        mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause, alone = alone, door = hop })
+        mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause, alone = alone, door = hop, light = light })
+        core.sendGlobalEvent('mpCellTold', { cellKey = key }) -- finding 2522
         if travelWatch and (not travelWatch.until_ or now < travelWatch.until_) then
             -- Finding 152: only a trip the window SOLD (gold left, no script or lone jump).
             local drop = travelWatch.gold - goldCount()
@@ -1431,6 +1439,10 @@ local function dispatch(cmd)
             local tell = pagevis.said(visState, vis == 'hidden', mp.status().state == 'Joined')
             if tell ~= nil then mp.sendEvent('ClientVisibility', { hidden = tell }) end
         end
+        -- Finding 1906: the loading screen is gone. A server that protects nobody meanwhile makes nothing of it.
+        if cmd == 'picture' and mp.status().state == 'Joined' then
+            mp.sendEvent('UiBusy', { busy = false, kind = 'loading' })
+        end
 
         local uiWhich = cmd:match('^openui:(%a+)$')
         if uiWhich then core.sendGlobalEvent('mpOpenUi', { which = uiWhich }) end
@@ -1654,6 +1666,7 @@ local function dispatch(cmd)
         -- addMode records the mode in the mirror at once, so the off always finds it.
         if ui_mode == 'on' then pageHold = true; I.UI.addMode('Interface', { windows = {} })
         elseif ui_mode == 'off' then I.UI.removeMode('Interface') end
+        if ui_mode == 'on' or ui_mode == 'off' then shared.pageUp = ui_mode == 'on' end -- finding 2584
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
         -- OT3-744 (s880): the map window alone, in the Interface mode that uimode:off removes.
         if ui_mode == 'map' then I.UI.addMode('Interface', { windows = { 'Map' } }) end
@@ -1703,6 +1716,19 @@ local function dispatch(cmd)
             pendingTestEquip = { id = grantId, slot = tonumber(grantSlot), until_ = core.getRealTime() + 5 }
         end
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        -- cam:round:<degrees>:<units>: the camera beside one's own body, 0 behind it, 180 before its face (s2005, OT3-1190).
+        do
+            local turn, far = cmd:match('^cam:round:(-?%d+):(%d+)$')
+            if turn then
+                local camera, view = require('openmw.camera'), require('openmw.interfaces').Camera
+                view.disableModeControl('camround')
+                view.disableStandingPreview('camround')
+                view.setBaseThirdPersonDistance(tonumber(far))
+                camera.setMode(camera.MODE.Preview)
+                camera.setYaw(self.rotation:getYaw() + math.rad(tonumber(turn)))
+                camera.setPitch(0)
+            end
+        end
         -- bars: health, magicka and fatigue on THIS engine, in hundredths, a running Fortify in `c` (s2085: the
         -- mirrors selfStats/selfFt/selfMagicka are the peer's word, and whole numbers).
         if cmd == 'bars' then
@@ -2074,7 +2100,7 @@ local function dispatch(cmd)
         -- casts it through the engine's own path (a real cast carries an activeSpellId, which
         -- the effect mirror needs; the selfcast hook above bypasses that and never reaches the
         -- avatar -- fine for a local effect, wrong for proving the mirror).
-        -- mintspell:<effect>:<magnitude>:<seconds>: a cheap self spell of one effect, learned
+        -- mintspell:<effect>:<magnitude>:<seconds>: a self spell of one effect at its price, learned
         -- and selected (see global.lua mpMintSpell); the id lands in the 'mintedSpell' mirror.
         local mEff, mMag, mDur = cmd:match('^mintspell:([%w_]+):(%d+):(%d+)$')
         if mEff then
@@ -2195,6 +2221,17 @@ local function dispatch(cmd)
         -- reports it, unlike chesttake/takenet which ask the server directly (s913).
         local lootRec, lootItem = cmd:match('^loot:([^:]+):(.+)$')
         if lootRec then core.sendGlobalEvent('mpTestLoot', { record = lootRec, item = lootItem }) end
+        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        -- count:* (s2380): every record in the pack and how many, in the packAll mirror.
+        if cmd == 'count:*' then
+            local all = {}
+            pcall(function()
+                for _, item in ipairs(types.Actor.inventory(self):getAll()) do all[item.recordId] = (all[item.recordId] or 0) + item.count end
+            end)
+            mp.set('packAll', json.encode(all))
+            return
+        end
+        -- @testhook end
         local countId = cmd:match('^count:(.+)$')
         if countId then
             local ok, n = pcall(function()
@@ -2612,8 +2649,8 @@ local script = {
             -- witnessed theft itself ('theftseen', avatars.lua), since say() skips a witness
             -- already speaking and the raise went untagged.
             if not mp.isSystem() then return end
-            -- 'thief': a witness the peer told to shout at an avatar (actors.lua MP_CrimeShout)
-            if rec ~= 'attack' and rec ~= 'hit' and rec ~= 'flee' and rec ~= 'thief' then return end
+            -- 'thief', 'intruder': a witness the peer told to shout at an avatar (actors.lua MP_CrimeShout)
+            if rec ~= 'attack' and rec ~= 'hit' and rec ~= 'flee' and rec ~= 'thief' and rec ~= 'intruder' then return end
             pcall(function()
                 for _, info in ipairs(core.dialogue.voice.records[rec].infos) do
                     if info.id == data.infoId then
@@ -2670,7 +2707,7 @@ local script = {
                 if off then types.Actor.setEquipment(self, worn) end
             end
         end,
-        MP_PackRedeclare = function() identity.redeclare = true end, -- finding 1118 (global.lua MP_TradeApply)
+        MP_PackRedeclare = function(data) identity.packChanged(data and data.seq) end, -- finding 1118 (global.lua MP_TradeApply)
         -- Arrest (global.lua MP_PlayerArrest): the guard that reached our avatar, resolved
         -- to our copy of it. UI modes are player-script-only, hence the hop.
         MP_SelfAbsorb = function(data) identity.applyAbsorb(data) end, -- OT3-1063 finding 264
@@ -2682,11 +2719,18 @@ local script = {
             local fx = require('scripts.mp.effectfx')
             for _, e in ipairs(type(data) == 'table' and type(data.fx) == 'table' and data.fx or {}) do
                 if type(e.id) == 'string' then
-                    fx.playBurst(core, types, self, e.id, e.lasts == true)
+                    fx.landOnUs(core, types, self, e, function(id, told) return not mp.flashDue or mp.flashDue(self, id, told) end)
                     fx.landedOnUs[e.id] = (fx.landedOnUs[e.id] or 0) + 1
                 end
             end
             mp.set('selfLanded', json.encode(fx.landedOnUs)) -- s2212 counts them
+        end,
+        -- OT3-3607: by the simulator's word (combat.lua MP_PlayerFlash): we took a spell in, threw it back, or ours came back to us.
+        MP_BodyFlash = function(data)
+            require('scripts.mp.effectfx').toldOnUs(core, types, self, data, function(id, told) return not mp.flashDue or mp.flashDue(self, id, told) end)
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            print(string.format('[mp] OT3-3667 light %s %s on us', tostring(data and data.k), tostring(data and data.fx and data.fx[1])))
+            -- @testhook end
         end,
         -- Finding 804: the server moves us (a Follow, an invite, a staff move, a respawn).
         MP_OrderedMove = function()
@@ -2716,10 +2760,10 @@ local script = {
         end,
         MP_ResyncActive = function() identity.resyncActive() end,
         MP_ForgetDeclared = function(data) identity.forgetDeclared(data and data.kind) end,
-        MP_DeclareNow = function() identity.declarePackNow() end, -- finding 913
+        MP_DeclareNow = function(data) identity.declarePackNow(data and data.held) end, -- finding 913
         MP_SelfName = function(data) identity.applyServerName(data) end, -- OT3-988
         MP_ForgetSpells = function(data) identity.forgetSpells(data and data.ids) end,
-        MP_BodyNow = function() identity.bodyNow() end, -- finding 987
+        MP_BodyNow = function(d) identity.bodyNow() identity.lookAtPackNow(type(d) == 'table' and d.took == true) end, -- findings 987, 2667
         MP_SpellMinted = function(data)
             pcall(function()
                 types.Actor.spells(self):add(data.id)
@@ -2753,6 +2797,8 @@ local script = {
             -- Backlog 312: the block happened on the peer; this is its sound.
             if type(data.blk) == 'string' then pcall(core.sound.playSound3d, data.blk, self) end
             if type(data.blk) == 'string' then pcall(useLatches.flinch.block) end -- finding 575: and the shield goes up
+            if type(data.cry) == 'string' then pcall(shared.cryOut, core, self, data.cry) end -- finding 2675
+            if type(data.arm) == 'string' then pcall(core.sound.playSound3d, data.arm, self) end -- finding 2781
             -- Finding 1373: so was the resistance rolled; the original's own words for it.
             if data.rs == 'self' or data.rs == 'both' then pcall(function() ui.showMessage(core.getGMST('sMagicPCResisted')) end) end
             if data.rs == 'target' or data.rs == 'both' then pcall(function() ui.showMessage(core.getGMST('sMagicTargetResisted')) end) end
@@ -2832,6 +2878,7 @@ local script = {
             identity.applyRecord(record)
         end,
         MP_SelfTalkedTo = function(data) identity.applyTalkedTo(data.list) end, -- backlog 230
+        MP_TalkNotCounted = function(data) identity.talkNotCounted(data.list) end, -- finding 2272
         MP_SelfStolen = function(data) identity.moveStolen(data.list) end, -- OT3-505 (a trade moved marks), finding 1302
         MP_StolenUndo = function(data) identity.unmarkStolen(data) end, -- finding 1301 (a refused take)
         -- Chargen finished on a BRAND NEW character (global.lua watches chargenstate hit -1).
@@ -2850,6 +2897,8 @@ local script = {
         -- forced into: shut the window (quests.lua releases the lock).
         MP_CloseDialogue = function(data)
             if data and data.with and data.with ~= dialogueWith then return end -- finding 2373: somebody else died
+            -- Finding 2374: pardoned: a guard's window, or an arrest that is only just opening.
+            if data and data.guard and not arrestDialoguePending and not (dialogueWith and dialogueGuard) then return end
             pcall(shared.closeConversation, I.UI) -- finding 243: and the service window over it
         end,
         -- OT3-307: a world script's MessageBox ("This door is blocked.") the sim peer ran for us.
@@ -2869,6 +2918,7 @@ local script = {
             -- heals or spends of ours; they land at the end of this frame, so the tracker skips two
             -- measurements before it takes a new baseline (identity.rebaseBars).
             identity.rebaseBars(2)
+            identity.newLife(data and data.life) -- finding 2601
             mp.resurrect()
             if hp then types.Actor.stats.dynamic.health(self).current = hp end
             -- OT3-294: a hold revive stands us up tired (fatigueFraction of base) and protected.
@@ -2883,12 +2933,22 @@ local script = {
             pcall(downedUi.death.onResurrect) -- OT3-1076: up again: the notice closes, the controls come back
             if data and data.restoreHp then
                 pcall(function() -- finding 2261: it goes back into the pack
-                    local worn, S = types.Actor.getEquipment(self), types.Actor.EQUIPMENT_SLOT
+                    local worn, S, off = types.Actor.getEquipment(self), types.Actor.EQUIPMENT_SLOT, false
                     local function id(slot) return worn[slot] and worn[slot].recordId end
                     if require('scripts.mp.deathwait').deadlyInHand(id(S.CarriedRight), id(S.LeftGauntlet), id(S.RightGauntlet)) then
                         worn[S.CarriedRight] = nil
-                        types.Actor.setEquipment(self, worn)
+                        off = true
                     end
+                    pcall(function() -- finding 2806: and what burns whoever wears it
+                        local magic = require('openmw.core').magic
+                        local vampire = types.Actor.activeEffects(self):getEffect('vampirism')
+                        for _, slot in ipairs(require('scripts.mp.deathwait').harmfulWorn(worn, function(o) return o.type.record(o) end,
+                            function(ench) return magic.enchantments.records[ench] end, magic.ENCHANTMENT_TYPE.ConstantEffect,
+                            vampire ~= nil and (vampire.magnitude or 0) > 0)) do
+                            worn[slot], off = nil, true
+                        end
+                    end)
+                    if off then types.Actor.setEquipment(self, worn) end
                 end)
                 local d = types.Actor.stats.dynamic
                 d.health(self).current = d.health(self).base
@@ -2989,7 +3049,8 @@ local script = {
             -- OT3-105/278: the busy claim follows the UI mode mirror (uiModeMirrorTick, renewed).
             if pageHold and (data.newMode == 'Interface' or data.oldMode == 'Interface') then
                 if data.oldMode == 'Interface' then pageHold = false end
-                return
+                -- Finding 2911: a talk somebody opens over the page's overlay is a talk (only a window that opens names an owner).
+                if not (data.newMode == 'Dialogue' and data.arg) then return end
             end
             -- M6: leaving the dialogue window releases the NPC's conversation lock
             -- (PROTOCOL.md §M6: "released on close, cell change, or disconnect").

@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,9 +39,12 @@ namespace MWState
         std::optional<PendingLoadPrompt> mPendingLoadPrompt;
         std::filesystem::path mConfirmedLoadPath;
         bool mRescueSave = false; // saveGame draws nothing: the graphics card is gone (rescueSave)
+        bool mAwaySaving = false; // saveGame tells nobody of a failure either (awaySave)
+        std::set<std::filesystem::path> mAwaySaves; // made while the tab was hidden: F9 means the player's own
         State mState;
         CharacterManager mCharacterManager;
         double mTimePlayed;
+        double mTimeSaved = 0; // mTimePlayed at the last save or load
         std::filesystem::path mLastSavegame;
 
     private:
@@ -51,6 +55,9 @@ namespace MWState
         bool confirmLoading(const std::vector<std::string_view>& missingFiles) const;
 
         void writeScreenshot(std::vector<char>& imageData) const;
+
+        std::filesystem::path getQuickLoadPath(const Character& character) const;
+        ///< The newest save, but not one made while the tab was hidden (mAwaySaves), unless there is no other.
 
         std::map<int, int> buildContentFileIndexMap(const ESM::ESMReader& reader) const;
 
@@ -93,6 +100,9 @@ namespace MWState
         /** This is mostly used for quicksaving and autosaving, for they use the same name over and over again
             \param name Name of save, defaults to "Quicksave"**/
         void quickSave(std::string name = "Quicksave") override;
+
+        bool awaySave() override;
+        ///< Finding 2790: see MWBase::StateManager.
 
         bool rescueSave() override;
         ///< Finding 1086: see MWBase::StateManager.

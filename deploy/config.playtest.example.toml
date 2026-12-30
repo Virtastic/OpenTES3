@@ -85,18 +85,31 @@ webgpuFor = []
 # browser without it at its next page load, as ?x=0 would: ssao, godrays, volfog, hdr, adapt,
 # filmic, caustics, foam, uwcolor, pbr, gennormals, bloom, vd24k, grass. Edit, then restart opentes3-mp; no rebake. Empty = all on per tier.
 # ghosts (OT3-2475): off draws friends at another stage of a quest the old way, every layer over the next.
-# Lamps, moon and shadows (OT3-1065): lampamb, lampshadow, roomshape, lavalight, peoplecap, moonlight, suncap, lampcolour, daycolour, contact.
-# Smooth edges on high (OT3-2069; off = the pass the other tiers have): smaa.
-# The outdoor looks (OT3-1065): distland, seastate, shore, stars, grasstint, wind, grain, relief, ownstage, todease, blizzard, mirror, farlamps, farhills, plume, animblend.
+# Lamps, moon and shadows (OT3-1065): lampamb, lampshadow, roomshape, shadeshape, skycurve, dullrock, agediron, roomcolour, farflame, lavalight, softdark, cleanhair, peoplecap, moonlight, moonsoft, lowsky, lownight, suncap, snowsoft, lampcolour, flameglow, flamebreath, daycolour, contact, cloudshade.
+# Smooth edges on high (OT3-2069; off = the pass the other tiers have): smaa. Calmer leaves on that other pass (OT3-3219): calmleaves.
+# Edges smoothed before the picture is enlarged (OT3-3672): worldedge.
+# The outdoor looks (OT3-1065): snoweye, distland, seastate, shore, waterhue, bodysplash, wakefoam, stars, starlite, grasstint, treeshade, wetshade, softrim, wind, grain, grainfar, relief, ownstage, todease, blizzard, calmflash, shelter, dryroof, mirror, snugshadow, ownshadow, farlamps, farpose, swapease, farbeasts, smallfar, farleave, sharpland, farhills, groundpass, plume, plumewind, ashnight, fulldust, steamfade, eventrail, refrdist, smoothmap, ashstream, evenlight, grit, splash, rainlamps, farrain, ripplebody, whitewater, fallfoam, fallripple, fallspeed, windowlight, stormfog, meshround, meshflat, weaponclose, stormsight, cityfog, animblend, legturn, bodyslope.
+# watercull (OT3-3577), a saving, not a look: off = the water's mirror and refraction are drawn also while no water is in view.
 # idlegestures: people who stand about stretch, look round and dance (off = the plain idle, as before 2026-12-25;
 # the simulator hears it too: its own people are moved by their idles again, finding 1970).
+# onename (OT3-3644): off = the name plate stays over a player whom the game's own label names too.
 # WebGPU's off switches, not looks (docs/WEBGPU.md): wgappear (new things wait off the main thread),
 # wgfadehold (the black after a door waits for a whole picture),
 # wgkeep (an unchanged object's draw is taken from the frame before; off = every one worked out anew, slower),
 # wgshipped (a browser without a list of its own prepares the shipped pipelines).
 # startbytes: the first start waits only for the bytes it reads (finding 1930; off = for whole pieces and the intro, 250 MB, as before).
+# farfriends: other players are drawn past the range of people and creatures (finding 1512); off = nobody there, as before 2026-12-25.
+# killstep: after a run that the browser killed, the next starts keep fewer game files in memory (OT3-3641; off = as much as ever).
 # exact: the bytes a place needs come before the 2 MB pieces around them (finding 2074; off = whole pieces only, as before).
+# A server that does not know a word in `off` does not start either (farfriends and killstep are new in January): take it out before going back.
 # off = []
+# on: what no browser does unasked. dynres (OT3-1127): on low the scene is drawn coarser while the graphics card is too slow.
+# cardtier (OT3-1134): a graphics card that its own clock found too slow on two days (five minutes in all) gets a lower quality at the next start.
+# calmflash (OT3-1263): lightning lights the picture a quarter as brightly, and at most once a second; thunder as before.
+# applecap (OT3-1229): a Mac with a base M1 or M2 (Chrome and Edge name the chip) gets what built-in graphics get, unless the player picked a quality.
+# truemem (OT3-3641): a computer with 8 GB (Chrome and Edge from 147 on tell it from more) keeps 192 MB of game files in memory instead of 384.
+# A server that does not know a word in `on` does not start: take new words out before going back to an older image.
+# on = []
 
 [auth]
 # Password sign-in only ever reaches loopback/harness (auth/routes.ts:325); SSO-only removes the
@@ -294,10 +307,27 @@ maxBusyMin = 10
 #                                        damage, party members included (plugins/builtin/pvp.ts)
 # [rules]  restSky = "shared"            one sun for everyone
 # [rules]  restClock = "character"       a rest moves the rester's own script clock in full (OT3-1096)
+# [rules]  offlineDays = "world"         "own": the days that pass while a player is logged out do not count for their contracts, rooms and diseases (finding 748)
+# [rules]  wolfDeathEndsNight = false     true: a werewolf who dies wakes in the morning, a man again; under the Ring of Hircine: the hour the ring ends (finding 2501)
+# [rules]  secondTry = true               false: Falco Galenus, Unel Lloran, Aldam Berendus, Falura Llervu, Nartise Arobar and Frelene Acques stay dead for whoever lost them (findings 2695, 2696)
+# [rules]  oldStepThings = true           false: friends credited a main-quest step before 4 December without the thing it hands over no longer get it at a login (finding 2747)
+# [rules]  strayMonstersGoHome = false   true = an enemy led far away and left there goes home (finding 1796)
+# [rules]  fightsOverBorders = false     true = a private fight outdoors goes on when its player steps into the next cell (finding 2533)
+# [rules]  homeThingsApart = false       true = what lies in a stronghold or the factor's estate is seen by its owner, their guests and whoever laid it down (finding 2363)
+# [rules]  forgivenLineMs = 0            600 = blows over a slow line land where the enemy stood when it was seen (finding 1919)
+# [rules]  respawnGraceSeconds = 5        30 = enemies leave a respawned player alone that long, or until they strike or take something (finding 2430)
+# [rules]  deathEndsAggro = true          false = an enemy attacks the player it has killed again after respawnGraceSeconds; true: not until they strike it, or go away and come back (finding 2430)
 # [rules]  playerCollision = "off"       strangers do not block doorways
 # [rules]  partyCredit = "adjacent"      party quest credit only for a member one stage behind
 # [rules]  partyTarget = "leader"         "needed": a friend whose quest wants somebody dead whom the leader killed before gets them alive, leader helping (finding 1802); "story": also when a quest of theirs still needs somebody there to speak whom the leader's world no longer has (finding 2270)
 # [rules]  partyKill = "shared"           "needed": two friends have the same order to kill; the one who struck no blow keeps the person while another quest of theirs needs them to speak (finding 2097)
+# [economy] restockingStays = false        true: what a trader always has in stock stays on the shelf when somebody buys it (finding 1960)
+# [economy] bindHandedOut = false          true: letters, writs and other quest items the game only hands out cannot be dropped, sold or given away (finding 791)
+# [rules]  helperGold = "friend"          "step": the 40 gold for helping with a quest step is paid once, however many of the party reach it within ten minutes; six who take one quest together get 40 each, not 200 (finding 1797)
+# [rules]  partyHoldSteps = false         true: two steps of Bloodmoon (BM_Draugr 100, BM_CursedCaptain 40) and Adusamsi's goodbye (IC27_Oracle_A 40, 45, 50) are not credited to a friend who has yet to do the other quest they shut (findings 1604, 1622)
+# [rules]  partyFailure = "shared"        "killer": two friends are on a quest that somebody must survive (Lette) and one kills them: the quest has failed for the killer alone (finding 2332)
+# [rules]  partyAway = "own"              "together": friends who are together but not with the leader share one of their worlds, except whoever would lose somebody their own quest needs (finding 684)
+# [rules]  respawnInside = false          true: the dead come back behind the town door when the outside kills them again: vampire by day, bounty 5000, a death close to it (finding 2804)
 # [economy] merchantPurse = "character"  each character sees its own merchant gold
 # [economy] fixedStockRestockHours = 72  a merchant's sold one-of stock returns after 3 game days;
 #                                        quest and bound items never do (OT3-640)
@@ -323,6 +353,9 @@ maxBusyMin = 10
 # [sharing] ownLocalScripts = ["pub_*", "hessionscript"]  publicans' rent scripts filed per character
 # [limits] pickpocketCheck, doorLinkCheck, peerRecordIdCheck, peerPoisonCheck, spellCheck, progressCheck = "observe"
 # [limits] maxVisiblePlayers = 50        0 = no cap (WARN)
+# [limits] lodNearRoomAvatars = 0        40 = a computer that holds its frame rate walks up to 40 other players, not only the 12 of lodNearMaxAvatars; stays 0 until the cost of one is measured (OT3-2996)
+# [aggro] hirelings = []                 record ids of companions no quest needs: their enemy fights on while their player lies dead, and they can fall for good (OT3-3409)
+# [limits] lodPartyMid = true            false = a friend of the party far off stands still and hops 29 m at a time, as before (OT3-3660)
 # [limits] peerCrashQuarantine = true    a crash-the-peer input is cut off after two crashes
 # [limits] coalesceWrites = true         OT3-525, open decision (OT3-535 C1); ships on
 # [limits] compressMessages = true       false = no message to or from players is compressed (finding 1950: late answers from about 200 players); 1 to 2 % more bytes; needs a restart
@@ -332,6 +365,9 @@ maxBusyMin = 10
 #   Does not count openmw.wasm and openmw.data (15 MB a visitor): the engine container sends those.
 # [phases] requireMatchingTables = true  refuse players while the tables do not fit the content list
 # [persist] stuckRepair = "apply"          at the login, gives a character stuck by an old fault back what it lost; "off" does nothing; never "report" first and "apply" later (finding 942)
+# [persist] stuckJournal = "report"        two stories that can only go on from a step back (CO_Estate 40 -> 20, the lost evening of MS_MatchMaker): "report" names the characters in the log (players.stuck_journal) and writes nothing; "apply" changes their stored journal at the login (finding 2547)
+# [persist] unreadDeaths = "report"        quest kills made on a silent line before finding 2595's mend, whose step never came: "report" counts them in the log (players.unread_deaths) and writes nothing; "apply" shows the character that death once more, and its script writes the step
+# [persist] lostWalks = "report"           somebody a quest sent off on a dead line stands still (Uryn Maren, Aldam Berendus, Hroldar): "report" names the characters in the log (players.lost_walks, old and new number) and writes nothing; "apply" puts the script's number one step back at the login (finding 2266)
 # [persist] viewIdleDays = 60            idle characters' per-cell copies pruned after 60 days
 # [moderation] appealContact = ""        INFO here; the production profile WARNs when empty
 # [gateway.layers] enabled = false, hubCells = []   unproven; hubCells without layers is an ERROR

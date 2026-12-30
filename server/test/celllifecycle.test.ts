@@ -186,7 +186,7 @@ test('OT3-709: a reset carries taken, enabled, memberVars and follows forward (a
   doc.taken = { 'c:900:0': ['char-alice'] };
   doc.enabled = { 'c:901:0': true, 'c:902:0': false };
   doc.memberVars = { 'c:903:0': { state: 3 } };
-  doc.follows = { 'c:904:0': { charId: 'char-alice', escort: { done: 1 } } };
+  doc.follows = { 'c:904:0': { charId: 'char-alice', escort: { x: 1, y: 2, z: 3, duration: 0 } } };
   doc.locks['c:905:0'] = 50; // a shared delta: this one a reset DOES undo
   cells.markDirty('Balmora, Bar');
   await cells.flushKey('Balmora, Bar');
@@ -195,7 +195,7 @@ test('OT3-709: a reset carries taken, enabled, memberVars and follows forward (a
   assert.deepEqual(restored.taken, { 'c:900:0': ['char-alice'] }, 'the pickup stays the taker\'s');
   assert.deepEqual(restored.enabled, { 'c:901:0': true, 'c:902:0': false }, 'scripted reveals and disables stay');
   assert.deepEqual(restored.memberVars, { 'c:903:0': { state: 3 } }, 'object locals stay');
-  assert.deepEqual(restored.follows, { 'c:904:0': { charId: 'char-alice', escort: { done: 1 } } }, 'followers stay');
+  assert.deepEqual(restored.follows, { 'c:904:0': { charId: 'char-alice', escort: { x: 1, y: 2, z: 3, duration: 0 } } }, 'followers stay');
   assert.equal(restored.locks['c:905:0'], undefined, 'shared deltas are still reset');
   // a copy, not the old doc's objects
   assert.notEqual(restored.taken, doc.taken);

@@ -6,14 +6,16 @@
 //   stdout      — what `docker compose logs` shows, and what a supervisor collects.
 //   ring buffer — what the dashboard's live log view tails, with no disk read per poll.
 //   file        — <dataDir>/logs/server.log, rotated. This is the one that survives a crash.
+//                 Written off the event loop (logfile.ts, OT3-3495): a line is in it a moment later, not at once.
 //
 // The file sink is deliberately a plain rotating file rather than journald or the Windows
 // event log: this ships to Linux, Windows and macOS hosts, and a file behaves identically on
 // all three. Anything platform-native would work on one and silently do nothing on the others.
 
-import { closeSync, existsSync, mkdirSync, openSync, renameSync, statSync, unlinkSync, readFileSync, writeSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { LogFile } from './logfile';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -76,27 +78,37 @@ export function recentLogs(limit = 200, filter = ''): LogEntry[] {
 // --- file sink --------------------------------------------------------------------------
 const MAX_BYTES = 8 * 1024 * 1024;
 const KEEP = 5;
+/** Lines waiting for the disk, at most. A quiet hour is far less; a client's biggest log post is 1 MB. */
+const MAX_QUEUE = 16 * 1024 * 1024;
 let logPath: string | undefined;
-// Opened ONCE (backlog 329): appendFileSync is open+write+close per line, three syscalls on
-// a path a chatty peer can walk thousands of times a minute. Reopened only by a rotation.
-let logFd: number | undefined;
+let sink: LogFile | undefined;
 let failedOnce = false;
+let hooked = false;
 
-function openLog(): void {
-  if (logFd !== undefined) { try { closeSync(logFd); } catch { /* already closed */ } }
-  logFd = openSync(logPath!, 'a');
+/** OT3-3495: everything logged so far into the file, NOW, on this thread. For the moments after which nobody may be left
+ *  to write it: a crash (main.ts, gateway/main.ts) and every exit (enableFileLog hooks it). Never throws. */
+export function flushLogSync(): void { sink?.flushSync(); }
+
+/** OT3-3495: resolves when everything logged so far is in the file, or after `maxMs` with a disk that does not take it. */
+export async function logSettled(maxMs = 2_000): Promise<void> {
+  if (!sink) return;
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([sink.settled(), new Promise<void>((r) => { timer = setTimeout(r, maxMs); })]);
+  clearTimeout(timer);
 }
 
 /** Point the file sink at <dir>/logs/. Safe to call once at boot; no-op if it cannot. */
 export function enableFileLog(dir: string): void {
+  sink?.retire();
+  sink = undefined;
   try {
     const logDir = join(dir, 'logs');
     mkdirSync(logDir, { recursive: true });
     logPath = join(logDir, 'server.log');
-    // Seed the counter from whatever a previous run left, so an existing file still rotates at
-    // the right size rather than growing by another MAX_BYTES first.
-    bytesWritten = existsSync(logPath) ? statSync(logPath).size : 0;
-    openLog();
+    sink = new LogFile(logPath, { maxBytes: MAX_BYTES, keep: KEEP, maxQueue: MAX_QUEUE, onError: writeFailed });
+    // process.exit, an uncaught error and an event loop with nothing left to do all end here. SIGTERM ends in process.exit
+    // (main.ts); a signal nobody handles, and SIGKILL, do not.
+    if (!hooked) { hooked = true; process.on('exit', flushLogSync); }
   } catch (err) {
     logPath = undefined;
     // A read-only or missing data dir must not stop the server from running; stdout still
@@ -107,7 +119,17 @@ export function enableFileLog(dir: string): void {
   }
 }
 
-/** Read back the on-disk history the ring buffer has already dropped. */
+// Report the first failure to stdout and then stay quiet: a full disk would otherwise
+// turn every subsequent log call into two more lines of noise about the same problem.
+function writeFailed(err: unknown): void {
+  if (failedOnce) return;
+  failedOnce = true;
+  process.stdout.write(JSON.stringify({
+    ts: new Date().toISOString(), level: 'error', event: 'log.file_write_failed', error: String(err),
+  }) + '\n');
+}
+
+/** Read back the on-disk history the ring buffer has already dropped. (What still waits for the disk is in the ring.) */
 export function readLogFile(limit = 500): LogEntry[] {
   if (!logPath || !existsSync(logPath)) return [];
   try {
@@ -149,6 +171,7 @@ const SEARCH_MS = 10_000;
 export async function logWindow(o: { since?: number; until?: number; filter?: string; text?: string; limit?: number }): Promise<LogEntry[]> {
   const limit = Math.min(Math.max(1, o.limit ?? 2000), 20_000);
   const text = (o.text ?? '').toLowerCase(), began = performance.now();
+  await logSettled(); // OT3-3495: the newest lines may still wait for the disk
   let out: LogEntry[] = [];
   const take = (raw: string): void => {
     if (raw === '' || (text !== '' && !raw.toLowerCase().includes(text))) return; // before the parse: most lines end here
@@ -178,35 +201,11 @@ export async function logWindow(o: { since?: number; until?: number; filter?: st
   return out.slice(-limit);
 }
 
-// Bytes in the current file, tracked rather than measured. rotateIfBig ran statSync() before
-// EVERY append — one extra syscall per log line, on a path that a busy server walks thousands
-// of times a minute, to learn something this process is the only writer of. Seeded once when
-// the sink opens and reset on rotate.
-let bytesWritten = 0;
-
-function rotateIfBig(pending: number): void {
-  if (!logPath) return;
-  if (bytesWritten + pending < MAX_BYTES) return;
-  try {
-    // Closed first: an open handle pins the file on Windows, and the reopen below has to
-    // land on the fresh file either way.
-    if (logFd !== undefined) { try { closeSync(logFd); } catch { /* already closed */ } logFd = undefined; }
-    const oldest = `${logPath}.${KEEP}`;
-    if (existsSync(oldest)) unlinkSync(oldest);
-    for (let i = KEEP - 1; i >= 1; i--) {
-      const from = `${logPath}.${i}`;
-      if (existsSync(from)) renameSync(from, `${logPath}.${i + 1}`);
-    }
-    renameSync(logPath, `${logPath}.1`);
-    bytesWritten = 0;
-  } catch {
-    // Best effort, and never allowed to break logging. The counter is deliberately NOT reset:
-    // a rotation that failed has not freed anything, so pretending it did would let the file
-    // grow by another whole cap before trying again — and again, unbounded, for as long as
-    // whatever blocks the rename persists. Leaving it over the line means the next write
-    // retries, which is what the stat-per-line version did.
-  }
-  try { openLog(); } catch { /* the write below reports it, once */ }
+/** The entries as somebody may read them who is not to see where players connect from: no `ip`, and only those whose rest holds `text`. */
+export function withoutAddresses(entries: LogEntry[], text = ''): LogEntry[] {
+  const needle = text.toLowerCase();
+  return entries.map((e) => { const { ip: _ip, ...rest } = e as LogEntry & { ip?: unknown }; return rest as LogEntry; })
+    .filter((e) => needle === '' || JSON.stringify(e).toLowerCase().includes(needle));
 }
 
 // --- subscribers ------------------------------------------------------------------------
@@ -248,24 +247,5 @@ export function log(level: LogLevel, event: string, fields?: Record<string, unkn
     try { fn(entry); } catch { /* deliberately swallowed */ }
   }
 
-  if (logPath) {
-    try {
-      // Byte length, not string length: a multi-byte character costs more on disk than it
-      // does in JS, and a size counter that drifts under makes the file grow past its cap.
-      const bytes = Buffer.byteLength(line) + 1;
-      rotateIfBig(bytes);
-      if (logFd === undefined) openLog();
-      writeSync(logFd!, line + String.fromCharCode(10));
-      bytesWritten += bytes;
-    } catch (err) {
-      // Report the first failure to stdout and then stay quiet: a full disk would otherwise
-      // turn every subsequent log call into two more lines of noise about the same problem.
-      if (!failedOnce) {
-        failedOnce = true;
-        process.stdout.write(JSON.stringify({
-          ts: new Date().toISOString(), level: 'error', event: 'log.file_write_failed', error: String(err),
-        }) + '\n');
-      }
-    }
-  }
+  sink?.add(line); // never waits for the disk and never throws (logfile.ts)
 }

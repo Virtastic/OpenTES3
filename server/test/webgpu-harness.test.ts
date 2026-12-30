@@ -315,8 +315,9 @@ test('a page of its own comes to WebGPU as a player does, and what it drew with 
   srcMatch(h, /\n    const player = comesAsPlayer\(gpuMode, opts\);\n    const r = await fetch\(/);
 });
 
-test('every scenario with a page of its own: the renderer is judged, or it is one of the two that draw no game', opts, () => {
-  const DRAW_NONE: Record<string, string> = { s432: 'the upload wizard stands before the game', s2147: 'the front page while the server is away' };
+test('every scenario with a page of its own: the renderer is judged, or it is one of the four that draw no game', opts, () => {
+  const DRAW_NONE: Record<string, string> = { s432: 'the upload wizard stands before the game', s2147: 'the front page while the server is away',
+    s2407: 'the import page, and then a site of its own whose game asks for WebGL2', s2439: 'the sign-in and character screens' };
   const found: string[] = [];
   for (const f of readdirSync(SCEN).filter((x) => /^s\d+-.*\.mjs$/.test(x))) {
     const id = f.slice(0, f.indexOf('-')), src = readFileSync(join(SCEN, f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
@@ -325,7 +326,8 @@ test('every scenario with a page of its own: the renderer is judged, or it is on
     found.push(id);
     assert.equal(/anyRenderer/.test(src), id in DRAW_NONE, `${id}: anyRenderer says that no verdict hangs on the renderer: name it here with the reason`);
     // An address that names WebGL2 in a WebGPU run would be a red run for nothing: the client itself has to be a WebGL2 one.
-    if (/renderer=webgl2/.test(src)) srcMatch(src, /rawPath: [^\n]*renderer: 'webgl2'/);
+    // Where the renderer is not judged (s2407) no such run turns red.
+    if (/renderer=webgl2/.test(src) && !(id in DRAW_NONE)) srcMatch(src, /rawPath: [^\n]*renderer: 'webgl2'/);
     if (/renderer=webgpu/.test(src)) assert.fail(`${id}: a player has no ?renderer=webgpu: leave it to the harness`);
   }
   for (const id of ['s300', 's301', 's302', 's303', 's304', 's432', 's781', 's1020', 's2077', 's2146', 's2147', 's2148']) assert.ok(found.includes(id), id);

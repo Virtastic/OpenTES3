@@ -48,7 +48,7 @@ Use 4 testers with deliberately different progress, e.g. A = fresh level 1 (just
 - [ ] Quest and unique loot is per player; a stranger cannot take your quest item [OT3-165].
 - [ ] PvP only by consent: duel, town flag with cooldown, or Arena zone; no PvP in Seyda Neen; sprout protection to level 5 [OT3-163, 162].
 - [ ] No mind control, soul trap or teleport spells land on players (Command, Frenzy, Calm, Lock, Telekinesis rules) [OT3-169].
-- [ ] Dropped-item litter is capped per player and per cell [OT3-167]. Timeouts release stuck object claims and dialogue sessions [OT3-168].
+- [ ] Dropped-item litter is capped per player and per cell [OT3-167]; in a room the hundred-and-first thing is refused and stays in the pack [OT3-3676]. Timeouts release stuck object claims and dialogue sessions [OT3-168].
 - [ ] A player cannot delete or relock content placed by the game; only what they placed themselves [OT3-5].
 
 ## 5. Security smoke (one tester plays the cheater)

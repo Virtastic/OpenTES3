@@ -22,7 +22,7 @@ because one deployment serves both and they fail independently: single player is
 (/worlds). "multiplayer DOWN, single player UP" is a gateway restart or a maintenance window,
 not an outage of the site. With --probe and no logs on hand, only the probe is printed.
 """
-import argparse, glob, gzip, json, os, re
+import argparse, glob, gzip, json, os, re, time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
@@ -30,8 +30,24 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--hours', type=float, default=24)
 ap.add_argument('--data', default='data', help="the server's data dir (compose mounts <checkout>/data at /data)")
 ap.add_argument('--log', action='append', help='a log file to read instead (repeatable); its rotations are read too')
+ap.add_argument('--wait', type=float, default=30, help='with --probe: seconds to give a world that does not run yet (the gateway asks it every 5 s)')
 ap.add_argument('--probe', help='base URL of the live site: report single player and multiplayer separately (OT3-293)')
+ap.add_argument('--page-engine', action='store_true', help='read an index.html from stdin and print the engine it names; exit 1 if it names none or two')
 args = ap.parse_args()
+
+def page_engine(html):
+    """(engine, None), or (None, why not). OT3-3671: the page's own script looks for the stamped line with a pattern that holds the
+    same words, "([0-9a-f]{12})", and in January it stands ABOVE the line: the first match is not the engine. An engine is word
+    characters only (a hash, or __ENGINE_VERSION__ in a page that was never stamped)."""
+    found = sorted({v for v in re.findall(r'var __ENGINE_VER = "(\w*)"', html) if v})
+    if len(found) == 1: return found[0], None
+    return None, 'index.html names no engine (__ENGINE_VER)' if not found else f"index.html names {len(found)} engines ({', '.join(found)}): nobody can say which one players get"
+
+if args.page_engine:
+    import sys
+    ver, bad = page_engine(sys.stdin.read())
+    if bad: sys.exit(bad)
+    print(ver); sys.exit(0)
 
 
 def probe(base):
@@ -56,17 +72,24 @@ def probe(base):
 
     sp, mp, notes = [], [], []
     # Multiplayer: the gateway's public listing (what the chooser's Online card reads).
-    code, _, body = req('/worlds')
+    # A directory that lists the world is not a world that runs: `up` is what its own process answered.
+    down = lambda l: [str(w.get('id', '?')) for w in l['worlds'] if w.get('up') is not True] if l['worlds'] else ['none is listed']
+    end = time.monotonic() + args.wait
+    while True:
+        code, _, body = req('/worlds')
+        try:
+            listing = json.loads(body) if code == 200 else None
+        except ValueError:
+            listing = None
+        if not isinstance(listing, dict) or 'worlds' not in listing or not down(listing) or time.monotonic() >= end: break
+        time.sleep(3)
     sp_on = True
-    try:
-        listing = json.loads(body) if code == 200 else None
-    except ValueError:
-        listing = None
     if not isinstance(listing, dict) or 'worlds' not in listing:
         mp.append(f'/worlds answered {code or body.decode(errors="replace")[:80]}, not a directory')
     else:
         notes.append(f"worlds listed: {len(listing['worlds'])}" + (', maintenance on' if listing.get('maintenance') else ''))
         if listing.get('maintenance'): mp.append('maintenance mode is on')
+        if down(listing): mp.append(f"no world runs: {', '.join(down(listing))}")
         sp_on = listing.get('singlePlayer') is not False
         # OT3-278: up, but nothing simulates it -- joins are refused (retryably) until it recovers.
         for w in listing['worlds']:
@@ -87,10 +110,10 @@ def probe(base):
         code, h, _ = req('/gpu-back.html', method='HEAD')
         if code != 200 or h.get('cross-origin-opener-policy', '') not in ('', 'unsafe-none'):
             notes.append(f"/gpu-back.html answered {code} with cross-origin-opener-policy {h.get('cross-origin-opener-policy')!r}: Firefox stays frozen after a lost graphics card (finding 1773)")
-    m = re.search(r'var __ENGINE_VER = "([^"]*)"', idx)
-    d = '' if not m or m[1].startswith('_') else f'e/{m[1]}/'
-    if not m: sp.append('index.html names no engine (__ENGINE_VER)')
-    else: notes.append(f"engine {m[1]}")
+    ver, bad = page_engine(idx)
+    d = '' if bad or ver.startswith('_') else f'e/{ver}/'
+    if bad: sp.append(bad)
+    else: notes.append(f"engine {ver}")
     want = {'openmw.js': 'javascript', 'openmw.wasm': 'application/wasm', 'openmw.data': 'application/octet-stream'}
     for name, ct in want.items():
         code, h, _ = req('/' + d + name, method='HEAD', headers={'Accept-Encoding': 'br'})
@@ -111,7 +134,9 @@ def probe(base):
     if code != 200: sp.append(f'/index.html?nomw answered {code}')
     for path in ('/mwdata-manifest.json', '/mwdata/Morrowind.esm'):
         code, _, _ = req(path, method='HEAD')
+        if code == 0: time.sleep(min(5, args.wait)); code, _, _ = req(path, method='HEAD')   # one answer lost on the way is no reason to send a release back
         if code == 200: sp.append(f'{path} is served to an anonymous visitor (retail data must not be public)')
+        elif code == 0: sp.append(f'{path}: no answer, so nobody can say whether retail data is public')
     return sp, mp, notes
 
 

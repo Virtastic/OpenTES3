@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+     SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 -->
+<title>recorder test</title>
+<script>
+'use strict';
+let last = Promise.resolve(); // one after the other, or "end" overtakes what was said before it
+const say = (k, v) => { last = last.then(() => fetch('/say', { method: 'POST', body: JSON.stringify({ k, v }) })); };
+addEventListener('error', (e) => say('pageError', String(e.message)));
+var Module = { print: (s) => say('print', s), printErr: (s) => say('printErr', String(s).slice(0, 300)) };
+</script>
+<script src="record.js"></script>

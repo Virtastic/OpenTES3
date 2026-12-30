@@ -77,7 +77,7 @@ test('the generated copies (client Lua, page) match the tables: run `npx tsx too
   existsSync(luaPath) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
   assert.equal(readFileSync(luaPath, 'utf8') === luaTables(), true, `${LUA_OUT} is stale`);
   for (const p of PAGE_OUTS) {
-    if (!existsSync(ROOT + p)) continue;
+    if (!existsSync(ROOT + p.split('/')[0]!)) continue; // that whole tree is not here; a file gone from it is a failure
     assert.equal(readFileSync(ROOT + p, 'utf8') === pageScript(), true, `${p} is stale`);
   }
 });

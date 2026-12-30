@@ -93,6 +93,8 @@ namespace SceneUtil {
 
         virtual void setShadowFadeStart(float shadowFadeStart);
 
+        virtual void setWebSnugFit(bool snug);
+
         virtual void enableFrontFaceCulling();
 
         virtual void disableFrontFaceCulling();
@@ -287,6 +289,10 @@ namespace SceneUtil {
         /// own direction is, which goes on shading the scene. A zero vector: the light's own.
         void setCastDirection(const osg::Vec3d& direction) { mCastDirection = direction; }
 
+        /// OT3-3283: the level direction square to the light's path over the sky (unit length). The shadow map's side is
+        /// taken from it, so the map hardly turns while the light passes overhead. North for the sun.
+        void setBesideLight(const osg::Vec3d& beside) { mBesideLight = beside; }
+
         osg::ref_ptr<osg::StateSet> getOrCreateShadowsBinStateSet();
 
     protected:
@@ -312,6 +318,7 @@ namespace SceneUtil {
 
         osg::ref_ptr<PostSunShadow>             mPostSunShadow; // OT3-2420
         osg::Vec3d                              mCastDirection;
+        osg::Vec3d                              mBesideLight{ 0.0, 1.0, 0.0 };
 
         bool                                    _enableShadows;
         bool                                    _singleBuffered = false; // OT3-2413
@@ -340,6 +347,20 @@ namespace SceneUtil {
         // (units) and the last cascade crop half (base clip space), for window.__omwShadowStats.
         double                                  _webBaseHalf = 0.0;
         double                                  _webCropHalf = 0.0;
+
+        // OT3-3353, "web snug fit" (webshadowfit.hpp snugCrop): frustum.center on the view's texel grid, from the last
+        // computeShadowCameraSettings; the depth from which the next cascade needs its casters; and whether there is a next one.
+        bool                                    _webSnugFit = false;
+        double                                  _webGridAt[2] = { 0.0, 0.0 };
+        double                                  _webSnugFrom = 0.0;
+        bool                                    _webSnugLast = false;
+
+        // OT3-3673: how many times a view changed its shape (WebShadowFit::shapeChanged); every size kept before that is let go.
+        unsigned int                            _webShapes = 0;
+
+        // OT3-3500: where this cascade ends by the settings alone. When it ends farther out, nothing nearer was in view, and its
+        // map's size is not kept.
+        double                                  _webOwnEnd = 0.0;
 
         class DebugHUD final : public osg::Referenced
         {
@@ -380,6 +401,10 @@ namespace SceneUtil {
     // OT3-1105: tell window.__omwShadowStats whether the light casting is the night light
     // (RenderingManager::setNight, from WeatherManager's isNight). TEST builds only.
     void setWebShadowNight(bool night);
+
+    // OT3-2583: leave these kinds (node mask bits; 0 = none) out of the main view alone. The sun's maps still draw
+    // them, and keep the range they had. Only while the scene is drawn with shadows. TEST builds only.
+    void setWebMainViewHidden(unsigned int kinds);
 #endif
 
 }

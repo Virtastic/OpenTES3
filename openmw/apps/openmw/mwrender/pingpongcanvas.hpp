@@ -43,7 +43,15 @@ namespace MWRender
 
         void setPasses(Fx::DispatchArray&& passes);
 
-        void setMask(bool underwater, bool exterior);
+        void setMask(bool underwater, bool exterior, bool cloudShade);
+
+        /// OT3-3672: the last of the techniques to draw (`filtered`, as drawImplementation picks them) goes into a free
+        /// buffer of the world's size and that onto the canvas. `scaled`: the canvas has another size than the world.
+        /// The WebGPU recorder (osg_wgpu_bridge.cpp recordPostCanvas) asks here too.
+        bool smoothsFirst(const std::vector<size_t>& filtered, bool scaled) const
+        {
+            return scaled && !filtered.empty() && mPasses[filtered.back()].mAtWorldSize;
+        }
 
         void setTextureScene(osg::ref_ptr<osg::Texture> tex) { mTextureScene = tex; }
 
@@ -82,6 +90,7 @@ namespace MWRender
         mutable osg::ref_ptr<osg::FrameBufferObject> mMultiviewResolveFramebuffer;
         mutable osg::ref_ptr<osg::FrameBufferObject> mDestinationFBO;
         mutable std::array<osg::ref_ptr<osg::FrameBufferObject>, 3> mFbos;
+        mutable unsigned mMadeFbos = 0; // OT3-3639: bit i: mFbos[i] has its texture
         mutable std::shared_ptr<LuminanceCalculator> mLuminanceCalculator;
     };
 }

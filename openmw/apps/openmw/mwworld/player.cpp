@@ -1,8 +1,11 @@
 #include "player.hpp"
 
+#include <algorithm>
+
 #include <stdexcept>
 
 #include <components/debug/debuglog.hpp>
+#include <components/settings/values.hpp>
 
 #include <components/esm/defs.hpp>
 #include <components/esm3/actoridconverter.hpp>
@@ -421,7 +424,7 @@ namespace MWWorld
         {
             float werewolfFov = Fallback::Map::getFloat("General_Werewolf_FOV");
             if (werewolfFov != 0)
-                rendering->overrideFieldOfView(werewolfFov);
+                rendering->overrideFieldOfView(std::max(werewolfFov, Settings::camera().mFieldOfView.get())); // never narrower
             windowMgr->setWerewolfOverlay(true);
         }
         else

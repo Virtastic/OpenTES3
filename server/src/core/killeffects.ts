@@ -237,6 +237,13 @@ export class KillEffects {
     return fighters.length > 0 && !fighters.includes(p.id) && wanted?.includes(p.id) !== true && this.ctx.keepsForStory(kill.recordId.toLowerCase(), p, fighters, wanted !== undefined);
   }
 
+  /** Finding 2265: the humans whose own blow reached the dead (whom it only fought, or who aimed at it, is not enough). */
+  strikersOf(kill: KillInfo, now = Date.now()): number[] {
+    const hit = kill.refKey !== undefined ? this.fights.get(kill.refKey) : undefined;
+    const by = [kill.killerId, ...(kill.hitters ?? []), ...[...(hit ?? [])].flatMap(([id, at]) => (now - at <= KillEffects.ASSIST_MS ? [id] : []))];
+    return [...new Set(by.flatMap((id) => (id === undefined ? [] : [this.idNow(id)])).filter((id) => this.ctx.isHuman?.(id) ?? true))];
+  }
+
   /** Finding 2263: is no player known to have fought it? Asked before noteKill, which forgets the fight. */
   unfought(kill: KillInfo): boolean { return this.ctx.mode() !== 'off' && this.fightersOf(kill).length === 0; }
 

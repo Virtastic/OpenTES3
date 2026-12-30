@@ -3,8 +3,8 @@
 // OT3-1063 (finding 012): another player's spell bolt lands on a third player's screen as it does
 // on the caster's: a mirrored bolt (OT3-517) used to vanish on contact with nothing played. The
 // plan (mwmp/cosmetichit.hpp) is the visual half of vanilla's inflict for one Target effect: the
-// hit static and sound on an actor it struck, the area static where it touched (scale 1, or area
-// x 2 with the area sound), and nothing else. Compiled with the host c++; the wiring checks pin
+// hit static and sound on an actor it struck, the area static where it touched (area x 2 with the
+// area sound; without an area scale 1, and only where no actor was struck: OT3-3669), and nothing else. Compiled with the host c++; the wiring checks pin
 // that projectilemanager.cpp plays it on contact and still never inflicts a cosmetic bolt.
 
 import { tmpDir } from './tmpdirs';
@@ -33,10 +33,10 @@ static int checks = 0, failed = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failed; std::printf("FAIL line %d: %s\\n", __LINE__, #c); } } while (0)
 int main()
 {
-    // Fire Bite on a mudcrab: the burst on the crab, the orb at the contact at scale 1, no area sound.
+    // OT3-3669: a bolt with no area on a mudcrab: the burst on the crab and no orb, as on the caster's screen.
     auto a = MWMP::cosmeticHitPlan(2, 0, true);
-    CHECK(a.hitOnTarget && a.spawnArea && a.areaScale == 1.f && !a.areaSound);
-    // The same bolt into a wall: no actor, the orb still where it touched.
+    CHECK(a.hitOnTarget && !a.spawnArea && !a.areaSound);
+    // The same bolt into a wall, the ground or the water: no actor, the orb where it touched, at scale 1.
     auto b = MWMP::cosmeticHitPlan(2, 0, false);
     CHECK(!b.hitOnTarget && b.spawnArea && b.areaScale == 1.f && !b.areaSound);
     // A 10 ft fireball: the orb at 20, its sound; the burst on the actor struck too.
@@ -63,6 +63,28 @@ test('OT3-1063 finding 012: a mirrored bolt\'s contact shows vanilla\'s hit, are
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The plan is a copy of a rule that lives in explodeSpell: if that line changes, this says so.
+test('OT3-3669: the caster\'s own bolt has no orb on an actor without an area, and still is no "projectile" there', srcOpts, () => {
+  const spell = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwmechanics', 'spellcasting.cpp'), 'utf8');
+  srcMatch(spell, /effectInfo\.mData\.mArea <= 0 && !ignore\.isEmpty\(\) && ignore\.getClass\(\)\.isActor\(\)/);
+  // mFromProjectile (an arrow's enchantment) would drop the orb at a wall too; a bolt is cast without it.
+  srcMatch(readFileSync(PM, 'utf8'), /MWMechanics::CastSpell cast\(caster, target\);/);
+});
+
+// OT3-3669, second half: nothing to mend, so this holds the way it works. A copy needs no look for the water of its
+// own: the water is a body its physics meets, so it stops at the surface and plays the plan there with no actor.
+// Only a copy that starts UNDER the viewer's surface and flies level or upward is not stopped. No cast sends one
+// (launchMagicBolt refuses it) unless the viewer's water stands higher than the caster's, and then the caster's own
+// bolt flies on as well.
+test('OT3-3669: a mirrored bolt meets the surface of water like any other shot', srcOpts, () => {
+  const physics = join(ROOT, 'openmw', 'apps', 'openmw', 'mwphysics');
+  srcMatch(readFileSync(join(physics, 'projectile.cpp'), 'utf8'), /collisionMask = [^;]*CollisionType_Water/);
+  srcMatch(readFileSync(join(physics, 'movementsolver.cpp'), 'utf8'), /resultCallback\.m_collisionFilterMask = CollisionType_AnyPhysical;/);
+  srcMatch(readFileSync(join(physics, 'physicssystem.cpp'), 'utf8'),
+    /mWaterCollisionObject\.get\(\), CollisionType_Water, CollisionType_Actor \| CollisionType_Projectile\)/);
+  srcMatch(readFileSync(join(physics, 'collisiontype.hpp'), 'utf8'), /CollisionType_AnyPhysical = [^,]*CollisionType_Water/);
 });
 
 test('OT3-1063 finding 012: the contact plays the plan, and a cosmetic bolt is still never inflicted', srcOpts, () => {

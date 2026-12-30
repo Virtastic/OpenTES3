@@ -1,7 +1,5 @@
 # Round things that look like polygons (OT3-1123, OT3-2501)
 
-> **Copied from the branch `ot3-fan-b6-round` (`4d18e5eab`) by pass 347, so that the top 10 can be read in one place. In code there, off, never seen in the game.** Files and switches named below exist only on that branch, unless they are in this one as well. If the branch is merged, its version of this note wins.
-
 Measured 2026-12-22 over all 7,319 retail NIFs and every placed object of the three masters. Everything
 below is worked out on the player's device from their own meshes as they load; nothing is hosted.
 

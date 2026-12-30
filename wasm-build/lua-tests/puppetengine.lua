@@ -16,12 +16,13 @@ return function(t)
     return p.x, p.y, p.z, r.getYaw and r:getYaw() or 0, r.getPitch and r:getPitch() or 0,
       (okS and sw == true) or (okL and (lev or 0) > 0), okD and stance or nil, rawget(t, 'takeMagicHits') ~= nil
   end
-  function E.puppetControls(body, movement, side, yaw, jump, pitch, run, sneak)
+  function E.puppetControls(body, movement, side, yaw, jump, pitch, run, sneak, look, stride, strides)
     local c = body.controls
     c.movement, c.sideMovement, c.yawChange, c.jump = movement, side, yaw, jump
     if pitch ~= nil then c.pitchChange = pitch end
     if run ~= nil then c.run = run end
     if sneak ~= nil then c.sneak = sneak end
+    c.look, c.stride, c.strides = look, stride, strides -- (said with every order: none of the last one is left)
   end
   function E.puppetAtRest(body, x, y, z)
     local p = body.position

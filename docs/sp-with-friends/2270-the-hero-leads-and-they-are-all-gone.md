@@ -26,6 +26,8 @@ The six with `"story"` also stop with `"leader"`: B2_AhemmusaKill and B4_WarLove
 CO_13a is the one that did not finish after the parting with `"story"`, and did with `"leader"`: the other five Nords never came for the beginner. By reading, that is the model's doing (it lets Toralf come by his talk;
 in the game all six come by their own scripts, at stage 10, between 20 and 22 o'clock). It has not been played.
 
+Since then four of these six have been read to the end and mended behind the same switch ([2552](2552-they-only-had-to-take-the-arms.md)); the two murders stay as they are. The table above was not measured again.
+
 Code: `"leader"` on 2270's first commit, `"story"` on its last rule (8a6427979), both on the tip 720ed0a7a; 2206, 2212 and 2200 to 2204 came later and are not in the numbers.
 
 ## The mend, OFF by default: `[rules] partyTarget = "story"`
@@ -52,5 +54,18 @@ who has the next word of a quest of theirs, or could begin one with them in the 
 - **Whom a friend is walking behind** (Uryn Maren, `CO_6a` 40, beside a leader at `CO_6` 70 or later; s2065 on 65b8c54f): the leader's script puts him away, the simulator has no copy to send, and he stands still
   on the friend's screen. Not for good: each leg counts as walked ten minutes after its order. Once the leader has left the place that happens at most once more, then he walks. After a parting with both
   still there it is the same. With `"leader"` this stays so; the way out is to do this walk without the leader in the mine. `urynwalk2270.test.ts` (real server, stand-in simulator).
+- **... and whom everybody finds there from the start** (January, OT3-3369): when the leader's story puts such a person away, the friend's next walk order was refused before anybody had written down that a script waits: the script heard
+  nothing more, also after the two had parted, until the page was loaded anew. Now that walk waits in the line of [1400](1400-the-ninth-watcher.md). It goes out as soon as the friend sees their own world again (the leader leaves the place, or the party
+  parts). If that takes five minutes the script hears "arrived" and goes on, its next legs after ten seconds each, and the newest walk is still made when the two part, for up to an hour. A walk out of the cell is written down for the friend at once.
+  Nothing waits for somebody who is dead or gone in the friend's own story too.
+  A walk of which the script was told without a step is on no record any more, so if the server is stopped before the two part, the next login puts Rigmor right ([2464](2464-sent-on-by-his-own-script-he-stood-still.md)).
+  A following that only rested beside the leader is over with the walk; it would have begun again at the parting, against the walk.
+  If he was let go on the other side of a cell's edge, the walk is the one of the cell he stands in, and a walk out of it is written under his home, the hut, in the friend's own story. (Outdoors he carries no mark of whose
+  world he is in, so the order was not even refused there: it went to the simulator, which had nobody to send.) If nothing can be written, the walk is off the record once the script was told. Open: a friend who has gone on more than one cell from where the following came to rest. Only a played game shows whether his page's script runs then.
+  Whom it can hit, by the game's scripts: of the nine people whose own script sends them walking and asks for the arrival, only Rigmor Halfhand stands there from the start and is put away by a later line (Korst Wind-Eye's, `BM_Draugr` 30).
+  So: a friend at `BM_Trial` 105 beside a leader who is past the trial. Uryn, Aldam Berendus and the werewolf's hunter hide themselves, the others are put away by nobody.
+  Left as it is: a second switch in the same cell within a second reaches the simulator up to half a second late (finding 2031). If nobody's story had ever put this person away in that cell and the friend's order falls into that half second, he
+  still counts as there, and the order goes to the one everybody sees.
+  `urynwalk2270.test.ts` and `scriptorders.test.ts`, written, **not run**. Needs a server (peer image) rebuild; no engine rebake.
 - **Proof:** `lentroom2270.test.ts` (real server, made-up tables). Fifteen cases, green, with the neighbouring files (1802, 1180, 1470, 1605, 1956, 2097, 2201, 2271, 2450). The neighbours were also run once with `"story"` switched on, 65 cases green. Not played in a browser or against the real simulator.
 - **Ships with:** a server (peer image) rebuild; no new table, no engine rebake. OT3-3369.

@@ -17,7 +17,7 @@
 // RETAIL DATA + managed peer + TEST_HOOKS. Peer with finding 749's Lua. About 7 minutes. Unrun at commit time.
 // s1982plan.test.ts holds the room, the doors, the rat and the spell to the retail data.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, STEP, goneExpr, partyUp, peerLines, realTables, rowOf, standingExpr } from './_phase.mjs';
+import { BOOT, RETAIL, STEP, partyUp, peerLines, realTables, rowOf, standingExpr } from './_phase.mjs';
 import { toughen, waitInCell } from './_journey.mjs';
 
 export const managedPeer = true;
@@ -32,7 +32,7 @@ export const RAT = 'rat', SPELL = 'command beast', SPELL_S = 60;
 export const AT = { house: { x: -475, y: 122, z: 472 }, store: { x: 273, y: 35, z: 248 } };
 
 const snap = (c, p) => c.cmd(`snapto:${p.x},${p.y},${p.z + 8}`);
-const thereExpr = (rec) => `!(${goneExpr(rec)})`;
+const thereExpr = (rec) => `!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}]`;
 
 async function through(ctx, c, from, to) {
   await snap(c, from);

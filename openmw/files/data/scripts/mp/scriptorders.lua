@@ -136,8 +136,61 @@ function actors.holdWalk(data)
     return true
 end
 
+-- Finding 2521: THE COPY GOT ANOTHER NAME WHILE ITS ORDERS WAITED. An order that makes the copy is often a fact of the quest as well,
+-- and with it the character's world gets a new name: the server says so within a few ms, before the copy stands. What waits goes by it.
+local function renameHeld(data)
+    if type(data) ~= 'table' or type(data.phase) ~= 'string' or type(data.toPhase) ~= 'string' or data.phase == data.toPhase then return end
+    local id = nil
+    for _, h in ipairs(held) do
+        if h.data.vphase == data.phase then
+            id = id or (require('scripts.mp.variants').contentRef(data.ref) or {}).id
+            local ok, same = pcall(function() return h.data.ref.id == id end)
+            if id and ok and same then h.data.vphase = data.toPhase end
+        end
+    end
+end
+-- OT3-271: the server re-filed a copy under another cell or name (peer only).
+scriptorders.handlers.MP_VariantRehome = function(data)
+    if not mp.isSystem() then return end
+    require('scripts.mp.variants').rehome(data)
+    renameHeld(data)
+end
+
+-- Finding 2260: WHAT THE SCRIPTS MADE OF HIM IS FOR A NEW BODY. The server gives it, all in one go under one number, whenever a simulator takes the
+-- cell (`again`), also one that had let it go for a moment. A body that has stayed has it (a second -40 strength would be too much); and
+-- what an earlier giving still has waiting for the same copy is in this one, and so is what the same player's script said meanwhile (not a bar,
+-- a resistance or a line of talk: core/scriptmade.ts keeps none of those). A body that stays is told to the server: it had counted this as done.
+local giving = {}
+local function inGiving(o, data)
+    if not sameCopy(o, data) then return false end
+    if o.made ~= nil then return true end
+    if o.by ~= data.by or string.sub(tostring(o.script or '@'), 1, 1) == '@' then return false end
+    if o.kind == 'spell' or o.kind == 'werewolf' then return true end
+    local a = type(o.args) == 'table' and o.args or {}
+    local stat = string.lower(tostring(a.stat))
+    return o.kind == 'stat' and (a.op == 'mod' or a.op == 'set') and stat ~= 'health' and stat ~= 'magicka' and stat ~= 'fatigue'
+        and string.sub(stat, 1, 6) ~= 'resist'
+end
+local function madeAlready(data)
+    if data.made == nil then return false end
+    if giving.n ~= data.made then
+        giving = { n = data.made, stays = data.again == true and require('scripts.mp.variants').stands(data) }
+        if giving.stays then
+            mp.sendEvent('ActorMadeStays', { cellKey = data.cellKey, ref = data.ref, vphase = data.vphase, made = data.made })
+        else
+            local keep = {}
+            for _, h in ipairs(held) do
+                if not inGiving(h.data, data) then keep[#keep + 1] = h end
+            end
+            held = keep
+        end
+    end
+    return giving.stays
+end
+
 scriptorders.handlers.MP_ScriptOrder = function(data)
     if not mp.isSystem() then return end -- only a holder (the peer) carries orders out
+    if madeAlready(data) then mirror(tostring(data.kind) .. ':made') return end
     if holdOrder(data) then mirror(tostring(data.kind) .. ':held'); return end
     applyOrder(data)
 end
@@ -164,6 +217,10 @@ applyOrder = function(data)
 
     -- Finding 2062: a scripted walk says whether it is a sneaking one; whatever is ordered next ends it.
     if actors.setCreeping and (kind == 'ai' or kind == 'combat' and a.on == true) then actors.setCreeping(obj, kind == 'ai' and a.sneak == true) end
+    -- Finding 2680: so does a running one. A fight leaves it alone: ForceRun lasts until ClearForceRun, and who fights runs anyway.
+    if actors.setHurrying and kind == 'ai' then actors.setHurrying(obj, a.run == true) end
+    if actors.sentByScript and (kind == 'ai' or kind == 'combat' and a.on == true) then actors.sentByScript[obj.id] = true end -- finding 1796
+    if kind == 'ai' and actors.turned and actors.turned[obj.id] then actors.turned[obj.id] = nil end -- OT3-3569: its script sent it elsewhere, so no walk to go back to
     if kind == 'ai' then
         local pkg = a.package
         if pkg == 'travel' and type(a.x) == 'number' then
@@ -171,8 +228,12 @@ applyOrder = function(data)
         elseif pkg == 'wander' then
             toSelf(obj, { kind = 'wander', range = tonumber(a.range) or 0, duration = tonumber(a.duration) or 0 })
         elseif pkg == 'follow' or pkg == 'escort' then
-            local escort = pkg == 'escort' and type(a.x) == 'number'
-                and { x = a.x, y = a.y or 0, z = a.z or 0, duration = tonumber(a.duration) or 0 } or nil
+            local cell = type(a.destCellKey) == 'string' and a.destCellKey ~= '' and a.destCellKey or nil
+            local x, y, z = tonumber(a.x) or 0, tonumber(a.y) or 0, tonumber(a.z) or 0
+            local ends = pkg == 'follow' and (cell ~= nil or x ~= 0 or y ~= 0 or z ~= 0) -- finding 1064
+            local escort = (ends or pkg == 'escort' and type(a.x) == 'number')
+                and { x = x, y = y, z = z, duration = tonumber(a.duration) or 0,
+                    follow = ends or nil, cell = ends and cell or nil } or nil
             if isPlayer(a.target) then
                 -- The server already made this actor this player's follower (claimFollowByOrder):
                 -- the recruit's receiving half follows that player's avatar and carries it
@@ -182,11 +243,7 @@ applyOrder = function(data)
             else
                 local t = nearestByRecord(a.target, obj, avatar)
                 if not t then mirror('follow:no-target'); return end
-                pcall(function()
-                    obj:sendEvent('StartAIPackage', escort and { type = 'Escort', target = t,
-                        destPosition = require('openmw.util').vector3(escort.x, escort.y, escort.z), duration = escort.duration }
-                        or { type = 'Follow', target = t })
-                end)
+                pcall(function() obj:sendEvent('StartAIPackage', shared.walkPackage(t, escort)) end)
             end
         end
     elseif kind == 'combat' then
@@ -239,7 +296,7 @@ applyOrder = function(data)
     elseif kind == 'resurrect' then
         -- Finding 630: said on the revive edge, so the clients keep the script's variables.
         local okD, isDead = pcall(types.Actor.isDead, obj)
-        if okD and isDead and data.vphase == nil and actors.scriptRise then actors.scriptRise(obj) end
+        if okD and data.vphase == nil and actors.scriptRise and (isDead or (actors.riseUntold and actors.riseUntold(obj))) then actors.scriptRise(obj) end
         pcall(mp.resurrect, obj)
     elseif kind == 'werewolf' then
         -- OT3-1652 (finding 176): BecomeWerewolf / UndoWerewolf from a client-class script
@@ -263,6 +320,9 @@ applyOrder = function(data)
         local n = tonumber(a.count)
         if type(a.item) ~= 'string' or not n or n < 1 or n > 100 or not mp.armItem then mirror('arm:bad'); return end
         pcall(mp.armItem, obj, a.item, math.floor(n))
+    elseif kind == 'face' then -- finding 2681: Helseth's court turns to the duel
+        if type(a.x) ~= 'number' or type(a.y) ~= 'number' or not mp.faceTowards then mirror('face:bad'); return end
+        pcall(mp.faceTowards, obj, a.x, a.y)
     else
         mirror(tostring(kind) .. ':unknown')
         return

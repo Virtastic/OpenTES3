@@ -2,6 +2,7 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "pathfinding.hpp"
 
+#include <algorithm>
 #include <iterator>
 #include <limits>
 
@@ -19,6 +20,7 @@
 
 #include "../mwmp/navrooms.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/walledway.hpp"
 
 #include "../mwphysics/raycasting.hpp"
 
@@ -69,6 +71,25 @@ namespace
         // and the end points are the same.
 
         return { closestReachableIndex, closestReachableIndex == closestIndex };
+    }
+
+    // Finding 3856: the path grid's nearest point is behind a wall, and the way straight to the end is free (walledway.hpp).
+    bool leadsIntoWall(
+        const MWWorld::ConstPtr& actor, const osg::Vec3f& start, const osg::Vec3f& first, const osg::Vec3f& end)
+    {
+        using MWMP::WalledWay::Point;
+        const MWBase::World* const world = MWBase::Environment::get().getWorld();
+        const auto clear = [&](const Point& a, const Point& b, bool doors) {
+            const int mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap
+                | (doors ? MWPhysics::CollisionType_Door : 0);
+            // OT3-875: the ray stays in the actor's room (PhysicsSystem::castRay).
+            return !world->getRayCasting()
+                        ->castRay(osg::Vec3f(a.x, a.y, a.z), osg::Vec3f(b.x, b.y, b.z), { actor }, {}, mask)
+                        .mHit;
+        };
+        const osg::Vec3f half = world->getHalfExtents(actor);
+        return MWMP::WalledWay::straightOn({ start.x(), start.y(), start.z() }, { first.x(), first.y(), first.z() },
+            { end.x(), end.y(), end.z() }, std::max(half.x(), half.y()), clear);
     }
 
     float sqrDistance(const osg::Vec2f& lhs, const osg::Vec2f& rhs)
@@ -463,6 +484,11 @@ namespace MWMechanics
         {
             buildPathByPathgridImpl(actor, startPoint, endPoint, pathgridGraph, std::back_inserter(mPath));
             mLastSource = "pathgrid";
+            // Finding 3856: straight on, as where the room has no grid.
+            if (!mPath.empty() && status == DetourNavigator::Status::NavMeshNotFound && MWMP::isSimPeer()
+                && !MWMP::inNavmesh(true, mCell->getCell()->isExterior(), mCell)
+                && leadsIntoWall(actor, startPoint, mPath.front(), endPoint))
+                mPath.clear();
         }
 
         if (status == DetourNavigator::Status::NavMeshNotFound && mPath.empty())

@@ -63,5 +63,5 @@ test('2202: who stays where they are for longer than that is as far behind as be
   await stage(w, a, 'fg_x', 30);
   await settle();
   assert.equal(at(w, b), 10);
-  assert.equal(eventsOf(b.c, 'ChatMessage').filter((m) => m['code'] === 'srv.party.quest_behind').length, 1);
+  assert.equal(eventsOf(b.c, 'ChatMessage').filter((m) => String(m['code']).startsWith('srv.party.quest_behind')).length, 1);
 });

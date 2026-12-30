@@ -4,6 +4,7 @@
 #include <array>
 #include <functional>
 #include <unordered_map>
+#include <utility>
 
 namespace
 {
@@ -21,6 +22,7 @@ namespace
         std::array<std::size_t, sBits> mBitUsers{}; // keys mapped to each bit
         std::unordered_map<ESM::RefNum, std::vector<std::string>> mRefs;
         std::unordered_map<ESM::RefNum, MWMP::PhaseMask> mMasks;
+        std::size_t mMostKeys = 0; // since takeMostPhaseKeys was last asked
     };
 
     Registry& registry()
@@ -104,6 +106,7 @@ namespace MWMP
             return PhaseMask();
         r.mRefs.emplace(ref, std::move(sorted));
         r.mMasks.emplace(ref, mask);
+        r.mMostKeys = std::max(r.mMostKeys, r.mKeys.size());
         return mask;
     }
 
@@ -139,6 +142,12 @@ namespace MWMP
     std::size_t phasedRefCount()
     {
         return registry().mRefs.size();
+    }
+
+    std::size_t takeMostPhaseKeys()
+    {
+        Registry& r = registry();
+        return std::exchange(r.mMostKeys, r.mKeys.size());
     }
 
     void setVariantOf(ESM::RefNum variant, ESM::RefNum original, const std::vector<int>& players)
@@ -178,6 +187,16 @@ namespace MWMP
                 && std::find(entry.mPlayers.begin(), entry.mPlayers.end(), playerId) != entry.mPlayers.end())
                 return variant;
         return ESM::RefNum();
+    }
+
+    std::vector<ESM::RefNum> variantsOf(ESM::RefNum original)
+    {
+        std::vector<ESM::RefNum> out;
+        for (const auto& [variant, entry] : variantRegistry())
+            if (entry.mOriginal == original)
+                out.push_back(variant);
+        std::sort(out.begin(), out.end());
+        return out;
     }
 
     ESM::RefNum variantInPhaseOf(ESM::RefNum original, ESM::RefNum reader)

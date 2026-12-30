@@ -29,5 +29,13 @@
   - **What is left:** the server does not tell the page of a walk it takes up again. "Wait here" then changes nothing on the page, so nothing is
     reported, and she keeps following. Way round, read, not played: ask her to come along again, then to wait.
   - **No quest stops by it:** the scripts that ask `GetCurrentAiPackage` get the simulator's answer (OT3-356), and none asks for a companion who waits.
-  - **For January:** one message to the walker's page when the walk is taken up. It must carry the copy's tag, or the page's answer counts as
-    a forged claim.
+  - **Mend (January):** the page of the one whose walk it is is told, once per session, when it can see the NPC, and told when the walk is over
+    (`server/src/phase/walktold.ts`; `actors.lua` `noteWalk`). It puts the walk on its copy once the simulator drives that copy, and does not claim
+    it back. The same goes for the shared follower after a login, and for a walk that a script's order began (a bought slave, 709): their pages had no Follow
+    on the copy either. "Wait here" is then a change like any other.
+    From the review: the message is an event of its own (`ActorWalk`). As an `ActorAI` a page from before the mend, let in under `enforce = "warn"`, would have read
+    "follows nobody" and lost its companion.
+    Also from the review: what one session was told is taken off the copies when the next one begins, and told again if it goes on. A walk that ended on the server
+    while the line was dead would else have left its Follow there, and the next "come along" would have been no change.
+  - **Proof of the mend:** `server/test/walktold708.test.ts` and "finding 708" in `wasm-build/lua-tests/run.lua`; results on OT3-2255. **Not played since** (s2035 asks
+    for it). Needs an engine bake and a peer bake.

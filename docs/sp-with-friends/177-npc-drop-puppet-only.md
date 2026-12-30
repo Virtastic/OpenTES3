@@ -37,7 +37,8 @@
 | Enable / Disable / SetDelete, Lock / Unlock | forwarded (existing effects) |
 | Set/ModDisposition | per character (`disposition`, OT3-451) |
 | SetScale / ModScale | not forwarded; retail: spriggans (treesprigScript, ColonySpriggan1-4, Spriggan) resize on their revive. Visual on each client, which runs the same script itself; low, not fixed |
-| ForceSneak / ClearForceSneak / ForceRun | not forwarded; Fargoth (lookoutScript), barAssScript, tarenScript, ColonyUryn, Baslod (ColonyAssassin, ColonyWolfKill). Gait only (the peer's AI still walks the same path); low, not fixed |
+| ForceSneak / ClearForceSneak / ForceRun | not forwarded; Fargoth (lookoutScript), barAssScript, tarenScript, ColonyUryn, Baslod (ColonyAssassin, ColonyWolfKill). Gait only (the peer's AI still walks the same path); low, not fixed here. Mended since: ForceSneak in 2062, ForceRun in 2680 |
+| Face | left out of this table: not forwarded; KarrodMovement (Helseth's court). Mended in 2681 |
 | RaiseRank / LowerRank on an NPC | not forwarded; ajiraScript only, read by the same client's dialogue: per character is right. Irrelevant |
 | PlayGroup / LoopGroup on an NPC | not forwarded; mostly activators / end game; cosmetic per client. Irrelevant here |
 | SetLevel, RemoveSpellEffects, RemoveEffects, Set/ModMagicEffect, Equip on an NPC | not forwarded; no retail use on NPCs. Irrelevant |

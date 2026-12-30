@@ -39,7 +39,7 @@ const data = () => (cached ??= (async () => {
   const f = await import('../tools/dialogue-filter.mjs' as string) as { loadDialogue: (f: string[]) => any; answer: (db: unknown, q: object) => Ans };
   const t = scan(files);
   const tables = inWorldOrder(buildEffectTables(t.refEffects, t.quests)), content = ContentTable.defaults();
-  content.effectTables = tables as never; content.setStoryKills(t.storyKills); content.setStoryTalk(t.talk);
+  content.effectTables = tables as never; content.setStoryKills(t.storyKills); content.setStoryTalk(t.talk); content.setStoryMouths(t.mouths);
   content.setScriptClasses(t.scriptClasses);
   return { db, first, tables, content, storyKills: t.storyKills as Record<string, { quest: string; index: number }[]>, D: f.loadDialogue(files), answer: f.answer };
 })());

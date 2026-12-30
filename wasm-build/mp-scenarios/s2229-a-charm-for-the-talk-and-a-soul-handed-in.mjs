@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s2229: A CHARM LASTS AS LONG AS THE TALK IT WAS CAST FOR, AND A SOUL HANDED IN STAYS GONE (OT3-1063 findings 2420, 2421, 2423;
 // OT3-3343, OT3-3344, OT3-3386). One player in Arrille's Tradehouse, two parts that do not need each other:
-//   1. THE CHARM. 'charming touch' (Morrowind.esm: Charm 30, touch, 30 s, no dice) on Elone, a guest there. Her liking is read four times, all
-//      printed: before (D0), after the first cast (D1 = D0 + 30), after a second cast while the first still runs (D2 = D0 + 30; D0 + 60 is
-//      the fault of 2420), and in the talk, held open until 20 s past the spell's 30 (D0 + 30; D0 is the fault of 2421). After the goodbye D0 again.
+//   1. THE CHARM. The scroll 'sc_vaerminaspromise' (Morrowind.esm: Charm 0 to 48 by touch, 60 s) read at Elone, a guest there, again and again while
+//      the last one still runs. Each reading has its own strength: one that takes the place of the last makes her like A LESS than before sooner or
+//      later; piled up (the fault of 2420) it never does. Then a talk is held open until 20 s past the 60: her liking stays (fallen back: the fault of
+//      2421), and is as before after the goodbye. (Until 28 December this cast 'charming touch', which costs 225 magicka: it never went off.)
 //   2. THE SOULS. A owns one empty and two filled grand soul gems, the souls of two different creatures, and logs in. One soul is handed in
 //      (Player->RemoveSoulGem, the command itself; no quest is played). 40 s later, and after one more login, page and record must
 //      hold the OTHER soul and the empty gem, and not the soul that was handed in. Told apart by the soul, never by the count.
@@ -12,17 +13,16 @@
 // liking too high to show the difference, gems that were not there before the hand-in, a lost page: NOT JUDGED. Part 2 is played whatever part 1 did.
 // WITHOUT THE MENDS (8093645c): 2420 and 2421 FAIL. 2423 should FAIL (the simulator's body gives up the empty gem and reports the soul again), but which
 // gem goes depends on their order in the body: a PASS there is weaker proof than the FAIL would be.
-// THE HOOKS: learnspell:, setskill:, setmp*:, stance:, face:, press: (the cast itself is real), snapto:, sethp*:, gvar:, give:, itemstates:, mwscript:,
+// THE HOOKS: selectench:, stance:, face:, the mouse (the cast itself is real), snapto:, sethp*:, gvar:, give:, itemstates:, mwscript:,
 // the quest bot (talk, disp, bye); staff /restoreitem soul= for the filled gems while A is away (a soul a page names is never taken, s466).
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Elone can be touched from where moveNear() stands (Arrille cannot: s118, the counter); the talk opens within 28 s of the second cast.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Elone can be touched from where moveNear() stands (Arrille cannot: s118, the counter); the talk opens within 58 s of the last cast.
 // RETAIL DATA + managed peer + TEST_HOOKS, script classes on. About 10 minutes, a guess. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, SEYDA, STEP, acctName, ownerToken, peerLines, realTables, staffCommand } from './_phase.mjs';
-import { countUntil, give, pick, relogFresh, toughen } from './_journey.mjs';
+import { countOf, countUntil, give, pick, relogFresh, toughen } from './_journey.mjs';
 import { MARK, markAs, recordOf } from './_systems.mjs';
 import { dispositionOf, goodbye, moveNear, talkTo } from './_dialogue.mjs';
-import { probeOf } from './_realfight.mjs';
-import { castAt, prepareCast } from './_spell.mjs';
+import { focus, probeOf } from './_realfight.mjs';
 import { runLine } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 
@@ -32,7 +32,8 @@ export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 25 * 60_000;
 
-export const SPELL = 'charming touch', CHARM = 30, CHARM_S = 30; // Morrowind.esm SPEL: Charm (44), touch, 30 to 30, 30 s
+export const SCROLL = 'sc_vaerminaspromise', CHARM = 48, CHARM_S = 60; // Morrowind.esm BOOK and its ENCH: Charm (44), touch, 0 to 48, 60 s
+export const CASTS = 6, ENOUGH = 8; // readings in a round; so many without one fall in her liking are no chance any more (1 in 40,000 at best)
 export const NPC = 'elone', SHOP = "Seyda Neen, Arrille's Tradehouse";
 export const GEM = 'misc_soulgem_grand', HANDED = 'atronach_storm', KEPT = 'atronach_flame';
 export const LABEL = 'cg-a', MARKED = 2229;
@@ -71,8 +72,8 @@ export default async function run(ctx) {
 
 /** Everything the journey does to the game, apart from what it judges (s2229plan.test.ts plays the journey with a model of it). */
 function hands(ctx) {
-  let a = null;
-  const landed = () => peerLines(ctx).filter((l) => l.toLowerCase().includes(`combatspellhit on peer: spell=${SPELL}`) && new RegExp(`resolved=${NPC}\\b`, 'i').test(l)).length;
+  let a = null, ready = false;
+  const landed = () => peerLines(ctx).filter((l) => /combatspellhit on peer: spell=/i.test(l) && new RegExp(`resolved=${NPC}\\b`, 'i').test(l)).length;
   return {
     now: () => Date.now(),
     async start() {
@@ -82,18 +83,25 @@ function hands(ctx) {
       await markAs(a, MARKED);
       await toughen(ctx, a, 1);
     },
-    async ready() { await prepareCast(a, ctx, SPELL, 'illusion'); },
+    async ready() { await give(ctx, a, SCROLL, 3 * CASTS); },
     liking: () => dispositionOf(a, NPC),
     /** One real cast at Elone; false when the simulator never heard of it reaching her. */
     async cast() {
+      if (!ready) { await a.cmd('stance:none'); await ctx.sleep(1_500); await focus(a); ready = true; } // focus() clicks: never with a scroll in hand
+      await a.cmd(`selectench:${SCROLL}`);
       await a.cmd('stance:spell');
       await moveNear(ctx, a, NPC, { reach: 110 });
       const n0 = landed();
-      await castAt(a, ctx, await probeOf(a, NPC));
+      const at = await probeOf(a, NPC), had = await countOf(a, SCROLL);
+      await a.cmd(`face:${Math.round(at.x)},${Math.round(at.y)},${Math.round(at.z + 60)}`);
+      await ctx.sleep(400);
+      await a.mouseHold(300); // the player's own button: the press: hook holds the use key down each frame and read fifteen scrolls in half a second
       for (let i = 0; i < 6 && landed() === n0; i++) await ctx.sleep(500);
+      const read = had - await countOf(a, SCROLL);
+      if (read !== 1) ctx.log(`  (one press read ${read} scrolls, ${landed() - n0} reached ${NPC})`);
       return landed() > n0;
     },
-    async talk() { await a.cmd('stance:none'); await talkTo(ctx, a, NPC, { reach: 130 }); },
+    async talk() { ready = false; await a.cmd('stance:none'); await talkTo(ctx, a, NPC, { reach: 130 }); },
     talking: async () => String(await a.eval('window.omw.state.uiMode||""')) === 'Dialogue',
     bye: () => goodbye(a),
     /** One empty gem from the page, two filled ones from the server while A is away, and the login they come with. */
@@ -135,7 +143,7 @@ async function recordUntilOne(ctx) { // the empty gem is in the record before A 
 /** The run itself: `h` is hands() or the plan test's model. */
 export async function journey(ctx, h) {
   const v = verdicts(ctx, {
-    2420: `${SPELL} cast twice counts once`, 2421: 'a Charm holds through the talk it was cast for and ends with it',
+    2420: 'a Charm cast again takes the place of the one that runs', 2421: 'a Charm holds through the talk it was cast for and ends with it',
     2423: 'a soul that was handed in stays gone, and the other one stays',
   });
   await v.play(async () => {
@@ -150,23 +158,28 @@ const judged = (v, n) => v.lines().some((l) => new RegExp(`^VERDICT ${n} (PASS|F
 
 async function charm(ctx, v, h) {
   await h.ready();
+  let after = 0; // readings that followed one still running, none of which made her like A less
   for (let round = 1; round <= 3 && !(judged(v, 2420) && judged(v, 2421)); round++) {
     if (round > 1) await ctx.sleep((CHARM_S + 8) * 1000); // nothing of the last round runs any more
-    const d0 = await h.liking();
-    if (!await h.cast()) { ctx.log(`  round ${round}: the first cast never reached ${NPC}`); continue; }
-    const at1 = h.now(), d1 = await h.liking();
-    ctx.log(`  round ${round}: ${NPC}'s liking ${d0} before, ${d1} after the first cast`);
-    if (d1 < d0 + Math.min(CHARM, 100 - d0) - NEAR) { ctx.log(`  round ${round}: the Charm did not count on the page at all (${d0} -> ${d1}): not what these findings are about, look at it`); continue; }
-    const twice = await h.cast(), at2 = h.now(), d2 = await h.liking();
-    ctx.log(`  round ${round}: ${d2} after the second cast, ${Math.round((at2 - at1) / 1000)} s after the first${twice ? '' : ' (it never reached her)'}`);
-    if (!judged(v, 2420) && twice && at2 - at1 < (CHARM_S - 5) * 1000) {
-      const once = Math.min(100, d0 + CHARM), both = Math.min(100, d0 + 2 * CHARM);
-      if (both - once <= 2 * NEAR) v.skip(2420, `${NPC} likes A too well (${d0}) to tell ${once} from ${both}`);
-      else if (Math.abs(d2 - once) <= NEAR) v.ok(2420, `${d0} -> ${d1} -> ${d2}; piled up it would be ${both}`);
-      else if (d2 > once + NEAR) v.fail(2420, `the second cast was added to the first: ${d0} -> ${d1} -> ${d2}, not ${once}`);
+    const d0 = await h.liking(), read = [d0];
+    let from = null, last = d0;
+    for (let i = 0; i < CASTS && !(judged(v, 2420) && last > d0 + 4 * NEAR); i++) {
+      if (!await h.cast()) { ctx.log(`  round ${round}: reading ${i + 1} never reached ${NPC}`); continue; }
+      const running = from !== null && h.now() - from < (CHARM_S - 5) * 1000;
+      from = h.now();
+      const d = await h.liking();
+      read.push(d);
+      if (running) {
+        after++;
+        if (d < last) { if (!judged(v, 2420)) v.ok(2420, `a weaker reading took the place of a stronger one: ${read.join(' -> ')}`); }
+        else if (after >= ENOUGH && !judged(v, 2420)) v.fail(2420, `${after} readings on top of one that ran, and she never liked A less: they pile up (${read.join(' -> ')})`);
+      }
+      last = d;
     }
-    if (judged(v, 2421)) continue;
-    const from = twice ? at2 : at1, with0 = d2;
+    ctx.log(`  round ${round}: ${NPC}'s liking ${read.join(' -> ')}`);
+    if (from === null || judged(v, 2421)) continue;
+    if (last <= d0 + 2 * NEAR) { ctx.log(`  round ${round}: the last reading was too weak to see it end`); continue; }
+    const with0 = last;
     await h.talk();
     const opened = (h.now() - from) / 1000;
     if (opened > TALK_BY_S) { ctx.log(`  round ${round}: the talk opened ${Math.round(opened)} s after the cast, too late for a spell of ${CHARM_S} s`); await h.bye(); continue; }

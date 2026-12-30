@@ -28,6 +28,14 @@ export interface BanEntry {
   until?: string; // ISO; absent = permanent
 }
 
+/** Finding 2830: what the banned player reads: the reason and, for a timed ban, its end (connection.ts banDetail adds where to appeal). */
+export function banWords(e: { reason: string; until?: string | number }): string {
+  const why = e.reason.trim().replace(/[.\s]+$/, '');
+  if (e.until === undefined) return why;
+  const end = new Date(e.until).toISOString();
+  return `${why}. The ban ends on ${end.slice(0, 10)} at ${end.slice(11, 16)} UTC`;
+}
+
 interface BansDoc {
   accounts: Record<string, BanEntry>; // key = account nameLower
   ips: Record<string, BanEntry>;

@@ -112,18 +112,37 @@ end
 -- landFor: that attacker's blows land natively for FORK_LAND_S instead of asking again.
 local heldBlows, landFor = {}, {}
 local HELD_BLOW_S, HELD_BLOW_MAX, FORK_LAND_S = 10, 4, 60
+-- A blow of its own to replay later (`replay`: it was rolled and told to whoever swung already).
+local function blowCopy(attack)
+    local copy = {}
+    for k, v in pairs(attack) do copy[k] = v end
+    if type(attack.damage) == 'table' then
+        copy.damage = {}
+        for k, v in pairs(attack.damage) do copy.damage[k] = v end
+    end
+    copy.replay = true
+    return copy
+end
+-- Finding 2786: WHAT A BLOW TAKES AFTER ARMOUR AND DIFFICULTY, as omw/combat/local.lua reckons it when it lands. The
+-- first blow on somebody peaceful is withheld before that, and their copy stood up with the bare damage taken off.
+local function healthTaken(attack)
+    local h = type(attack.damage) == 'table' and attack.damage.health or nil
+    if attack.successful ~= true or type(h) ~= 'number' or h <= 0 then return h end
+    local as = { attacker = attack.attacker, damage = { health = h } }
+    pcall(function()
+        if not attack.ignoreArmor and I.Combat.adjustDamageForArmor then
+            as.damage.health = math.max(I.Combat.adjustDamageForArmor(h), 1)
+        end
+        if not attack.ignoreDifficulty and I.Combat.adjustDamageForDifficulty then
+            I.Combat.adjustDamageForDifficulty(as)
+        end
+    end)
+    return as.damage.health
+end
 local function holdBlow(aid, attack, now)
     local list = {}
     for _, h in ipairs(heldBlows[aid] or {}) do if now - h.at <= HELD_BLOW_S then list[#list + 1] = h end end
-    if #list < HELD_BLOW_MAX then
-        local copy = {}
-        for k, v in pairs(attack) do copy[k] = v end
-        if type(attack.damage) == 'table' then
-            copy.damage = {}
-            for k, v in pairs(attack.damage) do copy.damage[k] = v end
-        end
-        list[#list + 1] = { at = now, attack = copy }
-    end
+    if #list < HELD_BLOW_MAX then list[#list + 1] = { at = now, attack = blowCopy(attack) } end
     heldBlows[aid] = list
 end
 local function followsActor(actor)
@@ -180,7 +199,7 @@ end
 -- escort momentarily fighting is reported once it resumes -- one poll later, at most.
 local function followedPlayer()
     local t = playerAmong('Follow')
-    if t then return t, nil end
+    if t then return t, require('scripts.mp.shared').followEndFor(function(cb) I.AI.forEachPackage(cb) end, t.id) end -- finding 1064
     t = playerAmong('Escort')
     if not t then return nil, nil end
     -- OT3-1613 (finding 142): the Escort package anywhere in the stack, not the ACTIVE one. A fight
@@ -261,7 +280,9 @@ local function reissueStalledFollow()
         print(string.format('[mp] follow re-issue on peer: %s -> %s at %.0f u (package never activated)',
             tostring(self.object.recordId), tostring(target.recordId), dist))
     end
-    pcall(function() I.AI.startPackage({ type = 'Follow', target = target }) end)
+    local shared = require('scripts.mp.shared')
+    local dest = shared.followEndFor(function(cb) I.AI.forEachPackage(cb) end, target.id) -- finding 1064: where it was going
+    pcall(function() I.AI.startPackage(shared.walkPackage(target, dest)) end)
 end
 
 -- #77: the holder parks an NPC someone is talking to. A distance-0 Wander stacked WITHOUT
@@ -353,7 +374,14 @@ return guard.script({
                 end
             end
         end,
-        onUpdate = function()
+        -- OT3-3485: `_onDue` (scriptscontainer.hpp) is onUpdate, but the engine is told when to come again. On a player's page
+        -- all there is to do is the poll of once a second, for every NPC in sight; the peer watches casts in every frame.
+        _onDue = (function(tick)
+            return function()
+                tick()
+                if not isPeer then return nextPoll - core.getRealTime() end
+            end
+        end)(function()
             -- A CAST IS SEEN (s172). The holder's pose stream marks an attacking actor with the
             -- use bit, but a spell cast is only visible in the animation, and openmw.animation
             -- does not load in the global script that builds the stream -- so every NPC spell
@@ -392,7 +420,7 @@ return guard.script({
                     -- below: a withheld or spared blow was still rolled.
                     -- (An avatar's body is a record this engine minted, 'Generated:...': the
                     -- filter keeps every NPC-on-NPC blow from costing a global event.)
-                    if attack.attacker and okn and tostring(who):lower():sub(1, 10) == 'generated:'
+                    if attack.attacker and not attack.replay and okn and tostring(who):lower():sub(1, 10) == 'generated:'
                         and (attack.sourceType == 'melee' or attack.sourceType == 'ranged') then
                         local okW, arm = pcall(function() return attack.weapon and attack.weapon.recordId end)
                         local okC, crit = pcall(function() return require('openmw.mp').takeCriticalBlow(attack.attacker, self.object) end) -- finding 2061
@@ -460,7 +488,9 @@ return guard.script({
                             holdBlow(hand, attack, nowR) -- OT3-808: replayed if the fork is refused
                             core.sendGlobalEvent('mpForkHit', { actor = self.object, attacker = attack.attacker, player = owner,
                                 fought = owner and 'creature' or foughtAlready(attack.attacker) and 'self' or nil, -- findings 1615, 1616: no assault
-                                damage = d.health, successful = attack.successful == true, leaders = npcLeaders(avatars) })
+                                attack = blowCopy(attack), -- OT3-3227
+                                damage = healthTaken(attack), successful = attack.successful == true, leaders = npcLeaders(avatars), -- finding 2786
+                                at = attack.hitPos and { x = attack.hitPos.x, y = attack.hitPos.y, z = attack.hitPos.z } or nil }) -- finding 2905
                             return false
                         end
                     end
@@ -611,7 +641,9 @@ return guard.script({
             -- Compared by ID, not by object: two reads of the same actor are different Lua
             -- values, so comparing the objects would report a change every single tick.
             -- The kind is part of the key: Follow -> Escort of the same player is a change.
-            local id = target and ((escort and 'escort:' or 'follow:') .. tostring(target.id)) or nil
+            -- And where a Follow ends (finding 1064): the next line may send them somewhere else, or nowhere.
+            local id = target and ((escort and escort.follow ~= true and 'escort:' or 'follow:') .. tostring(target.id)
+                .. (escort and escort.follow and string.format('@%.0f,%.0f,%.0f,%s', escort.x, escort.y, escort.z, escort.cell or '') or '')) or nil
             if id == reportedId then return end
             reportedId = id
             -- Scenario mirror (s114): the last follow fact this actor reported.
@@ -627,7 +659,7 @@ return guard.script({
             -- The GLOBAL script decides whether we are the cell's authority and whether this
             -- is worth putting on the wire. This script only knows a fact about itself.
             core.sendGlobalEvent('mpActorFollow', { actor = self.object, target = target, escort = escort })
-        end,
+        end),
     },
     eventHandlers = {
         -- OT3-553: the peer forked `victim` for a player's attack (combat.askSiders). Do we side
@@ -698,11 +730,13 @@ return guard.script({
         -- every NPC and creature already, so the write lands here.
         mpSetStats = function(dyn)
             if type(dyn) ~= 'table' then return end
+            local bars, fx = dyn, nil
+            if dyn.fx then bars, fx = require('scripts.mp.shared').putBack(types.Actor, self.object, dyn) end -- finding 2764
             pcall(function()
                 local d = types.Actor.stats.dynamic
                 local map = { hp = 'health', mp = 'magicka', ft = 'fatigue' }
                 for k, statName in pairs(map) do
-                    local v = dyn[k]
+                    local v = bars[k]
                     if v then
                         local stat = d[statName](self)
                         if v.b then stat.base = v.b end
@@ -710,6 +744,10 @@ return guard.script({
                     end
                 end
             end)
+            for _, f in ipairs(fx or {}) do -- the bars are written before the next step of the actor, these act in it
+                pcall(function() types.Actor.activeSpells(self):add({ id = f.id, effects = f.effects, magnitudes = f.magnitudes,
+                    elapsed = f.elapsed, quiet = true }) end)
+            end
             -- Fight/Flee/Alarm from ActorDisposition (actors.lua): Self-gated like the bars.
             for k, v in pairs(type(dyn.ai) == 'table' and dyn.ai or {}) do
                 pcall(function() types.Actor.stats.ai[k](self).base = v end)
@@ -732,6 +770,12 @@ return guard.script({
                 local keeps = require('scripts.mp.shared').stopCombatKeeps
                 pcall(function()
                     I.AI.filterPackages(function(p) return keeps(p, t, npcs, leaderIsPlayer) end)
+                end)
+                -- Finding 3845: whom it remembers striking goes too, or, while it fights anybody else,
+                -- the engine's next look round (Actors::engageCombat) begins this fight again.
+                pcall(function()
+                    local mpapi = require('openmw.mp')
+                    if mpapi.forgetStruck then mpapi.forgetStruck(self.object, t, npcs) end
                 end)
             elseif data.kind == 'fightagain' then -- finding 536: said again for a newcomer
                 pcall(function()

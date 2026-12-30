@@ -92,13 +92,20 @@ async function walksOn(ctx, c, why) {
 
 /** Leaves for Balmora from over 800 u off the guide: within 800 u the jump would carry him along. */
 async function goFar(ctx, c, side) {
-  const q = await waitNpc(ctx, c, 30_000, 'before leaving');
-  // Two hops of 600 u, the way he does not go (away from DEST), 100 u apart for the two players.
-  const l = flat(q, DEST) || 1, ux = (q.x - DEST.x) / l, uy = (q.y - DEST.y) / l;
-  for (const k of [600, 1_200]) {
-    await snap(c, q.x + ux * k - uy * side, q.y + uy * k + ux * side, q.z + 300);
+  // Hops of 450 u, the way he does not go (away from DEST), 100 u apart for the two players, measured after each one: a hop the
+  // peer takes for travel (over 800 u with the drop) brings him along, and r-s1708 left from 670 u and took him to Balmora.
+  let off = 0;
+  for (let hop = 0; hop < 8 && off < 1_000; hop++) {
+    const q = await waitNpc(ctx, c, 30_000, 'before leaving'), me = (await poseOf(c)) ?? q;
+    const l = flat(q, DEST) || 1, ux = (q.x - DEST.x) / l, uy = (q.y - DEST.y) / l;
+    const along = Math.max(0, (me.x - q.x) * ux + (me.y - q.y) * uy) + 450;
+    await snap(c, q.x + ux * along - uy * side, q.y + uy * along + ux * side, me.z + 200);
     await ctx.sleep(4_000);
+    const there = await waitNpc(ctx, c, 30_000, 'before leaving'), pose = await poseOf(c);
+    off = pose ? flat(there, pose) : 0;
   }
+  ctx.log(`${c.name} leaves from ${Math.round(off)} u off "${REC}"`);
+  assert.ok(off > 850, `SCENARIO: ${c.name} is only ${Math.round(off)} u off "${REC}": the jump would carry him along`);
   await c.cmd(`mwscript:${REC}:Player->PositionCell ${FAR.x + side} ${FAR.y} ${FAR.z} 0 ${JSON.stringify(FAR.cell)}`);
   await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(FAR.cell.toLowerCase())}`, 60_000, `${c.name} went to "${FAR.cell}"`);
 }

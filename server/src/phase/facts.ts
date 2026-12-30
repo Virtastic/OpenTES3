@@ -270,6 +270,9 @@ export interface PhaseIndexDeps {
    *  MovedIndex), and the cells they stand in. Unset = none. */
   arrivals?: (charId: string, cellKey: string) => readonly ArrivalRow[] | undefined;
   arrivalCells?: (charId: string) => Iterable<string>;
+  /** Finding 2401: the other cells `visible` can say yes for from `cellKey` (movement.ts cellsAround). With it and a budget a recount
+   *  looks only where somebody stands and where a phase is held, not into every cell a quest ever changed. Unset = every cell. */
+  around?: (cellKey: string) => readonly string[];
 }
 
 /** One derived (character, cell): the viewer key (all facts), the peer key (overlay only, see
@@ -290,8 +293,26 @@ export class PhaseIndex {
   private known = new Map<string, Map<string, PhaseOverlay>>();
   /** How many derivations ran (tests: no work without a fact change). */
   recomputes = 0;
-  /** Facts held by the online character with the most, as of the last reconcile (metrics). */
-  maxFactsPerCharacter = 0;
+  /** Facts held by the online character with the most (metrics, counted when asked). */
+  get maxFactsPerCharacter(): number {
+    let max = 0;
+    for (const m of this.deps.members()) {
+      if (m.system === true) continue;
+      const all = this.deps.facts(m.charId);
+      if (all === undefined) continue;
+      let c = this.counted.get(m.charId);
+      if (c?.of !== all) {
+        c = { of: all, n: 0 };
+        for (const cellKey of Object.keys(all)) c.n += Object.keys(all[cellKey] ?? {}).length;
+        this.counted.set(m.charId, c);
+      }
+      max = Math.max(max, c.n);
+    }
+    return max;
+  }
+  /** The cells with an admitted key when everybody was last counted (finding 2401). */
+  private lookedInto = new Set<string>();
+  private counted = new Map<string, { of: Record<string, CellFacts>; n: number }>();
 
   constructor(private deps: PhaseIndexDeps, readonly budget?: PhaseBudget) {}
 
@@ -358,16 +379,14 @@ export class PhaseIndex {
     this.demand = new Map();
     this.contrib = new Map();
     this.known = new Map();
+    this.lookedInto = new Set(this.budget?.admittedCells());
     const online = new Set<string>();
-    let maxFacts = 0;
     for (const m of this.deps.members()) {
       if (m.system === true) continue;
       online.add(m.charId);
-      const c = this.contributionOf(m);
-      this.add(m.id, c);
-      maxFacts = Math.max(maxFacts, c.facts);
+      this.add(m.id, this.contributionOf(m));
     }
-    this.maxFactsPerCharacter = maxFacts;
+    for (const charId of [...this.counted.keys()]) if (!online.has(charId)) this.counted.delete(charId);
     for (const charId of [...this.cache.keys()]) if (!online.has(charId)) this.forget(charId);
     return this.budget ? this.budget.reconcile(this.demand) : new Set();
   }
@@ -376,9 +395,10 @@ export class PhaseIndex {
    *  near count and the world it sees in each cell read its position; nobody else's demand
    *  reads it), then the budget runs over the kept totals. Equal to reconcile() as long as no
    *  other member's facts or world changed since the last one -- a fact write, a party shift, a
-   *  restore and the 2 s peer pass all run the full reconcile. Offline characters' entries and
-   *  maxFactsPerCharacter wait for that full one. */
+   *  restore and the 2 s peer pass all run the full reconcile. Offline characters' entries wait
+   *  for that full one. Finding 2401: a cell the budget took in since the last full count was not looked into for those far off, so then all are counted. */
   reconcileFor(m: PhaseMember): Set<string> {
+    if (this.deps.around && this.budget) for (const c of this.budget.admittedCells()) if (!this.lookedInto.has(c)) return this.reconcile();
     this.sub(m.id);
     if (m.system !== true) this.add(m.id, this.contributionOf(m));
     return this.budget ? this.budget.reconcile(this.demand) : new Set();
@@ -388,24 +408,32 @@ export class PhaseIndex {
   private demand = new Map<string, Map<string, Demand>>();
   private contrib = new Map<number, { cellKey: string; key: string; near: boolean }[]>();
 
-  /** What one member demands: every (cell, peer key) it holds, near when it can see the cell. */
-  private contributionOf(m: PhaseMember): { facts: number; rows: { cellKey: string; key: string; overlay: PhaseOverlay; near: boolean }[] } {
+  /** What one member demands: every (cell, peer key) it holds, near when it can see the cell.
+   *  Finding 2401: the budget asks for two things only: who is near, and whether a key it HOLDS has anybody online. So with
+   *  `around` the cells looked into are those in sight and those with an admitted key; a long game has changed 1,050. */
+  private contributionOf(m: PhaseMember): { rows: { cellKey: string; key: string; overlay: PhaseOverlay; near: boolean }[] } {
     const all = this.deps.facts(m.charId);
     // OT3-273: in the cells they see through someone else (a party anchor), they demand that
     // character's key: counted below under the anchor's facts, never their own.
     const eff = m.cellKey !== undefined ? this.deps.worldOf?.(m, m.cellKey) : undefined;
     const borrowed = eff !== undefined && eff !== m.charId ? this.deps.facts(eff) : undefined;
-    let n = 0;
     const demands: [string, string][] = [];
-    const own = new Set(Object.keys(all ?? {}));
-    for (const cellKey of Object.keys(all ?? {})) n += Object.keys(all![cellKey] ?? {}).length;
-    for (const c of this.deps.arrivalCells?.(m.charId) ?? []) own.add(c); // OT3-271
+    const asked = this.deps.around && this.budget ? new Set(this.budget.admittedCells()) : undefined;
+    if (asked && m.cellKey !== undefined) { asked.add(m.cellKey); for (const c of this.deps.around!(m.cellKey)) asked.add(c); }
+    const cellsOf = (charId: string, facts: Record<string, CellFacts> | undefined): Set<string> => {
+      const arrived = this.deps.arrivalCells?.(charId) ?? []; // OT3-271
+      if (!asked) return new Set([...Object.keys(facts ?? {}), ...arrived]);
+      const out = new Set<string>();
+      for (const c of arrived) if (asked.has(c)) out.add(c);
+      if (facts) for (const c of asked) if (facts[c] !== undefined) out.add(c);
+      return out;
+    };
+    const own = cellsOf(m.charId, all);
     for (const cellKey of own) {
       if (this.deps.worldOf && (this.deps.worldOf(m, cellKey) ?? m.charId) !== m.charId) continue;
       demands.push([m.charId, cellKey]);
     }
-    const theirs = new Set(Object.keys(borrowed ?? {}));
-    if (eff !== undefined && eff !== m.charId) for (const c of this.deps.arrivalCells?.(eff) ?? []) theirs.add(c);
+    const theirs = eff !== undefined && eff !== m.charId ? cellsOf(eff, borrowed) : new Set<string>();
     for (const cellKey of theirs) if (this.deps.worldOf!(m, cellKey) === eff) demands.push([eff!, cellKey]);
     const rows: { cellKey: string; key: string; overlay: PhaseOverlay; near: boolean }[] = [];
     for (const [charId, cellKey] of demands) {
@@ -413,7 +441,7 @@ export class PhaseIndex {
       if (e.key === undefined) continue;
       rows.push({ cellKey, key: e.key, overlay: e.overlay, near: this.deps.visible(m.cellKey, cellKey) });
     }
-    return { facts: n, rows };
+    return { rows };
   }
 
   private add(id: number, c: { rows: { cellKey: string; key: string; overlay: PhaseOverlay; near: boolean }[] }): void {
@@ -456,6 +484,7 @@ export class PhaseIndex {
     const ok = write();
     if (!ok) return { ok, before, after: before };
     this.cache.get(charId)?.delete(cellKey);
+    this.counted.delete(charId);
     return { ok, before, after: this.wantedKeyOf(charId, cellKey) };
   }
 
@@ -495,6 +524,7 @@ export class PhaseIndex {
 //               (inventory.ts withInvDelta). No row (nobody ever opened that NPC / chest): the
 //               delta itself, in `invDeltas[ref]` = {recordId: signed count}, which the client
 //               lays over its own content-file copy once per session (objects.lua).
+//               With a row, `gifts[ref]` names what of it was given (finding 2293).
 // ---------------------------------------------------------------------------------------
 
 export type Pose = { x: number; y: number; z: number; rotZ: number };
@@ -503,8 +533,13 @@ export type Pose = { x: number; y: number; z: number; rotZ: number };
 function layDelta(body: Record<string, unknown>, r: string, items: Record<string, number>): void {
   const conts = body['containers'] as Record<string, { items: Item[]; stateSeq: number }> | undefined;
   const row = conts?.[r];
-  if (row) conts![r] = { ...row, items: withInvDelta(row.items, items) };
-  else ((body['invDeltas'] ??= {}) as Record<string, Record<string, number>>)[r] = { ...items };
+  if (row) {
+    conts![r] = { ...row, items: withInvDelta(row.items, items) };
+    // Finding 2293: which of it a quest gave them (`gifts[ref]`, record ids). The list alone does not say so, and the page dresses them in it.
+    const given = Object.keys(items).filter((id) => items[id]! > 0);
+    const all = (body['gifts'] ?? {}) as Record<string, string[]>;
+    if (given.length) body['gifts'] = { ...all, [r]: [...new Set([...(all[r] ?? []), ...given])] };
+  } else ((body['invDeltas'] ??= {}) as Record<string, Record<string, number>>)[r] = { ...items };
 }
 type Body = Record<string, unknown>;
 
@@ -655,6 +690,9 @@ export function factDelta(cellKey: string, base: RefBase, before: Fact | undefin
   if (a.on !== b.on) {
     const on = b.on ?? !a.on;
     events.push(revive && on ? { name: 'ObjectEnabled', enabled: true, revive: true } : { name: 'ObjectEnabled', enabled: on });
+  } else if (before?.t === 'dead' && b.on === false) {
+    // Finding 3859: dead in the one world, hidden in the other. Both read as "not shown", but whoever killed them may have the body lying there.
+    events.push({ name: 'ObjectEnabled', enabled: false });
   } else if (before?.t === 'forked' && after?.t !== 'forked' && !base.dead && b.on !== false) { // finding 760: what lay under the fight stays
     // OT3-816 (s728 on 991aa2e6): a fork dropped (its end, or the stale sweep clearing a `forked`
     // a relog carried past the fork's end). The viewer's body puppeted a copy that is gone, and a

@@ -127,3 +127,5 @@ In the model (the worker's own code, the real places of the files, 25 Mbit/s, 24
 `server/test/door2074.test.ts` (15): the times above on a house of the same shape, the rule, the store afterwards, the memory limit, refused requests, and the whole reader with a real worker
 thread and a server, every byte compared. With the reader of before, or with one of the parts of the rule taken out, they fail. A sixteenth holds the 48 MB and their place inside the page's own limit. The other tests of the reader pass.
 **Not run in a browser and not in a running game.** Page only: no engine build needed.
+
+**25 December (OT3-2405, finding 1214):** the middle tier may hold 36 MB of exact bytes, counted inside its 96 pieces like the high tier's 48; the low one stays at 24.

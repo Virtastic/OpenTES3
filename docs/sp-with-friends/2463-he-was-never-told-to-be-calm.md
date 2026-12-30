@@ -12,7 +12,7 @@
 - **Fix (OT3-3447):** an absolute SetFight of such a script on an actor not marked yet is kept and sent at the mark, the last value only, so a script that says it every
   frame sends one order. SetHello, SetFlee, SetAlarm and ModFight stay as they were. So do the three clan vampire scripts: their Fight 90 to whoever is not of the
   clan would send eight of Ashmelech's ten vampires at the visitor together (from the review); the simulator judges the clan itself.
-- **Left open:** until the mark, some seconds, he still has his record's Fight. StartCombat has the same hole, by reading; no run has shown harm from it.
+- **Left open:** until the mark, some seconds, he still has his record's Fight. StartCombat had the same hole: finding 2520.
 - **Related:** 2462 (orders that come before the sender's cell is known), 1444 (whose calm it is).
 - **Seen without the fix** (s1885, 24 December, 09:45 UTC, 65b8c54f with the server parts of 1444 and 2462 laid over it): B walked in from the door on foot at 09:44:38; no order
   of krishScript reached the server on that visit; Krish went for B at 09:45:29 and landed six blows by 09:45:44. In the same run his calm did reach the server on the second visit

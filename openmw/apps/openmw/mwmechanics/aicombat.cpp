@@ -124,6 +124,10 @@ namespace MWMechanics
 
         const MWWorld::Ptr target = getTarget(); // The target to follow
 
+        // Finding 2430: a player it fought has died: it is done with them.
+        if (!target.isEmpty() && target.getClass().getCreatureStats(target).isDead())
+            noteFallen(actor, target);
+
         // Stop if the target doesn't exist
         if (target.isEmpty() || !target.getCellRef().getCount() || !target.getRefData().isEnabled()
             || target.getClass().getCreatureStats(target).isDead() || !target.getRefData().getBaseNode())

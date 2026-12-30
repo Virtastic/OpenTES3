@@ -10,6 +10,7 @@
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
+#include <components/sceneutil/rendertargets.hpp>
 #include <components/sceneutil/util.hpp>
 #include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
@@ -23,8 +24,10 @@ namespace
     class PrecipitationOcclusionUpdater : public SceneUtil::StateSetUpdater
     {
     public:
-        PrecipitationOcclusionUpdater(osg::ref_ptr<osg::Texture2D> depthTexture)
-            : mDepthTexture(std::move(depthTexture))
+        PrecipitationOcclusionUpdater(
+            osg::ref_ptr<osg::Texture2D> depthTexture, std::shared_ptr<const osg::Matrixf> depthSpaceMatrix)
+            : mDepthSpaceMatrix(std::move(depthSpaceMatrix))
+            , mDepthTexture(std::move(depthTexture))
         {
         }
 
@@ -33,15 +36,16 @@ namespace
         {
             stateset->setTextureAttributeAndModes(3, mDepthTexture);
             stateset->addUniform(new osg::Uniform("orthoDepthMap", 3));
-            stateset->addUniform(new osg::Uniform("depthSpaceMatrix", mDepthSpaceMatrix));
+            stateset->addUniform(new osg::Uniform("depthSpaceMatrix", *mDepthSpaceMatrix));
         }
-        void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override
+        void apply(osg::StateSet* stateset, osg::NodeVisitor* /*nv*/) override
         {
-            osg::Camera* camera = nv->asCullVisitor()->getCurrentCamera();
-            stateset->getUniform("depthSpaceMatrix")->set(camera->getViewMatrix() * camera->getProjectionMatrix());
+            // OT3-1148: the matrix the map was drawn with. This was the matrix of whichever camera walked the sky, and
+            // right only because the map's own camera walked it last; now it does not walk every frame.
+            stateset->getUniform("depthSpaceMatrix")->set(*mDepthSpaceMatrix);
         }
 
-        osg::Matrixf mDepthSpaceMatrix;
+        std::shared_ptr<const osg::Matrixf> mDepthSpaceMatrix;
         osg::ref_ptr<osg::Texture2D> mDepthTexture;
     };
 
@@ -90,6 +94,7 @@ namespace MWRender
         , mSceneNode(sceneNode)
         , mRootNode(rootNode)
         , mSceneCamera(camera)
+        , mDepthSpaceMatrix(std::make_shared<osg::Matrixf>())
     {
         constexpr int rttSize = 256;
 
@@ -119,9 +124,10 @@ namespace MWRender
         mCamera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
         mCamera->setReferenceFrame(osg::Camera::ABSOLUTE_RF_INHERIT_VIEWPOINT);
         mCamera->setNodeMask(Mask_RenderToTexture);
-        mCamera->setCullMask(Mask_Scene | Mask_Object | Mask_Static);
+        showLand(false);
         mCamera->setViewport(0, 0, rttSize, rttSize);
         mCamera->attach(osg::Camera::DEPTH_BUFFER, mDepthTexture);
+        SceneUtil::makeTargetsBeforeDraw(*mCamera); // OT3-3289
         mCamera->addChild(mSceneNode);
         mCamera->setSmallFeatureCullingPixelSize(
             Settings::shaders().mWeatherParticleOcclusionSmallFeatureCullingPixelSize);
@@ -129,13 +135,19 @@ namespace MWRender
         SceneUtil::setCameraClearDepth(mCamera);
     }
 
-    void PrecipitationOccluder::update()
+    void PrecipitationOccluder::update(float duration)
     {
         if (!mRange.has_value())
             return;
 
         const osg::Vec3 pos = mSceneCamera->getInverseViewMatrix().getTrans();
         if (!Misc::usable3(pos)) // finding 1398; the main camera says it
+            return;
+
+        // OT3-1148: not every frame; the texture and its matrix stay as they are in between.
+        const bool redraw = mRedraw.needed(duration, pos.x(), pos.y(), pos.z());
+        mCamera->setNodeMask(redraw ? Mask_RenderToTexture : 0u);
+        if (!redraw)
             return;
 
         const float zmin = pos.z() - mRange->z() - Constants::CellSizeInUnits;
@@ -160,11 +172,30 @@ namespace MWRender
 
         mCamera->setViewMatrixAsLookAt(
             osg::Vec3(pos.x(), pos.y(), zmax), osg::Vec3(pos.x(), pos.y(), zmin), osg::Vec3(0, 1, 0));
+        *mDepthSpaceMatrix = mCamera->getViewMatrix() * mCamera->getProjectionMatrix();
+    }
+
+    void PrecipitationOccluder::showLand(bool shown)
+    {
+        mCamera->setCullMask(Mask_Scene | Mask_Object | Mask_Static | Mask_Claimed | (shown ? Mask_Terrain : 0u));
+        mRedraw.forget();
+    }
+
+    void PrecipitationOccluder::pause()
+    {
+        mCamera->setNodeMask(0);
+        mRedraw.forget();
     }
 
     void PrecipitationOccluder::enable()
     {
-        mSkyCullCallback = new PrecipitationOcclusionUpdater(mDepthTexture);
+        // OT3-1148: snow asks again after every house; a second callback would stay on the sky for good.
+        if (mSkyCullCallback)
+            return;
+
+        SceneUtil::depthAlone(*mCamera); // finding 3867; here, not when it is made: by now the page knows who draws
+        pause(); // the next update() draws the map
+        mSkyCullCallback = new PrecipitationOcclusionUpdater(mDepthTexture, mDepthSpaceMatrix);
         mSkyNode->addCullCallback(mSkyCullCallback);
         mCamera->setCullCallback(new DepthCameraUpdater);
 
@@ -174,12 +205,16 @@ namespace MWRender
 
     void PrecipitationOccluder::disable()
     {
+        if (!mSkyCullCallback)
+            return;
+
         mSkyNode->removeCullCallback(mSkyCullCallback);
         mCamera->setCullCallback(nullptr);
         mSkyCullCallback = nullptr;
 
         mRootNode->removeChild(mCamera);
         mRange = std::nullopt;
+        showLand(false);
     }
 
     void PrecipitationOccluder::updateRange(const osg::Vec3f range)
@@ -187,7 +222,11 @@ namespace MWRender
         assert(range.x() != 0);
         assert(range.y() != 0);
         assert(range.z() != 0);
-        const osg::Vec3f margin = { -50, -50, 0 };
-        mRange = range - margin;
+        const float margin = 50 + 2 * PrecipitationRedraw::sSlack;
+        const osg::Vec3f wanted(range.x() + margin, range.y() + margin, range.z());
+        if (mRange == wanted) // asked every frame while it rains
+            return;
+        mRange = wanted;
+        mRedraw.forget();
     }
 }

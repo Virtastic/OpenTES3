@@ -13,7 +13,7 @@
 - **At the deploy** (read, not run): `deploy-compose.sh` stops with 60 seconds of grace, and the gateway gives the world 20 of them before it ends it by force. The file is written last, after the saves; a stop that takes longer than
   20 seconds leaves none, and then 1564 stands in. The log line of the old server is `resume.saved`, of the new one `quests.expected_back`. The smoke test beside the live site has an empty data volume with the config only, so
   it cannot pick the file up; the backup holds a copy, which is too old to count when it is ever put back.
-- **A crash** writes no file: 1564. Steps that were waiting for somebody as the server stopped are lost.
+- **A crash** writes no file: 1564. Steps that were waiting for somebody as the server stopped were lost: [2529](2529-steps-that-wait-are-lost-with-the-server.md).
 - **Proof:** `server/test/reloading1560.test.ts` ("1562", two tests: a real server stopped and started on the same data, with the file in the shape 8093645c's own code writes and its reconnects run out; and a file cut off), the first red
   before the fix; `questcredit.test.ts` and `resume-restart.test.ts` ("finding 1562": the times, the place, the other character, the keyboard, old, foreign and broken files). Not played.
 - **Needs:** server rebuild only. It is of use from the opening itself.

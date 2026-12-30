@@ -16,3 +16,8 @@
   next declaration still put the soul back once. The server no longer repeats to a page what its last declaration said (finding 1700).
 - **Proof:** `soulstaysinpack.test.ts` "finding 1697" on a running server with a played simulator (fails before), Lua runner for
   the body. Not played with two engines. Server and peer rebuild.
+- **Played on 28 December (s2206): still there.** The Star was empty at once, the page said so 1.5 seconds later, and 0.7 seconds
+  after that the soul was back. A state that goes was only marked as the owner's change if that stack had been marked before in the
+  same session. After a login it had not: the body was never told, and its next report filled the Star. Such a change is always
+  marked now (`stampItemStates`). The test had filled the Star in the same session, which hid it; a second test logs in with it full.
+  Server only. s2206 is played again on the final build. The repairs and the recharges from ordinary gems (finding 1700) passed.

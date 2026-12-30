@@ -5,6 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
+import { cpSync } from 'node:fs';
+import { tmpDataDir } from './helpers';
 import type { Moderation } from '../src/core/moderation';
 import { page, stage, type Json } from './deadline';
 import { contentRef, eventsOf, groupWorld, GROUP_CELL as CELL, settle, until, type Friend, type GroupWorld } from './partygroup';
@@ -48,6 +50,29 @@ test('1442: who agreed to come along on the dead line comes along', async (t) =>
   const ai = eventsOf(w.peer, 'ActorAI');
   assert.ok(ai.findIndex((e) => e['late'] === f.id) < ai.findIndex((e) => e['follow'] === f.id), 'told before the order itself');
 });
+
+for (const quest of [false, true]) {
+  test(`1442: nobody else was there, so nobody holds the cell when they are back (${quest ? 'a quest NPC, their own copy' : 'an ordinary one'}): the simulator hears it with the cell`, async (t) => {
+    const { w, f, token } = await talking(t, quest ? QUEST : undefined);
+    const was = f.id; // (a cell somebody stands in is never let go: the line dies first)
+    f.c.ws.terminate();
+    await until(() => w.server.roster.inWorld().every((p) => p.name !== 'Cael'), 'the line is dead');
+    w.peer.sendCellChange('6,6', 6.5 * 8192, 6.5 * 8192, 0);
+    await until(() => w.server.world.holderOf(CELL) === undefined, 'the simulator has let the cell go', 30_000);
+    const n = w.peer.inbox.events.length;
+    await page(w, f, token);
+    f.c.sendEvent('ActorAI', { ...at, epoch: 0, follow: was, mine: true, oseq: 1 });
+    await stage(w, f, 'heard', 10);
+    w.peer.sendCellChange(CELL, 4096, 4096, 0);
+    const since = (): { name: string; value: unknown }[] => w.peer.inbox.events.slice(n);
+    await until(() => since().some((e) => e.name === 'ActorAuthorityGrant' && (e.value as Json)['cellKey'] === CELL), 'it has the cell again');
+    if (quest) await until(() => copies(w).some((v) => v.follow === f.id), 'their pilgrim walks with them');
+    else await until(() => follows(w, f).length > 0, 'the pilgrim follows');
+    assert.deepEqual(startsAtOnce(w), [f.id], 'said once');
+    assert.ok(since().findIndex((e) => e.name === 'ActorAI' && (e.value as Json)['late'] === f.id)
+      < since().findIndex((e) => e.name === 'ActorAuthorityGrant' && (e.value as Json)['cellKey'] === CELL), 'ahead of the cell and all it brings');
+  });
+}
 
 test('1442: agreed on a live line: the engine\'s own rule, near and in sight', async (t) => {
   const { w, f } = await talking(t);
@@ -129,4 +154,21 @@ test('1446: by that name nobody is recruited without a talk, later in a session,
   await stage(w, f, 'heard', 10);
   await settle(300);
   assert.equal(follows(w, f).length, 0);
+});
+
+// Finding 2530: the server was killed (it wrote no list of the talks it cut). The next one knows the talk from the character's record.
+test('2530: agreed as the server was killed: the next one takes it, for whom they were talking to only', async (t) => {
+  const { w, f } = await talking(t);
+  const was = f.id, dir = tmpDataDir();
+  await settle(2000); // the record is written 1.5 s after a change
+  cpSync(w.dataDir, dir, { recursive: true });
+  f.c.close();
+  const w2 = await groupWorld(t, { limits: { harness: false, maxConnsPerIp: 32, loginPerMinPerIp: 600 } }, undefined, {}, dir);
+  await page(w2, f);
+  t.after(() => f.c.close());
+  f.c.sendEvent('ActorAI', { ref: contentRef(51), cellKey: CELL, epoch: 0, follow: was, mine: true, oseq: 1 });
+  f.c.sendEvent('ActorAI', { ...at, epoch: 0, follow: was, mine: true, oseq: 2 });
+  await until(() => follows(w2, f).length > 0, 'the simulator hears that the pilgrim follows');
+  assert.equal(follows(w2, f).length, 1, 'nobody else');
+  assert.deepEqual(startsAtOnce(w2), [f.id]);
 });

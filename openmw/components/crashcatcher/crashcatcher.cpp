@@ -20,6 +20,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <components/debug/debugging.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/files/conversion.hpp>
 
@@ -297,6 +298,8 @@ static size_t safe_write(int fd, const void* buf, size_t len)
 
 static void crash_catcher(int signum, siginfo_t* siginfo, void* /*context*/)
 {
+    Debug::waitForLogs(1000); // the last lines before the crash (OT3-3461)
+
     /* Make sure the effective uid is the real uid */
     if (getuid() != geteuid())
     {

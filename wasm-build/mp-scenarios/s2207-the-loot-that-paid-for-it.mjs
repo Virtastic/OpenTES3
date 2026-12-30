@@ -22,11 +22,11 @@ import { verdicts } from './_verdicts.mjs';
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 18 * 60_000;
 export const MERCHANT = 'arrille', SHOP = "seyda neen, arrille's tradehouse";
-/** What only A brings, so it is the only one there is: neither on Arrille, nor in his shop. */
-export const LOOT = 'misc_dwrv_artifact20';
+/** What only A brings, so it is the only one there is: neither on Arrille, nor in his shop. No quest items (artifact10, 30): nobody can sell those (OT3-178). */
+export const LOOT = 'misc_dwrv_coin00';
 export const ROUNDS = [
-  { id: 16931, x: 'misc_dwrv_artifact30', loot: 1, onTop: -1 }, // -1: A pays on top
-  { id: 16932, x: 'misc_dwrv_artifact10', loot: 2, onTop: 1 },
+  { id: 16931, x: 'misc_dwrv_artifact50', loot: 1, onTop: -1 }, // -1: A pays on top
+  { id: 16932, x: 'misc_dwrv_bowl00', loot: 2, onTop: 1 },
 ];
 export const TRIES = 4;
 const GOLD = { a: 6, b: 8 }, PILE = 'gold_100', LOOTS = 12; // four races with one, four with two

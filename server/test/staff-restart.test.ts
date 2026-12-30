@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
-import { RestartCountdown } from '../src/core/restart';
+import { RestartCountdown, unsavedWords } from '../src/core/restart';
 import { staffRig } from './staff-drill.test';
 import type { Player } from '../src/core/players';
 
@@ -15,12 +15,14 @@ function clock() {
   let seq = 0;
   const said: string[] = [];
   const restarts: string[] = [];
+  const lost: { words?: string } = {}; // OT3-3767
   const cd = new RestartCountdown({
     now: () => now,
     setTimer: (fn, ms) => { timers.set(++seq, { at: now + ms, fn }); return seq; },
     clearTimer: (t) => { timers.delete(t as number); },
     broadcast: (t) => said.push(t.text),
     restart: (r) => restarts.push(r),
+    unsaved: () => lost.words,
   });
   const advance = (ms: number) => {
     const end = now + ms;
@@ -31,7 +33,7 @@ function clock() {
     }
     now = end;
   };
-  return { cd, said, restarts, advance, timers };
+  return { cd, said, restarts, advance, timers, lost };
 }
 
 test('countdown: broadcasts at the start and the marks, refuses joins only in the last 30 s, then restarts once', () => {
@@ -81,6 +83,30 @@ test('/restart: owner only, needs a reason, status and cancel, audited', async (
   assert.equal(rows.length, 2, 'the start and the cancel (status is a read)');
   assert.equal(rows.at(-1)!.reason, 'peer update');
   assert.equal(rows[0]!.fields?.cancel, true);
+});
+
+test('OT3-3767: a restart that would lose something is refused with the number, unless it is said; one that is counting is called off', async () => {
+  assert.equal(unsavedWords({ characters: 0, places: 0 }), undefined);
+  assert.equal(unsavedWords({ characters: 1, places: 2 }), '1 character and 2 places');
+  const c = clock(), x = staffRig({ restart: c.cd, unsaved: () => c.lost.words });
+  const owner = { ...x.staff, rank: 3 } as Player;
+  c.lost.words = '3 characters';
+  const no = await x.admin.execRec(owner, 'restart', ['5', '--', 'update']);
+  assert.equal(no.outcome, 'error');
+  srcMatch(no.message, /^No restart: 3 characters cannot be saved now/);
+  assert.equal(c.cd.pending, undefined);
+  assert.deepEqual(c.said, [], 'the players hear nothing of it');
+  assert.equal((await x.admin.execRec(owner, 'restart', ['5', 'force', '--', 'update'])).outcome, 'ok');
+  c.advance(5 * 60_000);
+  assert.equal(c.restarts.length, 1);
+
+  const d = clock(); // saves begin to fail while it counts
+  d.cd.start(60_000, 'update', 'Own');
+  d.lost.words = '1 place';
+  d.advance(60_000);
+  assert.deepEqual(d.restarts, []);
+  srcMatch(d.said.at(-1)!, /cancelled/);
+  assert.equal(d.cd.pending, undefined);
 });
 
 import { startServer } from '../src/server';

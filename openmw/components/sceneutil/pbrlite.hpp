@@ -13,6 +13,10 @@ namespace SceneUtil
     /// none, and an atlased texture (no file name of its own) reads as the default.
     inline const osg::Vec4f kPbrDefaultF0(0.04f, 0.04f, 0.04f, 0.f); ///< f0 rgb, glass
     inline const osg::Vec4f kPbrDefaultParams(0.85f, 0.f, 1.f, 1.f); ///< roughness, metal, painted, wet
+
+    /// The first number of the uniform pbrState (pbrlite_brdf.glsl): [Shaders] pbr ambient specular 0 or 1, and
+    /// with web dull edge (OT3-2885) -1 or 2.
+    float pbrHighlightState();
 }
 
 #endif

@@ -1,18 +1,22 @@
 #include "quadtreeworld.hpp"
 
+#include <osg/Group>
 #include <osg/Material>
 #include <osg/PolygonMode>
 #include <osg/ShapeDrawable>
 #include <osgUtil/CullVisitor>
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <functional>
 #include <limits>
 
 #ifdef __EMSCRIPTEN__
-#include <algorithm>
-#include <chrono>
 #include <emscripten.h>
 #endif
 
+#include <components/debug/debuglog.hpp>
 #include <components/esm/util.hpp>
 #include <components/loadinglistener/reporter.hpp>
 #include <components/misc/constants.hpp>
@@ -20,6 +24,7 @@
 #include <components/misc/notanumber.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
+#include <components/sceneutil/wgen.hpp>
 
 #include "chunkmanager.hpp"
 #include "compositemaprenderer.hpp"
@@ -121,159 +126,30 @@ namespace Terrain
         int mCellSizeInUnits;
     };
 
-    class RootNode : public QuadTreeNode
+    /// The terrain's place in the scene, and the tree that picks its detail.
+    class RootNode : public osg::Group
     {
     public:
-        RootNode(float size, const osg::Vec2f& center)
-            : QuadTreeNode(nullptr, Root, size, center)
-            , mWorld(nullptr)
+        RootNode(QuadTreeWorld& world, float size, const osg::Vec2f& center, const QuadTree::Land& land)
+            : mWorld(world)
+            , mTree(size, center, land)
         {
         }
 
-        void setWorld(QuadTreeWorld* world) { mWorld = world; }
+        QuadTree& getTree() { return mTree; }
 
         void accept(osg::NodeVisitor& nv) override
         {
             if (!nv.validNodeMask(*this))
                 return;
             nv.pushOntoNodePath(this);
-            mWorld->accept(nv);
+            mWorld.accept(nv);
             nv.popFromNodePath();
         }
 
     private:
-        QuadTreeWorld* mWorld;
-    };
-
-    class QuadTreeBuilder
-    {
-    public:
-        QuadTreeBuilder(Terrain::Storage* storage, float minSize, ESM::RefId worldspace)
-            : mStorage(storage)
-            , mMinX(0.f)
-            , mMaxX(0.f)
-            , mMinY(0.f)
-            , mMaxY(0.f)
-            , mMinSize(minSize)
-            , mWorldspace(worldspace)
-        {
-        }
-
-        void build()
-        {
-            mStorage->getBounds(mMinX, mMaxX, mMinY, mMaxY, mWorldspace);
-
-            int origSizeX = static_cast<int>(mMaxX - mMinX);
-            int origSizeY = static_cast<int>(mMaxY - mMinY);
-
-            // Dividing a quad tree only works well for powers of two, so round up to the nearest one
-            int size = Misc::nextPowerOfTwo(std::max(origSizeX, origSizeY));
-
-            float centerX = (mMinX + mMaxX) / 2.f + (size - origSizeX) / 2.f;
-            float centerY = (mMinY + mMaxY) / 2.f + (size - origSizeY) / 2.f;
-
-            mRootNode = new RootNode(static_cast<float>(size), osg::Vec2f(centerX, centerY));
-            addChildren(mRootNode);
-
-            mRootNode->initNeighbours();
-            float cellWorldSize = mStorage->getCellWorldSize(mWorldspace);
-            mRootNode->setInitialBound(
-                osg::BoundingSphere(osg::BoundingBox(osg::Vec3(mMinX * cellWorldSize, mMinY * cellWorldSize, 0),
-                    osg::Vec3(mMaxX * cellWorldSize, mMaxY * cellWorldSize, 0))));
-        }
-
-        void addChildren(QuadTreeNode* parent)
-        {
-            float halfSize = parent->getSize() / 2.f;
-            osg::BoundingBox boundingBox;
-            for (unsigned int i = 0; i < 4; ++i)
-            {
-                osg::ref_ptr<QuadTreeNode> child = addChild(parent, static_cast<ChildDirection>(i), halfSize);
-                if (child)
-                {
-                    boundingBox.expandBy(child->getBoundingBox());
-                    parent->addChildNode(child);
-                }
-            }
-
-            if (!boundingBox.valid())
-                parent->removeChildren(0, 4);
-            else
-                parent->setBoundingBox(boundingBox);
-        }
-
-        osg::ref_ptr<QuadTreeNode> addChild(QuadTreeNode* parent, ChildDirection direction, float size)
-        {
-            float halfSize = size / 2.f;
-            osg::Vec2f center;
-            switch (direction)
-            {
-                case SW:
-                    center = parent->getCenter() + osg::Vec2f(-halfSize, -halfSize);
-                    break;
-                case SE:
-                    center = parent->getCenter() + osg::Vec2f(halfSize, -halfSize);
-                    break;
-                case NW:
-                    center = parent->getCenter() + osg::Vec2f(-halfSize, halfSize);
-                    break;
-                case NE:
-                    center = parent->getCenter() + osg::Vec2f(halfSize, halfSize);
-                    break;
-                default:
-                    break;
-            }
-
-            osg::ref_ptr<QuadTreeNode> node = new QuadTreeNode(parent, direction, size, center);
-
-            if (center.x() - halfSize > mMaxX || center.x() + halfSize < mMinX || center.y() - halfSize > mMaxY
-                || center.y() + halfSize < mMinY)
-            // Out of bounds of the actual terrain - this will happen because
-            // we rounded the size up to the next power of two
-            {
-                // Still create and return an empty node so as to not break the assumption that each QuadTreeNode has
-                // either 4 or 0 children.
-                return node;
-            }
-
-            // Do not add child nodes for default cells without data.
-            // size = 1 means that the single shape covers the whole cell.
-            if (node->getSize() == 1
-                && !mStorage->hasData(ESM::ExteriorCellLocation(
-                    static_cast<int>(center.x() - 0.5f), static_cast<int>(center.y() - 0.5f), mWorldspace)))
-                return node;
-
-            if (node->getSize() <= mMinSize)
-            {
-                // We arrived at a leaf.
-                // Since the tree is used for LOD level selection instead of culling, we do not need to load the actual
-                // height data here.
-                constexpr float minZ = -std::numeric_limits<float>::max();
-                constexpr float maxZ = std::numeric_limits<float>::max();
-                float cellWorldSize = mStorage->getCellWorldSize(mWorldspace);
-                osg::BoundingBox boundingBox(
-                    osg::Vec3f((center.x() - halfSize) * cellWorldSize, (center.y() - halfSize) * cellWorldSize, minZ),
-                    osg::Vec3f((center.x() + halfSize) * cellWorldSize, (center.y() + halfSize) * cellWorldSize, maxZ));
-                node->setBoundingBox(boundingBox);
-                return node;
-            }
-            else
-            {
-                addChildren(node);
-                return node;
-            }
-        }
-
-        osg::ref_ptr<RootNode> getRootNode() { return mRootNode; }
-
-    private:
-        Terrain::Storage* mStorage;
-
-        float mMinX, mMaxX, mMinY, mMaxY;
-        float mMinSize;
-
-        osg::ref_ptr<RootNode> mRootNode;
-        ESM::RefId mWorldspace;
+        QuadTreeWorld& mWorld;
+        QuadTree mTree;
     };
 
     class DebugChunkManager : public QuadTreeWorld::ChunkManager
@@ -461,19 +337,24 @@ namespace Terrain
         }
 
         void updateWaterCullingView(
-            HeightCullCallback* callback, ViewData* vd, osgUtil::CullVisitor* cv, float cellworldsize, bool outofworld)
+            HeightCullCallback* callback, ViewData* vd, osgUtil::CullVisitor* cv, float cellworldsize, bool outofworld,
+            const std::function<bool(const osg::Polytope::PlaneList&, float)>& waterWithoutLand)
         {
             if (!(cv->getTraversalMask() & callback->getCullMask()))
                 return;
+            const unsigned int frame = cv->getFrameStamp()->getFrameNumber();
             float lowZ = std::numeric_limits<float>::max();
             float highZ = callback->getHighZ();
             if (cv->getEyePoint().z() <= highZ || outofworld)
             {
                 callback->setLowZ(-std::numeric_limits<float>::max());
+                callback->getSight().say(frame, true);
                 return;
             }
             cv->pushCurrentMask();
             static bool debug = getenv("OPENMW_WATER_CULLING_DEBUG") != nullptr;
+            const osg::Polytope::PlaneList& planes = cv->getCurrentCullingSet().getFrustum().getPlaneList();
+            bool seen = highZ > -1.f; // the boxes are made for the level -1 (ChunkManager): higher water reaches further
             for (unsigned int i = 0; i < vd->getNumEntries(); ++i)
             {
                 ViewDataEntry& entry = vd->getEntry(i);
@@ -487,12 +368,18 @@ namespace Terrain
                 bb._max += ofs;
                 bb._min.z() = highZ;
                 bb._max.z() = highZ;
+                // before the loose test, or the slack of this one would be lost
+                seen = seen || WaterCull::rectangleInView(planes, bb.xMin(), bb.yMin(), bb.xMax(), bb.yMax(), highZ);
                 if (cv->isCulled(bb))
                     continue;
                 lowZ = bb._min.z();
 
                 if (!debug)
-                    break;
+                {
+                    if (seen)
+                        break;
+                    continue;
+                }
                 osg::Box* b = new osg::Box;
                 b->set(bb.center(), bb._max - bb.center());
                 osg::ShapeDrawable* drw = new osg::ShapeDrawable(b);
@@ -501,6 +388,7 @@ namespace Terrain
                 drw->accept(*cv);
             }
             callback->setLowZ(lowZ);
+            callback->getSight().say(frame, seen || waterWithoutLand(planes, highZ));
             cv->popCurrentMask();
         }
     }
@@ -520,10 +408,34 @@ namespace Terrain
             vd->reset();
             DefaultLodCallback lodCallback(
                 mLodFactor, mMinSize, mViewDistance, mActiveGrid, ESM::getCellSize(mWorldspace));
-            mRootNode->traverseNodes(vd, viewPoint, &lodCallback);
+            mRootNode->getTree().getRoot().traverseNodes(vd, viewPoint, &lodCallback);
         }
 
         const float cellWorldSize = static_cast<float>(ESM::getCellSize(mWorldspace));
+
+        if (auto* wgen = SceneUtil::WGen::hooks(); wgen && isCullVisitor)
+        {
+            auto& cv = static_cast<osgUtil::CullVisitor&>(nv);
+            if (const bool sun = wgen->sunWalks(); sun || cv.getCurrentCamera()->getName() == Constants::SceneCamera)
+            {
+                static std::vector<osg::Node*> chunks; // the cull runs on the main thread
+                static std::vector<osg::Group*> grounds;
+                chunks.clear();
+                grounds.clear();
+                for (unsigned int i = 0; i < vd->getNumEntries(); ++i)
+                {
+                    ViewDataEntry& entry = vd->getEntry(i);
+                    loadRenderingNode(entry, vd, cellWorldSize, mActiveGrid, false);
+                    osg::Group* place = entry.mRenderingNode->asGroup();
+                    grounds.push_back(place);
+                    for (unsigned int k = 1; k < place->getNumChildren(); ++k) // the first is the ground
+                        chunks.push_back(place->getChild(k));
+                }
+                sun ? wgen->sunChunks(chunks) : wgen->groundInView(cv, grounds); // OT3-2576: one of the main view's shadow maps
+                if (!sun)
+                    wgen->chunksInView(cv, chunks);
+            }
+        }
 
         for (unsigned int i = 0; i < vd->getNumEntries(); ++i)
         {
@@ -554,7 +466,10 @@ namespace Terrain
 
         if (mHeightCullCallback && isCullVisitor)
             updateWaterCullingView(mHeightCullCallback, vd, static_cast<osgUtil::CullVisitor*>(&nv),
-                mStorage->getCellWorldSize(mWorldspace), !isGridEmpty());
+                mStorage->getCellWorldSize(mWorldspace), !isGridEmpty(),
+                [&](const osg::Polytope::PlaneList& planes, float height) {
+                    return waterWithoutLandInView(planes, nv.getEyePoint(), height);
+                });
 
         vd->resetChanged();
 
@@ -566,17 +481,70 @@ namespace Terrain
         }
     }
 
+    bool QuadTreeWorld::waterWithoutLandInView(
+        const std::vector<osg::Plane>& planes, const osg::Vec3f& eye, float height)
+    {
+        // The sea goes on where no land is drawn: past the edge of the world and in cells without any.
+        const float cellSize = mStorage->getCellWorldSize(mWorldspace);
+        const float cellX = std::floor(eye.x() / cellSize);
+        const float cellY = std::floor(eye.y() / cellSize);
+        const float reach = std::ceil(mViewDistance / cellSize) + 1.f;
+        if (!(reach <= 16.f) || !(std::abs(cellX) < 1e6f) || !(std::abs(cellY) < 1e6f))
+            return true; // too many to ask, or not a number: draw
+        const osg::Vec3i around(static_cast<int>(cellX), static_cast<int>(cellY), static_cast<int>(reach));
+        if (!mCellsWithoutLandKnown || around != mCellsWithoutLandAround)
+        {
+            mCellsWithoutLand.clear();
+            for (int x = around.x() - around.z(); x <= around.x() + around.z(); ++x)
+                for (int y = around.y() - around.z(); y <= around.y() + around.z(); ++y)
+                    if (!mStorage->hasData(ESM::ExteriorCellLocation(x, y, mWorldspace)))
+                        mCellsWithoutLand.emplace_back(x, y);
+            mCellsWithoutLandAround = around;
+            mCellsWithoutLandKnown = true;
+        }
+        for (const osg::Vec2i& cell : mCellsWithoutLand)
+            if (WaterCull::rectangleInView(planes, cell.x() * cellSize, cell.y() * cellSize, (cell.x() + 1) * cellSize,
+                    (cell.y() + 1) * cellSize, height))
+                return true;
+        return false;
+    }
+
     void QuadTreeWorld::ensureQuadTreeBuilt()
     {
         std::lock_guard<std::mutex> lock(mQuadTreeMutex);
         if (mQuadTreeBuilt)
             return;
 
-        QuadTreeBuilder builder(mStorage, mMinSize, mWorldspace);
-        builder.build();
+        const auto start = std::chrono::steady_clock::now();
+        QuadTree::Land land;
+        mStorage->getBounds(land.mMinX, land.mMaxX, land.mMinY, land.mMaxY, mWorldspace);
+        land.mMinSize = mMinSize;
+        land.mCellWorldSize = mStorage->getCellWorldSize(mWorldspace);
+        land.mHasData
+            = [&](int x, int y) { return mStorage->hasData(ESM::ExteriorCellLocation(x, y, mWorldspace)); };
 
-        mRootNode = builder.getRootNode();
-        mRootNode->setWorld(this);
+        const int origSizeX = static_cast<int>(land.mMaxX - land.mMinX);
+        const int origSizeY = static_cast<int>(land.mMaxY - land.mMinY);
+
+        // Dividing a quad tree only works well for powers of two, so round up to the nearest one
+        const int size = Misc::nextPowerOfTwo(std::max(origSizeX, origSizeY));
+
+        const osg::Vec2f center((land.mMinX + land.mMaxX) / 2.f + (size - origSizeX) / 2.f,
+            (land.mMinY + land.mMaxY) / 2.f + (size - origSizeY) / 2.f);
+
+        mRootNode = new RootNode(*this, static_cast<float>(size), center, land);
+        mRootNode->setInitialBound(osg::BoundingSphere(
+            osg::BoundingBox(osg::Vec3(land.mMinX * land.mCellWorldSize, land.mMinY * land.mCellWorldSize, 0),
+                osg::Vec3(land.mMaxX * land.mCellWorldSize, land.mMaxY * land.mCellWorldSize, 0))));
+
+        const std::size_t nodes = mRootNode->getTree().getNumNodes();
+        Log(Debug::Info) << "[terrain] detail tree: " << nodes << " places, " << nodes * sizeof(QuadTreeNode) / 1024
+                         << " KB, "
+                         << std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - start)
+                                .count()
+                / 1000.0
+                         << " ms";
         mQuadTreeBuilt = true;
     }
 
@@ -612,7 +580,7 @@ namespace Terrain
         vd->setActiveGrid(grid);
 
         DefaultLodCallback lodCallback(mLodFactor, mMinSize, mViewDistance, grid, static_cast<int>(cellWorldSize));
-        mRootNode->traverseNodes(vd, viewPoint, &lodCallback);
+        mRootNode->getTree().getRoot().traverseNodes(vd, viewPoint, &lodCallback);
 
         reporter.addTotal(vd->getNumEntries());
 
@@ -639,7 +607,7 @@ namespace Terrain
             vd->setViewPoint(viewPoint);
             vd->setActiveGrid(grid);
             DefaultLodCallback lodCallback(mLodFactor, mMinSize, mViewDistance, grid, static_cast<int>(cellWorldSize));
-            mRootNode->traverseNodes(vd, viewPoint, &lodCallback);
+            mRootNode->getTree().getRoot().traverseNodes(vd, viewPoint, &lodCallback);
             reporter.addTotal(vd->getNumEntries());
         }
 

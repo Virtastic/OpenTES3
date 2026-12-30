@@ -73,6 +73,17 @@ namespace MWMP
     // iCrimeThreshold a guard does not come a second time.
     constexpr double kArrestForwardSec = 8.0;
 
+    // Finding 3863: from this bounty on a guard of the original has only his death warrant to say, and attacks (the greetings
+    // of Morrowind.esm; actors.cpp says the same of them).
+    constexpr int kDeathWarrant = 5000;
+
+    // A guard who first sees a wanted player while another guard is fighting them: does he join in without his window?
+    // It holds their hands, and online the fight goes on behind it. Below the warrant he has an offer to make (a fine, jail).
+    constexpr bool joinsTheFight(int bounty, bool aGuardFightsThem)
+    {
+        return aGuardFightsThem && bounty >= kDeathWarrant;
+    }
+
     template <class Ref>
     class ArrestForwards
     {

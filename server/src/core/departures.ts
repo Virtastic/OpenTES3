@@ -239,7 +239,7 @@ export class Departures {
       const trade = e.id > 0 && e.reason === undefined;
       // OT3-650: a letter's send is a charge (the sender's pack lost it); its collect is an
       // arrival for the recipient (core/trade.ts escrowOut/escrowIn).
-      const mailIn = e.id === 0 && typeof e.reason === 'string' && e.reason.startsWith('mail: collect ');
+      const mailIn = e.id === 0 && typeof e.reason === 'string' && (e.reason.startsWith('mail: collect ') || e.reason.startsWith('refund: ')); // OT3-3807: a fare given back
       if (mailIn) {
         const to = char(e.b?.char);
         if (to) for (const i of items(e.a?.gave)) fresh.arriveChar(to, i.id, i.n);

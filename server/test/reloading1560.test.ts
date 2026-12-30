@@ -4,7 +4,7 @@
 // Nobody was there to be credited, and from then on every step of it was refused to Cael as a gap.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Quests } from '../src/core/quests';
 import { page, rec, stage, threeOnTheRoad } from './deadline';
@@ -139,7 +139,10 @@ test('1564: of two characters of one account the one played last is waited for, 
 });
 
 test('1564: but not for a friend whose record was last written long before that', async (t) => {
-  const { w, c } = await restarted(t, () => '', (dir, charId) => lastPlayed(dir, charId, 6));
+  const { w, c } = await restarted(t, () => '', (dir, charId) => {
+    lastPlayed(dir, charId, 6);
+    rmSync(join(dir, 'waiting-steps.json'), { force: true }); // finding 2529: nor did a step wait for them; by the records alone
+  });
   await settle(Quests.MISSED_AFTER_MS + 1500);
   assert.equal(rec(w, c).journal?.['fg_x'], 10);
 });
@@ -155,4 +158,55 @@ test('1560: a character who is behind already is refused until they have caught 
   w.server.playerStore.update(a.charId, (d) => { d.journal = { fg_x: 30 }; });
   await stage(w, a, 'fg_x', 40);
   await until(() => rec(w, c).journal?.['fg_x'] === 40, 'credited again');
+});
+
+// Finding 2529: and the steps that wait are on disk. A second restart (a rollback, one more hotfix) found the friend's page still loading.
+for (const how of ['stopped', 'killed'] as const) {
+  test(`2529: the steps that wait for a friend outlive a server that is ${how}`, async (t) => {
+    const { w, a, c } = await threeOnTheRoad(t, tables);
+    await stage(w, c, 'fg_x', 10); await stage(w, a, 'fg_x', 10);
+    c.c.close();
+    await until(() => !w.server.roster.inWorld().some((p) => p.charId === c.charId), 'the page is gone');
+    await stage(w, a, 'fg_x', 20); await stage(w, a, 'fg_x', 30);
+    let dir = w.dataDir;
+    if (how === 'stopped') await w.stop();
+    else { await settle(2500); dir = tmpDataDir(); cpSync(w.dataDir, dir, { recursive: true }); } // the two-second pass; no close()
+    const w2 = await groupWorld(t, { limits: { harness: false, maxConnsPerIp: 32, loginPerMinPerIp: 600 } }, undefined, tables, dir);
+    const c2 = await w2.join(c.name, true);
+    await until(() => rec(w2, c2).journal?.['fg_x'] === 30, 'both steps');
+    await until(() => told(c2.c).length === 2, 'the page is told');
+    assert.deepEqual(told(c2.c), [20, 30], 'in order');
+    await until(() => !existsSync(join(dir, 'waiting-steps.json')), 'nobody waits any more, and the file is gone');
+  });
+}
+
+test("2529: so does a friend's wait for the value the writer's open box will set", () => {
+  type Waits = { pendingLocalCredit: Map<string, { names: Set<string>; charId: string; until: number }[]> };
+  const path = join(tmpDataDir(), 'waiting-steps.json'), now = Date.now(), make = () => new Quests({} as never);
+  const q = make(), next = make();
+  (q as unknown as Waits).pendingLocalCredit.set('ava', [{ names: new Set(['state@c:7:1']), charId: 'bram', until: now + 60_000 }, { names: new Set(['gone']), charId: 'bram', until: now - 1 }]);
+  assert.equal(q.saveWaiting(path, now), 1);
+  next.loadWaiting(path, now + 1000);
+  assert.deepEqual((next as unknown as Waits).pendingLocalCredit.get('ava'), [{ names: new Set(['state@c:7:1']), charId: 'bram', until: now + 60_000 }]);
+  writeFileSync(path, '{"v":1,"at":');
+  const half = make();
+  assert.equal(half.loadWaiting(path, now), 0, 'half a file: nothing, and the server starts');
+  half.saveWaiting(path, now);
+  assert.equal(existsSync(path), false, 'and its first pass takes it away');
+});
+
+// The file was deleted as it was read, and written again two seconds after the start: a server that ended in between left nothing.
+test('2529: a server that ends while it is starting leaves what waits to the next one', () => {
+  type Waits = { pendingLocalCredit: Map<string, { names: Set<string>; charId: string; until: number }[]> };
+  const path = join(tmpDataDir(), 'waiting-steps.json'), now = Date.now(), make = () => new Quests({} as never);
+  const first = make(), third = make();
+  (first as unknown as Waits).pendingLocalCredit.set('ava', [{ names: new Set(['state@c:7:1']), charId: 'bram', until: now + 60_000 }]);
+  first.saveWaiting(path, now);
+  make().loadWaiting(path, now + 1000); // the second: no pass, no stop
+  third.loadWaiting(path, now + 2000);
+  assert.equal((third as unknown as Waits).pendingLocalCredit.get('ava')?.length, 1, 'the third still has it');
+  third.saveWaiting(path, now + 3000);
+  assert.equal(existsSync(path), true, 'and so would the next');
+  third.saveWaiting(path, now + 61_000);
+  assert.equal(existsSync(path), false, 'nobody waits any more: gone');
 });

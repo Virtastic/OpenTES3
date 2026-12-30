@@ -359,3 +359,18 @@ export function wgpuPerfLine(p) {
     + (p.texMemo === undefined ? '' : `, texture groups kept ${r(p.texMemo)}`)
     + (p.sparse === undefined ? '' : `, sparse blocks ${r(p.sparse)}`);
 }
+
+/** OT3-2635: why draws of a view were not kept from the frame before (docs/graphics-overhaul/perf-kept-draws-what-moves.md), from the engine's
+ *  globalThis.__omwWgpuPerf and its "[gpu] perf frame" lines (the only place that counts the re-skinned meshes). null on WebGL2 and before the first
+ *  window of 5 s. `moved` goes with the re-skinned meshes, one draw a camera, about two each outdoors; far more means still things are refused. */
+export function keptNote(p, lines = []) {
+  if (!(p?.leaves > 0) || p.keptDraws === undefined) return null;
+  const n = (v) => Math.round((v ?? 0) * 10) / 10, not = Math.max(0, p.leaves - p.keptDraws);
+  const why = Object.fromEntries([...String(p.unkept ?? '').matchAll(/(\w+)=([\d.]+)/g)].map((m) => [m[1], Number(m[2])]));
+  const named = Object.values(why).reduce((a, b) => a + b, 0), share = not < 0.05 ? 1 : Math.min(1, named / not);
+  const line = lines.find((l) => l.includes(`[gpu] perf frame ${p.frame} `)), skinned = Number(/geometryUploads=([\d.]+)/.exec(line ?? '')?.[1] ?? NaN);
+  return `${n(p.keptDraws)} of ${n(p.leaves)} kept, ${n(not)} not${p.unkept === undefined ? ' (this build gives no reasons)' : `, ${Math.round(share * 100)}% of them with a reason: ${p.unkept || 'none'}`}`
+    + `; refused a frame ${n(p.keepMiss)}: geometry ${n(p.keepGeometry)}, chain ${n(p.keepChain)}, texture ${n(p.keepTexture)}, uniform ${n(p.keepUniform)}, scene ${n(p.keepScene)}`
+    + `; new records ${n(p.keepRecords)}, kept after a look ${n(p.keptHeld)}${p.graphNodes === undefined ? '' : `; state nodes made anew ${n(p.graphMade)} of ${n(p.graphNodes)}`}`
+    + (skinned >= 0 ? `; re-skinned meshes ${n(skinned)}${skinned > 0 && why.moved ? `, moved ${n(why.moved / skinned)} for each` : ''}` : '');
+}

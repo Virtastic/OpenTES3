@@ -45,14 +45,14 @@ function store(quotaMb: number, files: Record<string, number>, locked: string[] 
   const navigator = { storage: { getDirectory: async () => dir, estimate: () => { throw new Error('finding 1340: in Firefox this stops the whole worker until the page is free'); } } };
   const caches = { open: async () => ({ match: async () => undefined, put: async (_k: string, r: any) => { cacheMb += r.n / MB; }, delete: async () => true }), delete: async () => { cacheMb = 0; return true; } };
   const said: any[] = [];
-  let asked = 0, answers = true; // the page asks the browser for the worker (finding 1340)
+  let asked = 0, answers = true, old: number | null = null; // the page asks the browser for the worker (finding 1340)
   const fetch = async (_u: string, o: any) => { const [a, b] = /bytes=(\d+)-(\d+)/.exec(o.headers.Range)!.slice(1).map(Number) as [number, number]; let left = b + 1 - a;
     return { ok: true, status: 206, headers: { get: () => null }, body: { getReader: () => ({ cancel: async () => {}, read: async () => { if (!left) return { done: true }; const n = left; left = 0; return { value: new Uint8Array(n), done: false }; } }) } }; };
   const post = new Function('postMessage', 'fetch', 'caches', 'navigator', 'Response', `let onmessage;\n${src}\nreturn onmessage;`)(
-    (d: any) => { said.push(d); if (d.askRoom) { asked++; if (answers) setTimeout(() => post({ data: { room: { quota: quotaMb * MB, usage: used() } } }), 1); } }, fetch, caches, navigator, class { n: number; constructor(b: Uint8Array) { this.n = b.length; } }) as (e: { data: any }) => void;
+    (d: any) => { said.push(d); if (d.askRoom) { asked++; if (answers) setTimeout(() => post({ data: { room: { quota: quotaMb * MB, usage: old ?? used() } } }), 1); } }, fetch, caches, navigator, class { n: number; constructor(b: Uint8Array) { this.n = b.length; } }) as (e: { data: any }) => void;
   const until = async (ok: () => any) => { for (const by = Date.now() + 8000; Date.now() < by;) { const v = ok(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } throw new Error('no answer'); };
   post({ data: { init: 1, ctrl: new SharedArrayBuffer(64), data: new SharedArrayBuffer(CHUNK), t0: 0 } }); // as StreamFS.init does, long before the first piece
-  return { disk, used, open, tell: async (m: any) => { post({ data: m }); await new Promise((r) => setTimeout(r, 20)); }, asked: () => asked, mute: () => { answers = false; }, setCache: (n: number) => { cacheMb = n; }, cache: () => cacheMb, said,
+  return { disk, used, open, tell: async (m: any) => { post({ data: m }); await new Promise((r) => setTimeout(r, 20)); }, asked: () => asked, mute: () => { answers = false; }, late: () => { old = used(); }, setCache: (n: number) => { cacheMb = n; }, cache: () => cacheMb, said,
     preload: async (pkey: string, chunks: number) => { await new Promise((r) => setTimeout(r, 20)); said.length = 0; post({ data: { preload: [{ url: 'https://h/' + pkey, pkey, size: chunks * CHUNK, offs: null }], chunk: CHUNK, id: 9 } }); await until(() => said.find((m) => m.preload === 9 && m.end)); },
     give: async (bytes: number) => { post({ data: { giveRoom: 7, bytes, chunk: CHUNK } }); return (await until(() => said.find((m) => m.gave === 7))).bytes as number; } };
 }
@@ -63,6 +63,16 @@ test('1088: the store stops before the storage is full', { skip }, async () => {
   const free = 100 - s.used() / MB;
   assert.ok(free >= 6 && free <= 14, `${free} MB are left for the saves`);
   assert.equal(s.said.filter((m) => m.full).length, 1, 'and the page is told, once: what comes now is not kept');
+});
+
+test('1342: ?storewait=1: a save that needs room gets it at once, and what it took is not marked as kept afterwards', { skip }, async () => {
+  const s = store(400, {}), marks = () => [...s.disk.get([...s.disk.keys()].find((n) => n.endsWith('.map'))!)!.flags!].filter(Boolean).length;
+  await s.tell({ init: 1, calm: true, ctrl: new SharedArrayBuffer(64), data: new SharedArrayBuffer(CHUNK), t0: 0 });
+  for (let i = 0; i < 6; i++) await s.tell({ url: 'https://h/m.bsa', pkey: 'm.bsa', start: i * CHUNK, end: (i + 1) * CHUNK, gen: i + 1, chunk: CHUNK });
+  assert.equal(marks(), 0, 'the game reads: nothing is confirmed yet');
+  assert.equal(await s.give(12 * MB), 12 * MB);
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal(marks(), 0);
 });
 
 test('1088: a store of an earlier visit gives back what a save needs, the biggest file first', { skip }, async () => {
@@ -84,6 +94,22 @@ test('1088: files another tab holds are passed over, and the older kind of store
   s.setCache(50);
   assert.ok(await s.give(80 * MB) >= 80 * MB);
   assert.deepEqual([s.disk.get('big.bsa.dat')!.size, s.disk.get('mid.bsa.dat')!.size, s.cache()], [100 * CHUNK, 0, 0]);
+});
+
+test('1342: a page that does not tell how much is used holds no save up: what is left of the older kind goes, and the save is tried again', { skip }, async () => {
+  const s = store(400, {});
+  s.mute(); s.setCache(50);
+  const t = Date.now(), got = await s.give(80 * MB);
+  assert.ok(got > 0, 'something was freed; how much is not known');
+  assert.equal(s.cache(), 0);
+  assert.ok(Date.now() - t < 6000, 'the page waits 10 s for the answer');
+});
+
+test('1342: an answer from before the older kind went is no reason to say that nothing was freed', { skip }, async () => {
+  const s = store(400, {});
+  s.setCache(50); s.late();
+  assert.ok(await s.give(80 * MB) > 0);
+  assert.equal(s.cache(), 0);
 });
 
 // Finding 1340: in Firefox navigator.storage.estimate() in a worker stops the whole worker until the page's main

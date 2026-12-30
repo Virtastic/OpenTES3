@@ -54,7 +54,7 @@ export interface TradeDeps {
   ledger(entry: LedgerEntry): void;
   noteAnomaly?(accountKey: string, kind: string): void;
   /** OT3-178 (binding.ts): absent = everything tradeable. */
-  binding?: { mayTrade(from: string, to: string, id: string): boolean; handedOver(from: string, to: string, id: string): void };
+  binding?: { mayTrade(from: string, to: string, id: string, n?: number): boolean; handedOver(from: string, to: string, id: string): void };
   now(): number;
   /** OT3-294: a downed player cannot trade or be traded with. */
   downed?(id: number): boolean;
@@ -72,6 +72,8 @@ export interface TradeDeps {
   /** OT3-278: request gate. Blocked either way, either side in combat, target busy (a window,
    *  away, loading): the request is refused and nothing reaches the target. */
   blocked?(a: Player, b: Player): boolean;
+  /** Finding 2863: `to` is not to be reached by strangers, and `from` is one. */
+  shut?(from: Player, to: Player): boolean;
   inCombat?(id: number): boolean;
   busy?(id: number): boolean;
   /** Finding 1836: friends, or in one party or fellowship: their questions are not counted. */
@@ -82,6 +84,10 @@ export interface TradeDeps {
   /** OT3-505: the stolen marks (doc.stolen) move with the items. Absent = none. */
   stolenOf?(charId: string): StolenEntry[] | undefined;
   setStolen?(charId: string, list: StolenEntry[]): void;
+  /** Finding 2514: what the character's page was told to hand over and has not answered, in the record itself, so that it
+   *  outlives this process. Written with the pack it left, in one commit. Absent = not kept. */
+  handingOf?(charId: string): Handing[] | undefined;
+  setHanding?(charId: string, list: Handing[], soon?: boolean): void;
   /** OT3-650 (mail escrow): the doc writes `fn` makes and `rows` (the letter) in ONE players.db
    *  transaction (PlayerStore.batchWith); throws when nothing landed. Absent = fn() then rows(). */
   commitWith?(fn: () => void, rows: () => void): void;
@@ -90,6 +96,13 @@ export interface TradeDeps {
   /** OT3-953: a timer (test seam); returns its canceller. Absent = setTimeout, unref'd. */
   later?(ms: number, fn: () => void): () => void;
 }
+
+/** OT3-3804: what the sender's engine said of a letter's goods: what it did NOT give up (none = all of it is out of the
+ *  pack), or 'gone': its line ended before it said anything. */
+export type Heard = (letter: number, kept: Item[] | 'gone') => void;
+
+/** Finding 2514: one TradeApply's goods; `at` is its time and its name (no two of a character are alike). */
+export interface Handing { at: number; items: Item[] }
 
 /** OT3-650: what a letter carries out of a pack: the items, their per-stack states and stolen marks. */
 export interface EscrowLoad { items: Item[]; states?: States; stolen?: StolenEntry[] }
@@ -106,8 +119,13 @@ export interface LedgerEntry {
 
 /** `away` (OT3-953): this side's connection dropped at `at`; `cancel` disarms its expiry. */
 interface Side { p: Player; offer: Item[]; stage: 0 | 1 | 2; away?: { at: number; cancel: () => void }; worn?: Worn;
+  /** Finding 2860: this offer as both cards were last told it. */
+  shown?: Shown[];
   /** Finding 792: an offer of what an unanswered swap handed over, and the lock pressed after it (`lock`). */
   waiting?: { payload: string; lock?: { worn?: Worn }; cancel: () => void } }
+/** Finding 2860: a line of an offer or a letter with the stacks that would go: `st` where any is worn, charged or
+ *  holds a soul (a unit in none of them is as new), `ch` the most an enchantment holds, where the tables know it. */
+export type Shown = Item & { st?: StackState[]; ch?: number };
 /** Finding 393: what a giver wears, by record: the stacks its engine gives away last. */
 export type Worn = Map<string, NamedStack[]>;
 interface Trade { id: number; a: Side; b: Side }
@@ -116,11 +134,17 @@ interface Trade { id: number; a: Side; b: Side }
 interface Half { p: Player; gave: Item[]; gaveSt: States; answered: boolean }
 interface Swap { id: number; at: number; a: Half; b: Half }
 
+/** What a letter's commit writes of a character, and what it was before. */
+interface Escrowed { inv: Item[]; states: States; stolen?: StolenEntry[]; handing?: Handing[] }
+
+const HANDING_MAX_AGE_MS = 86_400_000; // ...and in a record no longer than this, however often the server starts anew
+const MAX_HANDING = 16;        // finding 2514: unanswered TradeApplys kept in a record
 const MAX_LINES = 12;          // distinct stacks per offer
 const ASK_TTL_MS = 30_000;
 export const ASK_COOLDOWN_MS = 10_000; // OT3-278: one ask per sender per target per 10 s
 export const ASK_PER_TARGET = 3; // OT3-278: live asks a target can hold
 export const HOLD_MS = 20_000; // longest a declaration waits on an unacked apply
+const UNHEARD_MS = 600_000;   // finding 2514: longer than a page on a dead line can come back as it was
 const ACK_GRACE_MS = 2_500;    // the apply's adds land a frame late; one more declaration's worth
 export const AWAY_GRACE_MS = 30_000; // OT3-953: a dropped side's seat at the table
 
@@ -157,7 +181,52 @@ export class Trades {
    *  (TradeApplied). Until both did, or HOLD_MS, what it handed over stays in both packs. */
   private readonly swaps = new Map<number, Swap>();
 
-  constructor(private readonly d: TradeDeps) {}
+  /** Finding 2514: what a connection that is gone was told to hand over and never answered: charId -> the goods. */
+  private readonly unheard = new Map<string, { at: number; items: Item[] }>();
+
+  /** OT3-3804: letters whose goods the sender's engine has not said it gave up yet: letter id -> who is asked. */
+  private readonly letters = new Map<number, { p: Player; heard: Heard }>();
+
+  /** Finding 2514: when this process began: what a record names from before it was never answered. */
+  private readonly born: number;
+
+  constructor(private readonly d: TradeDeps) { this.born = d.now(); }
+
+  /** A pack is told what left it and what came; the engine answers each with TradeApplied, in order. `seq` counts them in this
+   *  session: a pack declared with the newest one in it is taken at once (finding 1118, playerstate.ts). `at`: withHanding. */
+  private apply(p: Player, body: Parameters<TradeDeps['send']>[2] & { id: number; remove: Item[] }, at?: number): void {
+    (p.appliesSent ??= []).push({ id: body.id, items: body.remove.map((i) => ({ id: i.id.toLowerCase(), n: i.n })), ...(at !== undefined ? { at } : {}), seq: (p.appliesCount ?? 0) + 1 });
+    p.appliesCount = (p.appliesCount ?? 0) + 1;
+    this.d.send(p, 'TradeApply', { ...body, seq: p.appliesCount });
+  }
+
+  private lives(h: Handing): boolean { return this.d.now() - Math.max(h.at, this.born) <= UNHEARD_MS && this.d.now() - h.at <= HANDING_MAX_AGE_MS; }
+
+  /** Finding 2514: what is over is struck off the record now, and the rest when it is: else the next server would go by it again. */
+  private strikeHanding(charId: string): void {
+    const had = this.d.setHanding && this.d.handingOf?.(charId);
+    if (!had?.length) return;
+    const left = had.filter((h) => this.lives(h));
+    if (left.length < had.length) this.d.setHanding!(charId, left, true);
+    if (left.length > 0) this.later(Math.max(1000, Math.max(this.born, ...left.map((h) => h.at)) + UNHEARD_MS + 1000 - this.d.now()), () => this.strikeHanding(charId));
+  }
+
+  /** Finding 2514: this character's unanswered goods with `items` added, to be written with the pack they leave. */
+  private withHanding(charId: string, items: Item[]): { list: Handing[]; at: number } | undefined {
+    if (!this.d.setHanding || items.length === 0) return undefined;
+    const list = (this.d.handingOf?.(charId) ?? []).filter((h) => this.lives(h)).slice(1 - MAX_HANDING);
+    const at = Math.max(this.d.now(), (list.at(-1)?.at ?? 0) + 1);
+    return { list: [...list, { at, items: items.map((i) => ({ id: i.id.toLowerCase(), n: i.n })) }], at };
+  }
+
+  /** Finding 2514: how many of `recordId` this character has handed over by the record, on a connection that ended before its
+   *  page said so. What that page says it did with them meanwhile is not done. */
+  handedOverUnheard(charId: string, recordId: string): number {
+    const u = this.unheard.get(charId), id = recordId.toLowerCase();
+    if (u && this.d.now() - u.at > UNHEARD_MS) this.unheard.delete(charId);
+    const before = (this.d.handingOf?.(charId) ?? []).filter((h) => h.at < this.born && this.lives(h)); // the server was started anew since
+    return [...(this.unheard.get(charId)?.items ?? []), ...before.flatMap((h) => h.items)].reduce((n, i) => n + (i.id === id ? i.n : 0), 0);
+  }
 
   handleEvent(p: Player, name: string, value: LValue | undefined): boolean {
     if (!name.startsWith('Trade')) return false;
@@ -169,7 +238,7 @@ export class Trades {
       case 'TradeOffer': this.offer(p, str('payload')); return true;
       case 'TradeConfirm': this.confirm(p, parseWorn(body?.get('worn'))); return true;
       case 'TradeCancel': this.cancel(p, 'cancelled'); return true;
-      case 'TradeApplied': this.applied(p, body?.get('id'), body?.get('short')); return true;
+      case 'TradeApplied': this.applied(p, body?.get('id'), body?.get('short'), body?.get('seq')); return true;
       default: return false;
     }
   }
@@ -187,6 +256,12 @@ export class Trades {
     if (!t) return;
     if (standTogether(p, theirs(t, p).p, at)) return;
     this.end(p, 'moved');
+  }
+
+  /** Finding 2862: p blocked this account (or the other way round): the trade between the two ends, also one that waits for
+   *  a side whose line is down (`suspend`): it is told when it is back. What is on the table never left its pack. */
+  blockedNow(p: Player, acct: string): void {
+    if (this.partnerOf(p.id)?.accountKey === acct) this.end(p, 'cancelled');
   }
 
   /** Leaving, dying into a respawn, changing cell: a trade needs both standing there. */
@@ -218,6 +293,7 @@ export class Trades {
    *  before the old socket closed) -- is p's again, and both cards are told the table. */
   rejoin(p: Player): void {
     if (p.system) return;
+    this.strikeHanding(p.charId); // finding 2514
     let t = this.awayByChar.get(p.charId);
     let side = t && [t.a, t.b].find((s) => s.away && s.p.charId === p.charId);
     if (!t || !side) {
@@ -275,6 +351,7 @@ export class Trades {
     if ((this.asks.get(p.id) ?? []).some((a) => a.from === t.id && now - a.at < ASK_TTL_MS)) return this.accept(p, name);
     const mine = live.find((a) => a.from === p.id);
     if (mine && now - mine.at < ASK_COOLDOWN_MS) return this.refuseAsk(p, t, 'cooldown', 'cooldown');
+    if (this.d.shut?.(p, t)) return this.fail(p, 'no_such_player'); // finding 2863
     const counted = this.d.friends?.(p.accountKey, t.accountKey) !== true;
     if (counted && this.patience.spent(p.accountKey, t.accountKey, now)) return this.refuseAsk(p, t, 'cooldown', 'unanswered'); // finding 1836
     const list = live.filter((a) => a.from !== p.id);
@@ -333,7 +410,7 @@ export class Trades {
       return;
     }
     const to = theirs(t, p).p.charId;
-    const bound = items.find((i) => this.d.binding && !this.d.binding.mayTrade(p.charId, to, i.id));
+    const bound = items.find((i) => this.d.binding && !this.d.binding.mayTrade(p.charId, to, i.id, i.n));
     if (bound) return this.refuseOffer(p, t, `bound:${bound.id}`);
     mine(t, p).offer = items;
     // Any change re-opens the deal for both: what you locked is no longer what is on the table.
@@ -376,6 +453,13 @@ export class Trades {
     if (me.waiting) { me.waiting.lock = { ...(worn ? { worn } : {}) }; return; }
     if (this.held(t, p, 'TradeConfirm')) return;
     me.worn = worn;
+    // Finding 2860: accepting is of what the cards show. A gem emptied, a blade worn down or the other copy put
+    // on since the lock is another deal: both choose again, with the new figures in front of them.
+    if (me.stage === 1 && them.stage >= 1 && [me, them].some((s) => this.lessThanShown(s))) {
+      log('info', 'trade.offer_changed', { id: t.id, a: t.a.p.name, b: t.b.p.name });
+      t.a.stage = 0; t.b.stage = 0;
+      return this.push(t);
+    }
     if (me.stage === 0) me.stage = 1;
     else if (me.stage === 1 && them.stage >= 1) me.stage = 2;
     else return; // a second accept before they locked, or a resend
@@ -466,7 +550,8 @@ export class Trades {
       b: { char: t.b.p.charId, name: t.b.p.name, gave: t.b.offer },
       ...(undo !== undefined ? { reason: undo } : {}),
     };
-    this.commitTrade(entry, nextA, nextB, statesA, statesB, stolenMoved ? { a: stolenA, b: stolenB } : undefined);
+    const handA = this.withHanding(t.a.p.charId, t.a.offer), handB = this.withHanding(t.b.p.charId, t.b.offer); // finding 2514
+    this.commitTrade(entry, nextA, nextB, statesA, statesB, stolenMoved ? { a: stolenA, b: stolenB } : undefined, { a: handA?.list, b: handB?.list });
     // OT3-673: THE SWAP IS THE CREDIT. What each side received is in its doc now, and its client
     // reports every count increase 0.25 s after the TradeApply's adds land (PlayerItemAcquired,
     // identity.lua). Taken as a credit, that report was a second copy of the same items: it sat
@@ -509,15 +594,15 @@ export class Trades {
         const b = bucketOf(mineNow, i.id);
         if (b?.some(stateful)) states[i.id] = b;
       }
-      this.d.send(s.p, 'TradeApply', { id: undo === undefined ? t.id : 0, remove: named(s.offer, s === t.a ? nameA : nameB), add: o.offer, ...(Object.keys(states).length ? { states } : {}),
-        ...(stolenMoved ? { stolen: s === t.a ? stolenA : stolenB } : {}) });
+      this.apply(s.p, { id: undo === undefined ? t.id : 0, remove: named(s.offer, s === t.a ? nameA : nameB), add: o.offer, ...(Object.keys(states).length ? { states } : {}),
+        ...(stolenMoved ? { stolen: s === t.a ? stolenA : stolenB } : {}) }, (s === t.a ? handA : handB)?.at);
     }
   }
 
   /** THE COMMIT OF A TRADE: the ledger row and both sides' docs, in one synchronous step. The
    *  single call site that persists a swap (durability work hooks here). */
   private commitTrade(entry: LedgerEntry, nextA: Item[], nextB: Item[], statesA: States, statesB: States,
-    stolen?: { a: StolenEntry[]; b: StolenEntry[] }): void {
+    stolen?: { a: StolenEntry[]; b: StolenEntry[] }, handing?: { a?: Handing[]; b?: Handing[] }): void {
     this.d.ledger(entry);
     // OT3-278 (durability): both characters' packs and item states land in one transaction.
     const both = (): void => {
@@ -526,6 +611,8 @@ export class Trades {
       this.d.setStates?.(entry.a.char, statesA);
       this.d.setStates?.(entry.b.char, statesB);
       if (stolen) { this.d.setStolen?.(entry.a.char, stolen.a); this.d.setStolen?.(entry.b.char, stolen.b); }
+      if (handing?.a) this.d.setHanding?.(entry.a.char, handing.a);
+      if (handing?.b) this.d.setHanding?.(entry.b.char, handing.b);
     };
     if (this.d.atomically) this.d.atomically(both); else both();
   }
@@ -553,17 +640,43 @@ export class Trades {
       a: { char: p.charId, name: p.name, gave: want },
       b: { char: `server:${reason}`, name: reason, gave: [] },
     };
+    const hand = this.withHanding(p.charId, want); // finding 2514
     const write = (): void => {
       this.d.ledger(entry);
       this.d.setInventory(p.charId, next);
       this.d.setStates?.(p.charId, states);
+      if (hand) this.d.setHanding?.(p.charId, hand.list);
     };
     if (this.d.atomically) this.d.atomically(write); else write();
     for (const i of want) departures.depart(p, i.id, i.n);
     p.tradeHoldUntil = this.d.now() + HOLD_MS;
-    this.d.send(p, 'TradeApply', { id: 0, remove: named(want, names), add: [] });
+    this.apply(p, { id: 0, remove: named(want, names), add: [] }, hand?.at);
     log('info', 'trade.charged', { player: p.name, reason, items: want });
     return 'ok';
+  }
+
+  /** OT3-3807: a charge given back, as a letter's goods come in (escrowIn). false: not written, nothing given. */
+  refund(p: Player, items: Item[], reason: string): boolean {
+    const give = mergeItems(items), prev = this.snapshot(p.charId);
+    if (!this.commitEscrow(p.charId, prev, { inv: add(prev.inv, give), states: prev.states }, () => {})) return false;
+    this.d.ledger({ id: 0, ts: this.d.now(), reason: `refund: ${reason}`,
+      a: { char: `server:${reason}`, name: reason, gave: give }, b: { char: p.charId, name: p.name, gave: [] } });
+    this.landed(p, give, give, 'refund');
+    p.tradeHoldUntil = this.d.now() + HOLD_MS;
+    this.apply(p, { id: 0, remove: [], add: give });
+    log('info', 'trade.refunded', { player: p.name, reason, items: give });
+    return true;
+  }
+
+  /** The record has `give` again, and the engine is about to be given `land` of it. */
+  private landed(p: Player, give: Item[], land: Item[], path: string): void {
+    const sc = (p.serverCredited ??= new Map());
+    for (const i of give) departures.arrive(p, i.id, i.n);
+    for (const i of land) {
+      sc.set(i.id, (sc.get(i.id) ?? 0) + i.n);
+      itemSources.credit(p, 'trade', i.id, i.n);
+      metrics.itemCreditsApplied.inc({ path }, itemSources.applied(p, i.id, i.n)); // OT3-1022: in the doc already
+    }
   }
 
   /** OT3-650 MAIL: `items` leave p's pack INTO A LETTER, the trade's one-sided twin with the
@@ -572,8 +685,9 @@ export class Trades {
    *  (commitWith): a crash leaves the items in the pack or in the letter. The ledger row, the
    *  departure (redeclare check) and the client's TradeApply follow the commit. The letter gets
    *  the stacks' states and stolen marks with the items (`load`). `to`: the recipient's charId,
-   *  for the binding check. */
-  escrowOut(p: Player, items: Item[], to: string, reason: string, rows: (load: EscrowLoad) => number, worn?: Worn):
+   *  for the binding check. `heard` (OT3-3804): called once when the engine has answered the apply, which then bears the
+   *  letter's number below zero (id 0 is anybody's): until then the letter is not to go out. */
+  escrowOut(p: Player, items: Item[], to: string, reason: string, rows: (load: EscrowLoad) => number, worn?: Worn, heard?: Heard):
   { ok: true; id: number; load: EscrowLoad } | { ok: false; why: string } {
     const want = mergeItems(items);
     if (want.length === 0) return { ok: false, why: 'empty' };
@@ -581,7 +695,7 @@ export class Trades {
       log('warn', 'contain.trade_refused', { player: p.name, account: p.accountKey, via: 'mail' });
       return { ok: false, why: 'contained' };
     }
-    const bound = want.find((i) => this.d.binding && !this.d.binding.mayTrade(p.charId, to, i.id));
+    const bound = want.find((i) => this.d.binding && !this.d.binding.mayTrade(p.charId, to, i.id, i.n));
     if (bound) return { ok: false, why: `bound:${bound.id}` };
     this.d.foldPending?.(p);
     const inv = this.d.inventoryOf(p.charId);
@@ -598,7 +712,8 @@ export class Trades {
       ...(Object.values(carried).some((b) => b.some(stateful)) ? { states: carried } : {}),
       ...(st.to.length ? { stolen: st.to } : {}) };
     let id = 0;
-    const ok = this.commitEscrow(p.charId, prev, { inv: sub(prev.inv, want), states, stolen: st.changed ? st.from : undefined },
+    const hand = this.withHanding(p.charId, want); // finding 2514
+    const ok = this.commitEscrow(p.charId, prev, { inv: sub(prev.inv, want), states, stolen: st.changed ? st.from : undefined, handing: hand?.list },
       () => { id = rows(load); });
     if (!ok) return { ok: false, why: 'failed' };
     this.d.ledger({ id: 0, ts: this.d.now(), reason: `mail: send ${id}`,
@@ -606,7 +721,8 @@ export class Trades {
     for (const i of want) departures.depart(p, i.id, i.n);
     for (const i of want) this.d.binding?.handedOver(p.charId, to, i.id);
     p.tradeHoldUntil = this.d.now() + HOLD_MS;
-    this.d.send(p, 'TradeApply', { id: 0, remove: want, add: [], ...(st.changed ? { stolen: st.from } : {}) });
+    if (heard) this.letters.set(id, { p, heard });
+    this.apply(p, { id: heard ? -id : 0, remove: want, add: [], ...(st.changed ? { stolen: st.from } : {}) }, hand?.at);
     log('info', 'mail.escrowed', { player: p.name, mail: id, items: want });
     return { ok: true, id, load };
   }
@@ -614,12 +730,15 @@ export class Trades {
   /** OT3-650 MAIL: a letter's escrow INTO p's pack. The doc and `rows` (which empties the
    *  letter, and throws when it is already empty) are ONE commit, so a second collect -- another
    *  tab, a replay -- rolls back with nothing credited. What lands is the server's (the client's
-   *  acquisition report of it is absorbed, OT3-673), and its client is told by TradeApply. */
-  escrowIn(p: Player, load: EscrowLoad, mailId: number, fromName: string, rows: () => void): boolean {
+   *  acquisition report of it is absorbed, OT3-673), and its client is told by TradeApply.
+   *  `kept` (OT3-3804): a letter refused for its own sender, whose engine never gave this much up: the record has it
+   *  again, and the engine is not given a second one. */
+  escrowIn(p: Player, load: EscrowLoad, mailId: number, fromName: string, rows: () => void, kept: Item[] = []): boolean {
     const give = mergeItems(load.items);
+    const land = sub(give, give.map((i) => ({ id: i.id, n: Math.min(i.n, kept.reduce((n, k) => n + (k.id === i.id ? k.n : 0), 0)) })));
     const prev = this.snapshot(p.charId);
     // OT3-1063 finding 390: the letter keeps what the pack could not carry (collect refused).
-    const over = overPackCap(add(prev.inv, give));
+    const over = kept.length > 0 ? undefined : overPackCap(add(prev.inv, give));
     if (over) { log('warn', 'mail.collect_refused', { player: p.name, mail: mailId, why: `too_much:${over}` }); return false; }
     const states = cloneStates(prev.states);
     fitStates(states, prev.inv, p.name); // OT3-990
@@ -629,40 +748,35 @@ export class Trades {
     if (!ok) return false;
     this.d.ledger({ id: 0, ts: this.d.now(), reason: `mail: collect ${mailId}`,
       a: { char: `mail:${mailId}`, name: fromName, gave: give }, b: { char: p.charId, name: p.name, gave: [] } });
-    const sc = (p.serverCredited ??= new Map());
-    for (const i of give) {
-      sc.set(i.id, (sc.get(i.id) ?? 0) + i.n);
-      itemSources.credit(p, 'trade', i.id, i.n);
-      metrics.itemCreditsApplied.inc({ path: 'mail' }, itemSources.applied(p, i.id, i.n)); // OT3-1022: in the doc already
-      departures.arrive(p, i.id, i.n);
-    }
+    this.landed(p, give, land, 'mail');
     countTrade([give]);
     const out: States = {};
-    for (const i of give) {
+    for (const i of land) {
       const b = bucketOf(states, i.id);
       if (b?.some(stateful)) out[i.id] = b;
     }
     p.tradeHoldUntil = this.d.now() + HOLD_MS;
-    this.d.send(p, 'TradeApply', { id: 0, remove: [], add: give, ...(Object.keys(out).length ? { states: out } : {}),
+    this.apply(p, { id: 0, remove: [], add: land, ...(Object.keys(out).length ? { states: out } : {}),
       ...(st.changed ? { stolen: st.to } : {}) });
     log('info', 'mail.collected', { player: p.name, mail: mailId, items: give });
     return true;
   }
 
-  private snapshot(charId: string): { inv: Item[]; states: States; stolen?: StolenEntry[] } {
+  private snapshot(charId: string): Escrowed {
     const stolen = this.d.stolenOf?.(charId);
     return { inv: this.d.inventoryOf(charId).map((i) => ({ ...i })), states: cloneStates(this.d.statesOf?.(charId)),
+      ...(this.d.setHanding ? { handing: [...(this.d.handingOf?.(charId) ?? [])] } : {}),
       ...(stolen ? { stolen: stolen.map((e) => ({ ...e })) } : {}) };
   }
 
   /** The doc change and the letter in one commit. On a failure the doc is put back as it was
    *  (in memory, and written: what is on disk already is that), and false is returned. */
-  private commitEscrow(charId: string, prev: { inv: Item[]; states: States; stolen?: StolenEntry[] },
-    next: { inv: Item[]; states: States; stolen?: StolenEntry[] }, rows: () => void): boolean {
-    const write = (v: { inv: Item[]; states: States; stolen?: StolenEntry[] }) => (): void => {
+  private commitEscrow(charId: string, prev: Escrowed, next: Escrowed, rows: () => void): boolean {
+    const write = (v: Escrowed) => (): void => {
       this.d.setInventory(charId, v.inv);
       this.d.setStates?.(charId, v.states);
       if (v.stolen) this.d.setStolen?.(charId, v.stolen);
+      if (v.handing) this.d.setHanding?.(charId, v.handing);
     };
     try {
       if (this.d.commitWith) this.d.commitWith(write(next), rows);
@@ -677,7 +791,11 @@ export class Trades {
   }
 
   /** The client applied a TradeApply. `short`: what it was told to remove and did not hold. */
-  private applied(p: Player, id: LValue | undefined, short: LValue | undefined): void {
+  private applied(p: Player, id: LValue | undefined, short: LValue | undefined, seq?: LValue): void {
+    if (seq === 0) return; // stolen marks alone (worldstate.ts takeMarks): nothing left a pack
+    const heard = p.appliesSent?.findIndex((a) => (typeof seq === 'number' ? a.seq === seq : a.id === id)) ?? -1; // an older page does not say which
+    const at = heard >= 0 ? p.appliesSent!.splice(heard, 1)[0]!.at : undefined;
+    if (at !== undefined) this.d.setHanding?.(p.charId, (this.d.handingOf?.(p.charId) ?? []).filter((h) => h.at !== at), true); // finding 2514
     const swap = typeof id === 'number' ? this.swaps.get(id) : undefined;
     const me = swap && (swap.a.p.id === p.id ? swap.a : swap.b.p.id === p.id ? swap.b : undefined);
     const first = me !== undefined && !me.answered;
@@ -685,7 +803,11 @@ export class Trades {
       me.answered = true;
       if (swap.a.answered && swap.b.answered) this.swaps.delete(swap.id);
     }
-    if (p.tradeHoldUntil === undefined && !first) return;
+    // OT3-3804: said last, when this answer has had its effect on the hold: a refused letter sends an apply of its own.
+    const no = typeof id === 'number' && id < 0 ? -id : 0, asked = this.letters.get(no);
+    const letter = asked?.p.id === p.id ? asked : undefined;
+    if (letter) this.letters.delete(no);
+    if (p.tradeHoldUntil === undefined && !first) { letter?.heard(no, shortItems(short)); return; }
     if (p.tradeHoldUntil !== undefined) p.tradeHoldUntil = Math.min(p.tradeHoldUntil, this.d.now() + ACK_GRACE_MS);
     if (short instanceof Map && short.size > 0) {
       this.d.noteAnomaly?.(p.accountKey, 'trade_short');
@@ -694,8 +816,12 @@ export class Trades {
       log('warn', 'trade.short', { player: p.name, short: [...short.values()].length, ...(late ? { late } : {}) });
       if (swap && me && first && !late) this.reclaim(swap, me, short);
     }
+    letter?.heard(no, shortItems(short));
     this.settled();
   }
+
+  /** OT3-3804: a letter whose sender's engine is still asked. */
+  letterAsked(id: number): boolean { return this.letters.has(id); }
 
   /** Finding 392: the giver's engine could not remove `short` of what the swap gave (consumed
    *  in the lag), so the receiver got copies that never existed: they are taken back, at most what
@@ -706,14 +832,7 @@ export class Trades {
    *  payment is still there: nothing an unanswered swap handed over can leave a pack (lockedFor). */
   private reclaim(swap: Swap, me: Half, short: Map<unknown, LValue>): void {
     const other = me === swap.a ? swap.b : swap.a;
-    const want = new Map<string, number>();
-    for (const v of short.values()) {
-      if (!(v instanceof Map)) continue;
-      const rid = v.get('id'), n = v.get('n');
-      if (typeof rid !== 'string' || typeof n !== 'number' || !(n > 0)) continue;
-      const k = rid.toLowerCase();
-      want.set(k, (want.get(k) ?? 0) + Math.trunc(n));
-    }
+    const want = new Map(shortItems(short).map((i) => [i.id, i.n]));
     const p = this.live(me.p), to = this.live(other.p);
     this.d.foldPending?.(p);
     this.d.foldPending?.(to);
@@ -751,11 +870,24 @@ export class Trades {
   /** p's connection is gone, and with it any answer its engine still owed: nobody waits for it. The
    *  other side's own answer still counts. */
   private forgetSwaps(p: Player): void {
+    const items = (p.appliesSent ?? []).flatMap((a) => a.items);
+    delete p.appliesSent;
+    if (items.length > 0 && p.charId) {
+      const now = this.d.now(), had = this.unheard.get(p.charId);
+      for (const [k, u] of this.unheard) if (now - u.at > UNHEARD_MS) this.unheard.delete(k);
+      this.unheard.set(p.charId, { at: now, items: [...(had && now - had.at <= UNHEARD_MS ? had.items : []), ...items] });
+      this.strikeHanding(p.charId);
+    }
     for (const s of this.swaps.values()) {
       const half = s.a.p.id === p.id ? s.a : s.b.p.id === p.id ? s.b : undefined;
       if (!half) continue;
       half.answered = true;
       if (s.a.answered && s.b.answered) this.swaps.delete(s.id);
+    }
+    for (const [id, l] of this.letters) {
+      if (l.p.id !== p.id) continue;
+      this.letters.delete(id);
+      l.heard(id, 'gone');
     }
     this.settled();
   }
@@ -796,13 +928,29 @@ export class Trades {
     }
   }
 
+  /** Finding 2860: the stacks this side would give now, found as the swap finds them. */
+  private offerLines(s: Side): Shown[] {
+    if (s.offer.length === 0) return [];
+    const inv = this.d.inventoryOf(s.p.charId), states = cloneStates(this.d.statesOf?.(s.p.charId));
+    fitStates(states, inv);
+    wornLast(states, inv, s.offer, s.worn, this.d.itemMax);
+    return shownLines(s.offer, moveStates(states, {}, s.offer), this.d.itemMax);
+  }
+
+  /** What is gone from the pack altogether is the swap's own to refuse, with its own words (`execute`). */
+  private lessThanShown(s: Side): boolean {
+    if (!s.shown || shortOf(s.offer, this.d.inventoryOf(s.p.charId))) return false;
+    return plainlyLess(s.shown, this.offerLines(s), this.d.itemMax);
+  }
+
   /** Each side still connected is told the table (an away side has no socket to tell). */
   private push(t: Trade): void {
+    for (const s of [t.a, t.b]) s.shown = this.offerLines(s);
     for (const [me, them] of [[t.a, t.b], [t.b, t.a]] as const) {
       if (me.away) continue;
       this.d.send(me.p, 'TradeState', {
         id: t.id, with: them.p.name,
-        mine: me.offer, theirs: them.offer, myStage: me.stage, theirStage: them.stage,
+        mine: me.shown, theirs: them.shown, myStage: me.stage, theirStage: them.stage,
       });
     }
   }
@@ -923,6 +1071,46 @@ function add(inv: Item[], give: Item[]): Item[] {
 }
 
 const stateful = (st: StackState) => st.condition !== undefined || st.charge !== undefined || st.soul !== undefined;
+/** Finding 2860: `items` with the figures of the stacks in `states` (alike ones as one), for a card to show. */
+export function shownLines(items: readonly Item[], states: States | undefined, max?: (id: string) => ItemMax): Shown[] {
+  return items.map((i) => {
+    const st: StackState[] = [];
+    for (const one of bucketOf(states ?? {}, i.id) ?? []) {
+      const same = st.find((x) => x.condition === one.condition && x.charge === one.charge && x.soul === one.soul);
+      if (same) { same.n = (same.n ?? 1) + (one.n ?? 1); continue; }
+      st.push({ n: one.n ?? 1, ...(one.condition !== undefined ? { condition: one.condition } : {}),
+        ...(one.charge !== undefined ? { charge: one.charge } : {}), ...(one.soul !== undefined ? { soul: one.soul } : {}) });
+    }
+    const ch = max?.(i.id)?.ch;
+    return { id: i.id, n: i.n, ...(st.some(stateful) ? { st } : {}), ...(ch !== undefined && ch > 0 ? { ch } : {}) };
+  });
+}
+
+/** Finding 2860: a blade in the hand wears and a ring fills up while two people talk: under a tenth is the same deal. */
+const SAME_DEAL = 0.9;
+/** Would less go now than the cards show: another soul, or plainly less condition or charge? */
+function plainlyLess(shown: readonly Shown[], now: readonly Shown[], max?: (id: string) => ItemMax): boolean {
+  return shown.some((was, k) => {
+    const is = now[k];
+    if (!is || (!was.st && !is.st)) return false;
+    const m = max?.(was.id);
+    const runs = (l: Shown) => {
+      const st = l.st ?? [], rest = l.n - st.reduce((sum, x) => sum + (x.n ?? 1), 0);
+      return [...st, ...(rest > 0 ? [{ n: rest } as StackState] : [])]
+        .map((x) => ({ n: x.n ?? 1, h: x.condition ?? m?.h ?? Infinity, c: x.charge ?? m?.ch ?? Infinity, soul: x.soul?.toLowerCase() ?? '' }))
+        .sort((x, y) => (x.soul < y.soul ? -1 : x.soul > y.soul ? 1 : x.h !== y.h ? (x.h > y.h ? -1 : 1) : x.c !== y.c ? (x.c > y.c ? -1 : 1) : 0));
+    };
+    const a = runs(was), b = runs(is);
+    while (a.length > 0 && b.length > 0) {
+      const x = a[0]!, y = b[0]!, n = Math.min(x.n, y.n);
+      if (x.soul !== y.soul || y.h < x.h * SAME_DEAL || y.c < x.c * SAME_DEAL) return true;
+      if ((x.n -= n) === 0) a.shift();
+      if ((y.n -= n) === 0) b.shift();
+    }
+    return false;
+  });
+}
+
 function cloneStates(s: States | undefined): States {
   const out: States = {};
   for (const [k, b] of Object.entries(s ?? {})) out[k] = b.map((x) => ({ ...x }));
@@ -1055,6 +1243,18 @@ export function moveStates(from: States, to: States, items: Item[]): States {
     gone[it.id] = moved.map((st) => ({ ...st }));
   }
   return gone;
+}
+
+/** TradeApplied.short on the wire ([{id, n}]) as items, each record once. */
+function shortItems(short: LValue | Map<unknown, LValue> | undefined): Item[] {
+  const want = new Map<string, number>();
+  for (const v of short instanceof Map ? short.values() : []) {
+    if (!(v instanceof Map)) continue;
+    const rid = v.get('id'), n = v.get('n');
+    if (typeof rid !== 'string' || typeof n !== 'number' || !(n > 0)) continue;
+    want.set(rid.toLowerCase(), (want.get(rid.toLowerCase()) ?? 0) + Math.trunc(n));
+  }
+  return [...want].map(([id, n]) => ({ id, n }));
 }
 
 /** The append-only trade ledger, trades.db next to the player store. */

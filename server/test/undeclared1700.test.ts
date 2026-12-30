@@ -60,8 +60,8 @@ test("finding 1700: a report between a repair and its declaration does not undo 
   await declare({ [SWORD]: [{ n: 1, condition: 40 }], [RING]: [{ n: 1, charge: 5 }] }, worn.seq);
   // The smith is paid, or a hammer used, and the ring filled with a soul gem, on the page. Its declaration is up to 2 s away.
   const stamp = server.roster.get(a.playerId)!.itemStateSeq;
-  const early = await report({ [SWORD]: [{ n: 1, condition: 40 }], [RING]: [{ n: 1, charge: 4.8 }] });
-  assert.equal(early.seq, stamp, 'a body a fifth of a point behind is no newer word on the ring');
+  const early = await report({ [SWORD]: [{ n: 1, condition: 40 }], [RING]: [{ n: 1, charge: 4.85 }] }); // (from a fifth of a point on the body is told the figure: finding 2502)
+  assert.equal(early.seq, stamp, 'a body a hair behind is no newer word on the ring');
   assert.deepEqual([early.itemStates[SWORD], early.itemStates[RING]], [undefined, undefined],
     'nothing new: nothing is written onto the page (old: the worn sword and the empty ring came back)');
   // A raise with no cause is still put right.

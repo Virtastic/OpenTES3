@@ -128,3 +128,12 @@ test('OT3-1697: the page tells a trip from a door', { skip: existsSync(join(ROOT
   assert.equal(run('?pftravel=0', 2), 'a,b false area');
   assert.equal(run('?pfarea=0', 3), 'a,b false trip');
 });
+
+test('OT3-2405: of a cell past the grid the page is told the file object paging reads, not the moving model beside it', here, () => {
+  // What is read: the model itself; the one with an animation (r/xsiltstrider.nif) only inside the grid.
+  srcMatch(read('mwrender', 'objectpaging.cpp'), /model = Misc::ResourceHelpers::correctMeshPath\(model\);\s*if \(activeGrid && [^{]*\{\s*model = Misc::ResourceHelpers::correctActorModelPath\(/);
+  // What is named.
+  const scene = read('mwworld', 'scene.cpp');
+  srcMatch(between(scene, 'void nameModels(', '\n    }\n'), /correctMeshPath\([\s\S]{0,60}\);\s*if \(!paged\)\s*mesh = Misc::ResourceHelpers::correctActorModelPath\(mesh, vfs\);/);
+  srcMatch(between(scene, 'void Scene::collectCellFiles(', '\n    }\n'), /nameModels\(models, seen, out, pagedOnly\);/);
+});

@@ -13,7 +13,7 @@ import { isMainModule as migrateMain } from '../tools/migrate-quest-facts';
 import { isMainModule as repairMain } from '../tools/repair-fact-keys';
 
 const root = join(import.meta.dirname, '..');
-const TOOLS = ['migrate-quest-facts', 'repair-fact-keys', 'check-config', 'replay-erasures'];
+const TOOLS = ['migrate-quest-facts', 'repair-fact-keys', 'check-config', 'replay-erasures', 'stuck-journal'];
 
 test('esbuild.mjs bundles every data tool into dist/tools/', () => {
   const src = readFileSync(join(root, 'esbuild.mjs'), 'utf8');

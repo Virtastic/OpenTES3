@@ -22,7 +22,7 @@ const retail = existsSync(LIST) && BSA.every((f) => existsSync(f)) ? {} : { skip
 const N = String.raw`-?\d+(?:\.\d+)?(?:e-?\d+)?`, NAME = String.raw`(?:"[^"\\]+"|[A-Za-z][^",:#{}[\]]*)`, V = (n: number) => String.raw`\[${Array(n).fill(N).join(', ')}\]`;
 const FIX = [
   `shape: ${NAME}, vertex: \\d+(?:, position: ${V(3)})?(?:, normal: ${V(3)})?(?:, uv: ${V(2)}(?:, uvset: \\d)?)?`, `shape: ${NAME}, drop_triangle: \\d+`, `shape: ${NAME}, patch: "[^"\\\\]+"`,
-  `alpha: test(?:, shape: ${NAME})?`, String.raw`alpha: test, threshold: (?:1?\d?\d|2[0-4]\d|25[0-5])`, `collision: none, shape: ${NAME}`, `hide: ${NAME}`, `texture: \\{from: ${NAME}, to: ${NAME}\\}`,
+  `alpha: test(?:, shape: ${NAME})?`, String.raw`alpha: test, blend: keep, threshold: (?:1?\d?\d|2[0-4]\d|25[0-5]), switch: hair`, String.raw`alpha: test, threshold: (?:1?\d?\d|2[0-4]\d|25[0-5])`, `collision: none, shape: ${NAME}`, `hide: ${NAME}`, `texture: \\{from: ${NAME}, to: ${NAME}\\}`,
 ].map((s) => new RegExp(`^(?:${s})$`));
 
 /** Every line the engine could refuse or would read as something else, and every entry with what it asks for. */

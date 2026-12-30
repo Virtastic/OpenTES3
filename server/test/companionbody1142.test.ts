@@ -72,12 +72,4 @@ test('finding 1142: one who fell where it was hired lies there', async (t) => {
   assert.equal(has(back, 'deaths'), true);
   assert.deepEqual((back['moved'] as Record<string, unknown>)[X], FELL);
 });
-
-test('finding 1142: an emptied body is not laid out again', async (t) => {
-  const w = await groupWorld(t, {}, REFS);
-  const a = await w.join('Avis');
-  await companionDies(w, a, NEXT);
-  a.c.sendEvent('ContainerOpRequest', { ref, cellKey: NEXT, opId: 1, op: 'take', itemId: 'steel longsword', n: 1 });
-  await until(() => eventsOf(a.c, 'ContainerOpResult').some((r) => r['ok'] === true), 'taken');
-  assert.equal(foreign(await enters(w, a, NEXT)), undefined);
-});
+// An emptied body: finding 2932 (emptybody2932.test.ts).

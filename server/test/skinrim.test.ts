@@ -30,7 +30,7 @@ test('C1: TIER skin on every tier and the ?skin switch', page, () => {
 test('C1: a uniform branch on skinAmount (no define), both shader trees, root default 0', engine, () => {
   for (const dir of ['openmw/files/shaders', 'fsroot/resources/shaders']) {
     const p = join(root, dir, 'compatibility', 'objects.frag');
-    if (!existsSync(p)) continue;
+    if (!existsSync(join(root, dir.split('/')[0]!))) continue; // that whole tree is not here; a file gone from it is a failure
     const s = readFileSync(p, 'utf8');
     assert.match(s, /uniform float skinAmount;/, dir);
     assert.match(s, /if \(skinAmount > 0\.0\)/, dir);
@@ -40,4 +40,19 @@ test('C1: a uniform branch on skinAmount (no define), both shader trees, root de
   assert.match(rm, /new osg::Uniform\("skinAmount", 0\.f\)/);
   const npc = readFileSync(join(root, 'openmw', 'apps', 'openmw', 'mwrender', 'npcanimation.cpp'), 'utf8');
   assert.match(npc, /!Settings::shaders\(\)\.mActorSkin\)\s*return;/);
+});
+
+// OT3-3681: the light for skin went to the head part whoever wears it. A werewolf's body is one piece of clothing (WerewolfRobe),
+// which never gets it, so the head stood out lighter than the fur below it.
+test('OT3-3681: a werewolf\'s head is lit like its body, a face still gets the light for skin', engine, () => {
+  const npc = readFileSync(join(root, 'openmw', 'apps', 'openmw', 'mwrender', 'npcanimation.cpp'), 'utf8');
+  const update = npc.slice(npc.indexOf('void NpcAnimation::updateParts()'), npc.indexOf('void setSkinAmount('));
+  assert.equal(update.split('setSkinAmount(').length - 1, 2, 'the two places that light skin: the head, and the bare parts of a race');
+  assert.match(update, /&& addOrReplaceIndividualPart\(ESM::PRT_Head, -1, 1, mHeadModel\) && mObjectParts\[ESM::PRT_Head\]\s*&& mNpcType != Type_Werewolf\)[^\n]*\s*setSkinAmount\(mObjectParts\[ESM::PRT_Head\]/,
+    'the wolf keeps its head, only the light is left out');
+  assert.match(update, /MT_Skin && mObjectParts\[part\]\)\s*setSkinAmount\(mObjectParts\[part\]/);
+  // What makes the one condition enough: a wolf has no parts of a race, and its type is up to date here.
+  assert.match(npc, /if \(werewolf\)\s*return parts;/);
+  assert.match(update, /curType = getNpcType\(\);\s*if \(curType != mNpcType\)\s*\{\s*mNpcType = curType;\s*rebuild\(\);\s*return;/);
+  assert.match(readFileSync(join(root, 'openmw', 'apps', 'openmw', 'mwmechanics', 'mechanicsmanagerimp.cpp'), 'utf8'), /werewolfrobe/i);
 });

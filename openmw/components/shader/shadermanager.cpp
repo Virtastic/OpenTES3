@@ -1189,6 +1189,9 @@ namespace Shader
             case Slot::ShadowMaps:
                 slotDescr = "shadow maps";
                 break;
+            case Slot::RainCover:
+                slotDescr = "rain cover";
+                break;
             default:
                 slotDescr = "UNKNOWN";
         }
@@ -1239,6 +1242,7 @@ namespace Shader
             { "numViews", "1" },
             { "particle", "0" },
             { "particlePointLighting", "1" },
+            { "rainPointLighting", "0" }, // OT3-1232: shadervisitor.cpp sets it for the rain
             { "weatherLight", "0" }, // OT3-1175: renderingmanager.cpp sets it from [Shaders] weather light
             { "useGLES", "0" },
             { "sceneDither", "0" }, // OT3-1104: renderingmanager.cpp sets it on the web

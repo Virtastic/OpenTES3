@@ -59,6 +59,19 @@ test('finding 1819: the gates cannot be asked because our own line is gone: a he
   assert.equal(r.status, 4, r.out); assert.deepEqual(h.serves(), both(NEW)); srcMatch(r.out, /host-gate\.sh play\.example\.org/); srcNoMatch(r.out, /ROLLBACK to/);
 });
 
+test('OT3-3654: a new build whose simulator does not start is not healthy, whatever /healthz says: back to the old one; a failed start is not waited for', skip, () => {
+  for (const [env, says] of [[{}, /peer=healthy simulator:starting engine=ok/], [{ FAKE_SIM_LOST: '1', HEALTH_TIMEOUT: '600' }, /simulator:starting event:simpeer\.spawn_failed[\s\S]*not waiting any longer/]] as const) {
+    const h = new FakeHost(); const r = h.deploy([], { FAKE_NO_SIM: `sha256:${NEW}f0`, ...env });
+    assert.equal(r.status, 1, r.out.slice(-1500)); assert.deepEqual(h.serves(), both(OLD)); assert.equal(h.pin(), OLD);
+    srcMatch(r.out, says); srcMatch(r.out, /the new containers did not become healthy/); srcMatch(r.out, /run the old build and answer, and its simulator runs/);
+  }
+});
+test('OT3-3654: the way back is not done before the old build has its simulator', skip, () => {
+  const h = new FakeHost(); assert.equal(h.deploy().status, 0);
+  const r = h.deploy(['--rollback', OLD], { FAKE_NO_SIM: `sha256:${OLD}f0` });
+  assert.equal(r.status, 3, r.out); srcMatch(r.out, /simulator starting\)/);
+});
+
 test('finding 1819: a second deploy while one runs is refused', skip, async () => {
   const h = new FakeHost(); const { spawn } = await import('node:child_process'); const { join } = await import('node:path');
   const holder = spawn('flock', [join(h.dir, '.opentes3-deploy-vps.lock'), 'sleep', '30'], { detached: true });
@@ -99,6 +112,7 @@ test('finding 2128: after the stop the script says whether the game ended cleanl
     ['killed after the grace', { FAKE_ENDED: '137 false' }, /WARN: the game was KILLED.*137 false 0\)[\s\S]*\/quest set <player> BM_Ceremony2 50/],
     ['out of memory', { FAKE_ENDED: '137 true' }, /WARN: the game was KILLED.*137 true 0\)/],
     ['the world killed by its gateway, which ends with 0', { FAKE_WORLD_KILLED: '1' }, /WARN: the game was KILLED.*0 false 1\)/],
+    ['the log does not say (OT3-3656)', { FAKE_FAIL: 'logs' }, /WARN: nobody could say whether the game stopped cleanly \(0 false no-last-word\)/],
     ['docker does not say', { FAKE_ENDED: 'what?' }, /WARN: nobody could say whether the game stopped cleanly/],
   ];
   for (const [name, env, says] of cases) {

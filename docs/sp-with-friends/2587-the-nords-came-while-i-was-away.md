@@ -15,8 +15,11 @@
   stage and at the next login. At 10 itself nothing changes: the hour is the script's. Whoever fell stays dead. The rule is for every script that
   hides its object below a stage and shows it at exactly a stage of the same quest, asking for more than the journal; in the three games that is
   these six.
+- **Not a way round it, followed through the code:** the mark that a man has his gear (`ormvardequip` and the other four) is set by his line on the
+  page of whoever gave it, kept with that character (`quests.ts` memberVar), told to no other player, handed out at a cell entry or a login from
+  the character's own record only, and named by no credited stage: what B hands over cannot move A to 25, in this code or in the Christmas release.
 - **Whoever is stuck already** gets them at the next login, no help needed.
 - **Proof:** `server/test/nordsmet2587.test.ts` (the rule, the login, two players on a server, the retail list), `alsoasked764.test.ts` (nobody at 10).
   Written, **not run**. Played by nobody: unproven.
 - **Needs:** the server image. No engine image, no new quest tables.
-- **Found by:** the list of exact stages asked for in OT3-3506.
+- **Found by:** [the list of exact stages](../quest-audit/exact-stages.md) (OT3-3506).

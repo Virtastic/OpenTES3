@@ -3,7 +3,7 @@
 uniform sampler2D imageIn;
 
 #define MAX_POSITIONS 100
-uniform vec3 positions[MAX_POSITIONS];
+uniform vec4 positions[MAX_POSITIONS]; // xy, radius, strength (OT3-1196)
 uniform int positionCount;
 
 uniform float osg_SimulationTime;
@@ -24,7 +24,7 @@ void main()
     {
         float wavesize = wavesizeMultiplier * positions[i].z;
         float displace = clamp(0.2 * abs(length((positions[i].xy + offset) - gl_FragCoord.xy) / wavesize - 1.0) + 0.8, 0.0, 1.0);
-        color.rg = mix(vec2(-1.0), color.rg, displace);
+        color.rg = mix(vec2(-positions[i].w), color.rg, displace);
     }
 
     gl_FragColor = color;

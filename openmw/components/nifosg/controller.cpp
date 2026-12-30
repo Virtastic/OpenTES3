@@ -552,6 +552,31 @@ namespace NifOsg
     {
         stateset->setAttribute(
             static_cast<osg::Material*>(mBaseMaterial->clone(osg::CopyOp::DEEP_COPY_ALL)), osg::StateAttribute::ON);
+#ifdef __EMSCRIPTEN__
+        // OT3-1540: a uniform of this instance's own for the colour apply() writes, as AlphaController does (OT3-1538).
+        // The template's is shared by every copy of the mesh: all showed the colour of whichever moved last.
+        using TargetColor = Nif::NiMaterialColorController::TargetColor;
+        const osg::Material& base = *mBaseMaterial;
+        switch (mTargetColor)
+        {
+            case TargetColor::Diffuse:
+                stateset->addUniform(
+                    new osg::Uniform("osg_FrontMaterial_diffuse", base.getDiffuse(osg::Material::FRONT)));
+                break;
+            case TargetColor::Specular:
+                stateset->addUniform(
+                    new osg::Uniform("osg_FrontMaterial_specular", base.getSpecular(osg::Material::FRONT)));
+                break;
+            case TargetColor::Emissive:
+                stateset->addUniform(
+                    new osg::Uniform("osg_FrontMaterial_emission", base.getEmission(osg::Material::FRONT)));
+                break;
+            case TargetColor::Ambient:
+            default:
+                stateset->addUniform(
+                    new osg::Uniform("osg_FrontMaterial_ambient", base.getAmbient(osg::Material::FRONT)));
+        }
+#endif
     }
 
     void MaterialColorController::apply(osg::StateSet* stateset, osg::NodeVisitor* nv)

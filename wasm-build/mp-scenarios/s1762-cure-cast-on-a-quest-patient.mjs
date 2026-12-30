@@ -21,6 +21,7 @@ import { findings, pair, reaches, seam, stageByHook, stageNow, stageWithin } fro
 import { converse, scriptMove, seamRank } from './_contract.mjs';
 import { moveNear } from './_dialogue.mjs';
 import { castAt, prepareCast } from './_spell.mjs';
+import { clearFoes } from './_daedric.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -56,14 +57,22 @@ async function clear(ctx, c, rec) {
 /** `c` casts the cure at the patient until `c`'s own quest moves to 50; `o`, beside them at 10, must not move. */
 async function cure(ctx, f, p, c, o, side) {
   await c.waitFor(standingExpr(p.npc), 120_000, `${c.name} sees ${p.npc}`);
-  if (p.touch) await moveNear(ctx, c, p.npc, { side, reach: 100 });
   assert.equal(await stageNow(c, p.quest), 10, `${c.name} is not at ${p.quest} 10 before casting`);
   const was = await stageNow(o, p.quest);
   await prepareCast(c, ctx, p.spell, 'restoration');
   let done = false, casts = 0;
   for (; casts < 8 && !done; casts++) {
-    const r = await rowOf(c, p.npc);
+    // A touch goes to whoever is in front, and Lette walks about: the first play (r-s1762) went up to her once, cast eight times
+    // and had cliff racers at it all the while. So the attackers go first, and each cast starts beside her.
+    if (p.touch) {
+      await clearFoes(ctx, c, { keep: [p.npc], why: 'they take the touch, or break the cast' });
+      await moveNear(ctx, c, p.npc, { side, reach: 100 });
+    }
+    const r = await rowOf(c, p.npc), me = JSON.parse(String(await c.eval('window.omw.state.pose||"null"')));
+    const said = () => c.eval('String(window.omw.state.castAt||"")+" magicka "+String(window.omw.state.selfMagicka||"")+" health "+String(window.omw.state.selfStats||"")');
+    const before = await said();
     await castAt(c, ctx, Number.isFinite(r?.x) ? r : { x: p.pos[0], y: p.pos[1], z: p.pos[2] });
+    ctx.log(`  (${c.name}: cast ${casts + 1} from ${r && me ? Math.round(Math.hypot(r.x - me.x, r.y - me.y)) : '?'} u; before: ${before}; after: ${await said()})`);
     done = await stageWithin(c, p.quest, 50, 6_000);
   }
   assert.ok(done, `${c.name} cast "${p.spell}" at ${p.npc} ${casts} times and ${p.quest} stays at ${await stageNow(c, p.quest)}: the cure missed, or it never reached ${c.name}'s own copy (finding 480)`);

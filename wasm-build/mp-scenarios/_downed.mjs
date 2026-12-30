@@ -46,6 +46,7 @@ export async function twoPlayers(ctx, nameA = 'downa', nameB = 'downb') {
   const idA = Number(await a.eval('window.omw.state.playerId'));
   const idB = Number(await b.eval('window.omw.state.playerId'));
   await b.waitFor(`Object.keys(JSON.parse(window.omw.state.puppets||"{}")).includes(String(${idA}))`, STEP, 'B puppets A');
+  await Promise.all([a.dismissTour(), b.dismissTour()]); // keysToGame
   return { a, b, idA, idB };
 }
 
@@ -91,6 +92,14 @@ export function blowMessage(message, lines) {
   return [head, '-- the peer and the server on the blow:', ...(lines.length ? lines : ['(none: no hit line, veto, drop or down)']), ...rest].join('\n');
 }
 
+// OT3-3455: THE KEYS GO TO THE GAME. A new character has the page's first-join card open ("You are in the world"), and its
+// x has the focus. Since 3a1ecfc4a (finding 1943, 23 December) Space presses the button that has the focus, as a player
+// expects of a card that covers the game; before, the engine took it. So a hold with the card up closed the card at its end
+// and began nothing (s873 on 65b8c54f). A player has closed the card long before; so do the scenarios.
+export async function keysToGame(c, waitMs = 0) {
+  await c.dismissTour?.(waitMs);
+}
+
 // B stands right beside the body and looks at it (the prompt must appear).
 // OT3-604: frame-rate tolerant. snapto is a global event and the teleport lands two or more
 // frames later, and face: aims from self.position WHEN THE COMMAND IS READ. The old fixed 1.5 s
@@ -109,6 +118,7 @@ export function blowMessage(message, lines) {
 // varies run to run, so it failed once and passed on the retry. The reviver now
 // stands beside the server's spot (the marker), and A's pose is only the fallback.
 export async function bToBody(ctx, { a, b, idA }) {
+  await keysToGame(b);
   const pa = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
   const markOf = async () => ((await downedOf(b).catch(() => ({}))).others || []).find((o) => o.id === idA && (o.x || o.y));
   let mark = await markOf();
@@ -150,9 +160,11 @@ export function serverEvents(ctx, event, id) {
 }
 
 // OT3-278: what B's client saw, for a failure message -- the UI mode (no prompt and no hold in
-// a menu), the last thing the downed module said (it names why a hold ended), prompt/revive.
+// a menu), the last thing the downed module said (it names why a hold ended), prompt/revive, and
+// what has the keyboard: a button of the page's own keeps Space from the game (OT3-3455).
 export async function reviverState(b) {
   const ui = await b.eval('String(window.omw.state.uiMode||"?")').catch(() => '?');
   const d = await downedOf(b).catch(() => ({}));
-  return `B: uiMode=${ui} msg=${JSON.stringify(d.msg ?? null)} prompt=${JSON.stringify(d.prompt ?? null)} revive=${JSON.stringify(d.revive ?? null)}`;
+  const focus = await b.eval("(function(){ var f = document.activeElement; return f ? (f.id || f.tagName) : 'none'; })()").catch(() => '?');
+  return `B: uiMode=${ui} focus=${focus} msg=${JSON.stringify(d.msg ?? null)} prompt=${JSON.stringify(d.prompt ?? null)} revive=${JSON.stringify(d.revive ?? null)}`;
 }

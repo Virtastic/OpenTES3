@@ -25,8 +25,9 @@ const bytes = (at: number, n: number) => { const b = new Uint8Array(n); for (let
 /** One hosted file of 800 MB. `stored`: the offsets the browser's file store already holds (undefined: no such store, the Cache API).
  *  `silent`: the store's files whose opening the browser never answers (finding 883).
  *  `texts`: words that lie in the file, and where (a model's texture names).
- *  `disk`: what a flush costs the worker, and what the store was told, in order; `each`: the loading screen is still up (finding 1664). */
-export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { flushMs: number; log: string[]; each?: boolean }, texts: [number, string][] = []) {
+ *  `disk`: what a flush costs the worker, and what the store was told, in order; `each`: the loading screen is still up (finding 1664);
+ *  `calm`: ?storewait=1, `closeMs`: what closing a file costs, `stuck`: the browser never answers when the older store is to go (finding 1342). `init`: more of the page's first message, a switch. */
+export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { flushMs: number; log: string[]; each?: boolean; calm?: boolean; closeMs?: number; stuck?: boolean }, texts: [number, string][] = [], init: Msg = {}) {
   const tpl = /function workerSource\(\) \{\s*return `([\s\S]*?)`;\s*\}/.exec(readFileSync(SFS, 'utf8'));
   assert.ok(tpl, 'workerSource() template not found');
   const FILE = { url: 'https://h/mwdata/m.bsa', pkey: 'm', key: 'm.bsa', size: 400 * CHUNK };
@@ -38,7 +39,8 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
   const clearT = (e?: Timer) => { if (e) e.off = true; };
   const setI = (f: () => void, ms: number) => { const h = setT(() => {}, 0); const tick = () => { if (h.off) return; f(); setT(tick, ms); }; setT(tick, ms); return h; };
 
-  const perMs = mbit * 1e6 / 8 / 1000, flows = new Set<Flow>(), requests: Req[] = [], faults: number[] = [], broken = new Map<number, number>(), version = { n: 1, whole: false };
+  let perMs = mbit * 1e6 / 8 / 1000;
+  const flows = new Set<Flow>(), requests: Req[] = [], faults: number[] = [], broken = new Map<number, number>(), version = { n: 1, whole: false };
   let last = now, due: Timer | undefined;
   const pump = (f: Flow, r: Req) => {
     for (let p; f.left && f.credit >= (p = Math.min(PIECE, f.left)) - 1e-6;) { f.credit -= p; f.ready.push([r.end - f.left, p]); f.left -= p; r.got += p; }
@@ -51,7 +53,7 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
     last = now;
     for (const f of [...flows]) { f.credit += each; pump(f, reqOf.get(f)!); }
     clearT(due);
-    if (flows.size) due = setT(share, Math.max(0.01, Math.min(...[...flows].map((f) => Math.min(PIECE, f.left) - f.credit)) * flows.size / perMs));
+    if (flows.size && perMs) due = setT(share, Math.max(0.01, Math.min(...[...flows].map((f) => Math.min(PIECE, f.left) - f.credit)) * flows.size / perMs));
   };
   const fetch = (_url: string, o: { headers: Record<string, string>; signal: AbortSignal }) => new Promise((ok, no) => {
     let [start, to] = /bytes=(\d+)-(\d+)/.exec(o.headers.Range!)!.slice(1).map(Number) as [number, number];
@@ -86,14 +88,14 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
     match: async (k: string) => (cached.has(k) ? { body: new Blob([cached.get(k)!]).stream() } : undefined),
     put: async (k: string, r: { b: Uint8Array }) => { cached.set(k, r.b); },
     delete: async (k: string) => cached.delete(k),
-  }) };
+  }), delete: () => (disk?.stuck ? new Promise<never>(() => {}) : Promise.resolve(false)) };
   // The file store: <name>.dat (what is written where) and <name>.map (a flag byte a chunk).
-  const flags = new Uint8Array(400);
+  const flags = new Uint8Array(400), reads: number[] = [];
   for (const s of stored ?? []) flags[s / CHUNK] = 1;
   const handle = (map: boolean) => ({
-    getSize: () => flags.length, close: () => { disk?.log.push(map ? 'close map' : 'close'); },
+    getSize: () => flags.length, close: () => { disk?.log.push(map ? 'close map' : 'close'); if (!map) now += disk?.closeMs ?? 0; },
     flush: () => { if (disk) { disk.log.push(map ? 'flush map' : 'flush'); now += disk.flushMs; } },
-    read: (b: Uint8Array, o: { at: number }) => { if (map) b.set(flags.subarray(o.at, o.at + b.length)); return b.length; },
+    read: (b: Uint8Array, o: { at: number }) => { if (!map) reads.push(o.at / CHUNK); if (map) b.set(flags.subarray(o.at, o.at + b.length)); return b.length; },
     write: (b: Uint8Array, o: { at: number }) => { disk?.log.push(map ? `flag ${o.at}` : `data ${o.at / CHUNK}`); if (map) flags.set(b, o.at); return b.length; },
   });
   const dir = { getDirectoryHandle: async () => dir, getFileHandle: async (name: string) => ({ createSyncAccessHandle: () => (silent?.test(name) ? new Promise<never>(() => {}) : Promise.resolve(handle(name.endsWith('.map')))) }) };
@@ -104,7 +106,7 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
     `let onmessage;\n${tpl[1]!}\nreturn onmessage;`)((d: Msg) => said.push(d), fetch, caches, navigator, setT, clearT, setI, clearT,
     { now: () => now }, class { constructor(public b: Uint8Array) {} }) as (e: { data: Msg }) => void;
   const ctrl = new Int32Array(new SharedArrayBuffer(64)), data = new Uint8Array(new SharedArrayBuffer(CHUNK));
-  post({ data: { init: 1, ctrl: ctrl.buffer, data: data.buffer, t0: now } });
+  post({ data: { init: 1, ctrl: ctrl.buffer, data: data.buffer, t0: now, calm: disk?.calm, ...init } });
   if (disk && !disk.each) post({ data: { inPlay: 1 } }); // StreamFS.started()
 
   /** Runs the clock until `ok`; false when nothing is left that could make it so. */
@@ -123,6 +125,8 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
   let gen = 0;
   return {
     requests, said, flags,
+    /** What was read back from the store, in pieces. */
+    reads,
     /** What the next requests that do not begin with a chunk (bites) are answered with instead of their bytes: an HTTP status, one each. */
     faults,
     /** Pieces that are answered with an HTTP status, for as long as they stand here. */
@@ -131,6 +135,8 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
     version,
     now: () => now,
     file: FILE, run,
+    /** From now on nothing comes over the line any more; what is asked for is still answered with a header. */
+    die: () => { share(); perMs = 0; share(); },
     /** Any message of the page's. */
     post: (data: Msg) => post({ data }),
     wait: (ms: number) => { const t = now + ms; setT(() => {}, ms); return run(() => now >= t); },
@@ -155,10 +161,10 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
       return { ms: now - t, n: n && n - rel };
     },
     preload: (offs: number[]) => post({ data: { preload: [{ ...FILE, offs }], chunk: CHUNK, id: 2 } }),
-    /** The game's own read: how long the page is blocked in it, and whether it got its bytes. */
-    read: async (start: number, next = false) => {
+    /** The game's own read: how long the page is blocked in it, and whether it got its bytes. `pkey`: of another file, with the same bytes. */
+    read: async (start: number, next = false, pkey = FILE.pkey) => {
       const t = now, g = ++gen;
-      post({ data: { ...FILE, start, end: start + CHUNK, gen: g, chunk: CHUNK, next: next ? { start: start + CHUNK, end: start + 2 * CHUNK } : null } });
+      post({ data: { ...FILE, pkey, start, end: start + CHUNK, gen: g, chunk: CHUNK, next: next ? { start: start + CHUNK, end: start + 2 * CHUNK } : null } });
       setT(() => {}, 70_000); // fetchChunkSync gives up here
       await run(() => Atomics.load(ctrl, 0) === g || now >= t + 70_000);
       return { ms: now - t, ok: Atomics.load(ctrl, 0) === g && ctrl[1] === CHUNK };

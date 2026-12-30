@@ -159,10 +159,9 @@ test('omw_debug_msgbox: test builds only, ints only, presses through the button\
   srcNoMatch(outside, /omw_debug_msgbox\(|testMessageBoxManager|testButtons/, 'release builds carry none of it');
 });
 
-test('s304 answers the prompt once and checks the box is on screen', () => {
-  const f = new URL('../../wasm-build/mp-scenarios/s304-sp-load-order-prompt.mjs', import.meta.url);
-  if (!existsSync(f)) return;
-  const s = readFileSync(f, 'utf8');
+const s304 = new URL('../../wasm-build/mp-scenarios/s304-sp-load-order-prompt.mjs', import.meta.url);
+test('s304 answers the prompt once and checks the box is on screen', { skip: existsSync(s304) ? false : 'wasm-build/ is not part of the server image' }, () => {
+  const s = readFileSync(s304, 'utf8');
   const run = s.slice(s.indexOf('export default async function run(ctx)'));
   const step4 = run.slice(run.indexOf('// 4. Boot again'));
   srcNoMatch(step4, /pressUntilRunning\(/, 'no key repeated until the game runs: at the main menu that re-triggers the load');

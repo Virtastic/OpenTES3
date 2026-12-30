@@ -145,7 +145,10 @@ namespace MWLua
             }
             else
             {
-                newPtr = world->moveObject(ptr, destCell, pos);
+                // Finding 3849: with the spells it is under, as through a door of the engine's own (ActionTeleport). A body that
+                // moves to a cell not loaded yet leaves the scene, and its timed spells ended there: a player who walked out
+                // where nobody was lost their summon, and their Shield counted for nothing while its icon ran on.
+                newPtr = world->moveObject(ptr, destCell, pos, true, cls.isActor() && MWMP::isSimPeer());
                 if (srcCell == destCell)
                 {
                     // Only if not already registered: a same-cell move keeps the Ptr, and mp puppets

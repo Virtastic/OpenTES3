@@ -360,6 +360,33 @@ function shared.nthSlots(types, actor, slots, nth)
     return out
 end
 
+-- Finding 2787: THE PIECE BROKE, SO THE SLOT IS EMPTY, as on its owner's page, who hears of it up to two seconds later. Its
+-- twin from the pack is not put on meanwhile: Disintegrate ate that one too. `keep.put`: what was put on. The owner's word
+-- about the slot ends it (shared.wordOf). So does time: whoever took the twin in hand at once says the same word as before.
+shared.BROKE_WAIT_S = 5
+function shared.brokeOff(types, keep, slot, now)
+    local was = keep.put and keep.put[slot]
+    if not was then return false end
+    local ok, broken = pcall(shared.isBroken, types, was)
+    if not (ok and broken) then return false end
+    keep.off = keep.off or {}
+    keep.off[slot] = keep.off[slot] or now
+    return now - keep.off[slot] < shared.BROKE_WAIT_S
+end
+function shared.wore(keep, slot, item)
+    keep.put = keep.put or {}
+    keep.put[slot] = item
+    if keep.off then keep.off[slot] = nil end
+end
+-- A new push: whatever it says anew about a slot is the owner's word.
+function shared.wordOf(keep, slots, nth)
+    local was, wasNth = keep.said or {}, keep.saidNth or {}
+    for slot in pairs(keep.put or {}) do
+        if was[slot] ~= slots[slot] or wasNth[slot] ~= (nth or {})[slot] then shared.wore(keep, slot, nil) end
+    end
+    keep.said, keep.saidNth = slots, nth
+end
+
 -- setEquipment only works once the granted items exist in the inventory (createObject+moveInto
 -- lands a frame or more later): wait until every pending record is there or the deadline
 -- passes, then equip. Returns true once it has tried, and the caller drops `pending`.
@@ -408,7 +435,10 @@ function shared.equipWhenReady(types, actor, pending, deadline, now, tag, nth, k
             for i, it in ipairs(list) do if it ~= but then local c, e = fill(types, it); t[#t + 1] = tostring(it.id or i) .. ':' .. c .. ':' .. e end end
             return table.concat(t, ' ')
         end
-        if k then
+        local off = cur == nil and worn[slot] == nil and shared.brokeOff(types, keep, slot, now)
+        if off then
+            pick = nil -- finding 2787
+        elseif k then
             local was = keep[slot]
             if cur and was and was.id == id and was.k == k and was.others == others(cur) then pick = cur
             else pick = kthBest(types, list, k, cur, used) end
@@ -427,7 +457,10 @@ function shared.equipWhenReady(types, actor, pending, deadline, now, tag, nth, k
             end
         end
         if pick then used[pick] = true end
-        slots[slot] = pick or id -- a second one of the same stack: the engine splits it off by the record's name
+        if not off then
+            slots[slot] = pick or id -- a second one of the same stack: the engine splits it off by the record's name
+            shared.wore(keep, slot, pick)
+        end
     end
     local ok, err = pcall(types.Actor.setEquipment, actor, slots)
     if not ok then print('[mp] ' .. tag .. ' equip failed: ' .. tostring(err)) end
@@ -530,6 +563,17 @@ function shared.loneJump(lone, cellKey, x, y, z, now)
     if lone.cellKey ~= cellKey or type(lone.x) ~= 'number' or type(lone.y) ~= 'number' or type(lone.z) ~= 'number' then return false end
     local dx, dy, dz = x - lone.x, y - lone.y, z - lone.z
     return dx * dx + dy * dy + dz * dz <= 256 * 256
+end
+
+-- Finding 2810: A LEAP WITH A SCROLL OF ICARIAN FLIGHT CARRIES NOBODY. More than SNAP_DIST in a frame is announced like a
+-- teleport, and a slow page or a line that gives several at once put the landing past FOLLOW_RANGE: the companion beside the
+-- leader was carried up into the sky and fell from there. In the air, with a leap no ordinary body has (Acrobatics 100: 740).
+shared.FLUNG_SPEED = 2000
+function shared.flungUp(types, body, mp)
+    local okG, ground = pcall(types.Actor.isOnGround, body)
+    if not okG or ground ~= false then return false end
+    local okJ, v = pcall(mp.jumpSpeed)
+    return okJ and type(v) == 'number' and v >= shared.FLUNG_SPEED
 end
 
 -- Finding 1881: A HATCH OR A LADDER INSIDE ONE ROOM IS A DOOR, HOWEVER SHORT. 36 load doors lead 130 to 500 u on in their
@@ -750,8 +794,10 @@ end
 -- at the reporter's body (`target`) and, with `npcs`, every Combat package aimed at an NPC or a
 -- creature (isPlayerFn(target) false): "Falco Galenus"->StopCombat after the Baslod fight the
 -- same script started. A fight with another player's body goes on.
+-- Finding 3845: a package is the engine's own object (userdata), never a Lua table. This asked for a
+-- table, so it kept every one, and no ordered StopCombat ended any fight on the simulator.
 function shared.stopCombatKeeps(pkg, target, npcs, isPlayerFn)
-    if type(pkg) ~= 'table' or pkg.type ~= 'Combat' then return true end
+    if pkg == nil or pkg.type ~= 'Combat' then return true end
     if target ~= nil and pkg.target == target then return false end
     if npcs and pkg.target ~= nil and not isPlayerFn(pkg.target) then return false end
     return true
@@ -852,6 +898,36 @@ function shared.escortPackageFor(forEach, targetId)
     return found
 end
 
+-- Finding 1064: A FOLLOW CAN HAVE AN END TOO ("AiFollow player 0 x y z", AiFollowCell: the hermit who is brought to a shrine).
+-- It travels as an escort's destination does, marked `follow` (they walk behind, nobody is led), with the room's name if it is
+-- indoors. The package that `escort` asks for, aimed at `target`; `started`: see actors.lua startsNow (a Follow only).
+function shared.walkPackage(target, escort, started)
+    if type(escort) ~= 'table' or type(escort.x) ~= 'number' then return { type = 'Follow', target = target, started = started } end
+    local dest = require('openmw.util').vector3(escort.x, escort.y or 0, escort.z or 0)
+    if escort.follow ~= true then return { type = 'Escort', target = target, destPosition = dest, duration = escort.duration or 0 } end
+    return { type = 'Follow', target = target, destPosition = dest, duration = escort.duration or 0,
+        cellName = type(escort.cell) == 'string' and escort.cell ~= '' and escort.cell or nil, started = started }
+end
+-- Two destinations are one (nil: none).
+function shared.sameWalk(a, b)
+    if a == nil or b == nil then return a == b end
+    return a.x == b.x and a.y == b.y and a.z == b.z and a.follow == b.follow and a.cell == b.cell
+end
+-- The destination of the Follow package aimed at `targetId`, as an `escort` table; nil: it goes on for good.
+function shared.followEndFor(forEach, targetId)
+    local found, out = false, nil
+    pcall(forEach, function(p)
+        if found then return end
+        pcall(function()
+            if p.type ~= 'Follow' or p.target == nil or p.target.id ~= targetId then return end
+            found = true
+            local e = p.followEnd
+            if e then out = { x = e.x, y = e.y, z = e.z, duration = e.duration or 0, cell = e.cell, follow = true } end
+        end)
+    end)
+    return out
+end
+
 -- OT3-1063 (finding 243, OT3-1709): END A CONVERSATION WITH EVERY SERVICE WINDOW ON IT. A
 -- removeMode('Dialogue') under an open Barter (Training, Travel, Companion...) left the stack
 -- {Barter}: the engine (uibindings _setUiModeStack) popped both and re-pushed Barter with no
@@ -901,6 +977,17 @@ function shared.closeSessionWindows(UI)
         return
     end
     for i = #snap, keep + 1, -1 do UI.removeMode(snap[i]) end
+end
+
+-- Finding 2584: WHILE THE PAGE HAS A BOX UP, THE GAME STAYS HELD. The page asks once (player.lua uimode:on) and the
+-- hold can go behind its back: the reset of a session closes every window, and does so at each step of the first dial
+-- too; in creation the engine opens no Interface mode at all, and the next real window or loading screen shows I.UI that.
+-- `pageUp`: what the page asked last. Not over a script's question (`asking`): a new mode withdraws those.
+shared.pageUp = false
+function shared.holdForPage(UI, asking)
+    if not shared.pageUp or asking or UI.getMode() ~= nil then return false end
+    UI.addMode('Interface', { windows = {} })
+    return true
 end
 
 -- OT3-1063 finding 381: THE USE BIT A FRIEND SEES. playercontrols leaves controls.use set when a menu
@@ -989,11 +1076,52 @@ function shared.barWithout(Actor, obj, stat, s)
     local fort, drain = shared.barEffects(Actor, obj, stat)
     return shared.barAfterEffects(s.current, s.base, fort, drain, 0, 0)
 end
+-- Finding 2764: saved bars and the saved effects that hold points of them (`dyn.fx`, actors.effectsToPutBack), for a body that
+-- takes both up again: the bars to write FIRST, without those points, and the effects to add after. One that still runs on this
+-- body (the same simulator took the place up again) is left as it is, and its points stay in the bar.
+function shared.putBack(Actor, obj, dyn)
+    local bars, add, running, held, forts = { hp = dyn.hp, mp = dyn.mp, ft = dyn.ft }, {}, {}, {}, 0
+    pcall(function() for _, sp in pairs(Actor.activeSpells(obj)) do if sp.temporary and not sp.fromEquipment then running[sp.id] = true end end end)
+    for _, f in ipairs(type(dyn.fx) == 'table' and dyn.fx or {}) do
+        if not running[f.id] then
+            local fort = false
+            for _, h in ipairs(f.holds or {}) do
+                fort = fort or not h.drain
+                local t = held[h.bar] or { fort = 0, drain = 0 }
+                held[h.bar], t[h.drain and 'drain' or 'fort'] = t, t[h.drain and 'drain' or 'fort'] + h.n
+            end
+            -- Those with a Fortify first, else in the order they came: a Drain that acts before it can take health below zero.
+            if fort then forts = forts + 1; table.insert(add, forts, f) else add[#add + 1] = f end
+        end
+    end
+    for bar, t in pairs(held) do
+        local b = bars[bar]
+        if type(b) == 'table' and b.c and b.b and (bar ~= 'hp' or b.c > 0) then
+            local c = shared.barAfterEffects(b.c, b.b, t.fort, t.drain, 0, 0)
+            -- Health under 1 is death to the engine, and the Fortify that comes a moment later does not take it back.
+            bars[bar] = { c = bar == 'hp' and math.max(1, c) or c, b = b.b }
+        end
+    end
+    return bars, add
+end
 -- A gain or a spend put on a bar, by the same rules: a gain fills up to the base and does nothing to
 -- a bar a Fortify holds above it; a spend stops at zero and does not lift a bar a Drain holds below.
 function shared.barChanged(cur, base, change)
     if change > 0 then return cur >= base and cur or math.min(base, cur + change) end
     return cur <= 0 and cur or math.max(0, cur + change)
+end
+
+-- Finding 2675: a struck player's cry, as the simulator picked it: said by this body, unless it is saying something. The words
+-- (for who has subtitles on) are in the game's own files.
+function shared.cryOut(core, body, file)
+    if core.sound.isSayActive(body) then return end
+    local words
+    pcall(function()
+        for _, info in ipairs(core.dialogue.voice.records.hit.infos) do
+            if info.sound == file then words = info.text break end
+        end
+    end)
+    core.sound.say(file, body, words ~= '' and words or nil)
 end
 
 return shared

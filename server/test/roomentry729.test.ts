@@ -119,8 +119,9 @@ test('729: a room says "just come in" for one frame, to the first who comes in, 
 
 test('729: the peer\'s CellChanged asks for the script\'s own room; outdoors and on a client nothing changes', engine, () => {
   const op = readFileSync(join(root, 'mwscript/cellextensions.cpp'), 'utf8');
-  srcMatch(op.slice(op.indexOf('class OpCellChanged'), op.indexOf('class OpTestCells')), /getReference\(false\)[\s\S]*hasCellChangedFor\(/);
+  srcMatch(op.slice(op.indexOf('class OpCellChanged'), op.indexOf('class OpTestCells')), /getReference\(false\)[\s\S]*scriptAskedCellChanged\(ref/);
   const scene = readFileSync(join(root, 'mwworld/scene.cpp'), 'utf8');
+  srcMatch(scene, /const bool arrived = hasCellChangedFor\(cell\);\s*if \(!MWMP::isClient\(\)[^{}]*return arrived;/); // finding 2664
   const asks = scene.slice(scene.indexOf('bool Scene::hasCellChangedFor('), scene.indexOf('const Scene::CellStoreCollection& Scene::getActiveCells'));
   srcMatch(asks, /!MWMP::isSimPeer\(\)[\s\S]*isExterior\(\)[\s\S]*return mCellChanged;[\s\S]*mRoomEntry\.entered\(/);
   const mark = scene.slice(scene.indexOf('void Scene::markCellAsUnchanged()'), scene.indexOf('void Scene::insertCell('));

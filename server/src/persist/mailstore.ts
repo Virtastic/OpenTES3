@@ -9,8 +9,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Item, States } from '../core/trade';
 import type { StolenEntry } from '../core/stolen';
 
-/** What a letter holds: the items, the per-stack states and stolen marks that left with them. */
-export interface Escrow { items: Item[]; states?: States; stolen?: StolenEntry[] }
+/** What a letter holds: the items, the per-stack states and stolen marks that left with them. `waits` (OT3-3804): the
+ *  sender's engine has not said yet that it gave them up; such a letter is in nobody's box (`waits` below). */
+export interface Escrow { items: Item[]; states?: States; stolen?: StolenEntry[]; waits?: true }
+
+/** OT3-3804: not sent yet. One that went back to its sender waits for nobody. */
+export const waits = (m: Pick<MailRow, 'escrow' | 'returned'>): boolean => m.escrow?.waits === true && !m.returned;
+const WAITS = "returned = 0 AND escrow IS NOT NULL AND json_extract(escrow, '$.waits') IS 1";
 
 export interface MailRow {
   id: number;
@@ -71,12 +76,33 @@ export class MailStore {
 
   /** A character's mailbox, newest first. */
   inbox(toChar: string, limit = 100): MailRow[] {
-    return (this.db.prepare('SELECT * FROM mail WHERE to_char = ? ORDER BY id DESC LIMIT ?').all(toChar, limit) as unknown as Raw[])
+    return (this.db.prepare(`SELECT * FROM mail WHERE to_char = ? AND NOT (${WAITS}) ORDER BY id DESC LIMIT ?`).all(toChar, limit) as unknown as Raw[])
       .map(fromRaw);
   }
 
-  count(toChar: string): number {
-    return (this.db.prepare('SELECT count(*) AS n FROM mail WHERE to_char = ?').get(toChar) as { n: number }).n;
+  /** OT3-3804: the engine gave the goods up: the letter goes out. False when it is no longer waiting. */
+  goesOut(id: number): boolean {
+    return Number(this.db.prepare(`UPDATE mail SET escrow = json_remove(escrow, '$.waits') WHERE id = ? AND ${WAITS}`).run(id).changes) === 1;
+  }
+
+  /** OT3-3804: a letter that never went out, or came back meanwhile, ends on `db` (the caller's transaction: its goods go
+   *  into its sender's record there). Throws when it is not `sender`'s to take back. */
+  takeBack(db: DatabaseSync, id: number, sender: string): void {
+    const n = Number(db.prepare(`DELETE FROM mail WHERE id = ? AND escrow IS NOT NULL
+      AND ((from_char = ? AND ${WAITS}) OR (to_char = ? AND returned = 1))`).run(id, sender, sender).changes);
+    if (n !== 1) throw new Error('mail.escrow_gone');
+  }
+
+  /** OT3-3804: letters still waiting that were written before `before` (their server went down in between). */
+  waitingSince(before: number): number[] {
+    return (this.db.prepare(`SELECT id FROM mail WHERE ${WAITS} AND sent_at <= ? LIMIT 500`).all(before) as { id: number }[]).map((r) => r.id);
+  }
+
+  /** What lies in the box, and what `from` have on its way there: a letter that waits (OT3-3804) is not in the box, so it
+   *  counts against its own writer alone. */
+  count(toChar: string, from: string[] = []): number {
+    return (this.db.prepare(`SELECT count(*) AS n FROM mail WHERE to_char = ? AND (NOT (${WAITS}) OR from_char IN (SELECT value FROM json_each(?)))`)
+      .get(toChar, JSON.stringify(from)) as { n: number }).n;
   }
 
   /** Letters these characters wrote that still lie there (what came back to its sender is not one). */
@@ -95,8 +121,9 @@ export class MailStore {
       .get(fromChar, since) as { n: number }).n;
   }
 
+  /** Everything in the box; what still waits (OT3-3804) is not in it, and comes as new. */
   markSeen(toChar: string): void {
-    this.db.prepare('UPDATE mail SET seen = 1 WHERE to_char = ? AND seen = 0').run(toChar);
+    this.db.prepare(`UPDATE mail SET seen = 1 WHERE to_char = ? AND seen = 0 AND NOT (${WAITS})`).run(toChar);
   }
 
   /** Deletes an EMPTY letter (no escrow) of `toChar`. False when it is not theirs or still holds items. */
@@ -135,7 +162,7 @@ export class MailStore {
 }
 
 /** The sender name of a letter whose writer was erased. */
-const DELETED = '(deleted)';
+export const DELETED = '(deleted)';
 
 /** OT3-650, on erasing a character: a letter TO them still holding someone else's items goes
  *  back to that sender; every other letter to them goes. Letters they WROTE lose their words and

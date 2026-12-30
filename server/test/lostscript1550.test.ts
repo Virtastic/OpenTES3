@@ -12,7 +12,8 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 import { missedStageActs, SERVES, stageActRefs } from '../src/phase/stageenable';
 import { factsOf } from './esmfacts';
 import { tmpDataDir } from './helpers';
-import { DREAMS, LAST_DREAM, RUNS_WHILE, SHARED_OUT, repairStuck, type Asked, type StuckRepairTables } from '../src/core/stuckrepair';
+import { krishNeeded } from '../src/phase/respawndead';
+import { ci, DREAMS, LAST_DREAM, RUNS_WHILE, SHARED_OUT, WOLFS_SIEGE, repairStuck, type Asked, type StuckRepairTables } from '../src/core/stuckrepair';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import { MW } from './esmfacts';
 import { frame, newWorld, nextMove, parse, play, rng } from './scriptplay';
@@ -179,7 +180,7 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
   const login = stages.flatMap(({ q, i }) => missedStageActs(effects, of, { journal: { [q]: i } }));
   assert.deepEqual(login.map((r) => r.target).filter((id) => SERVES.has(id)), []);
   assert.deepEqual([login.filter((r) => r.op === 'move').length, login.length], [5, 33], 'as listed in the finding');
-  for (const c of SHARED_OUT) {
+  for (const c of [...SHARED_OUT, ...WOLFS_SIEGE]) {
     let there = 0;
     for (const id of c.dead) {
       const own = (scripts.get(carries.get(id) ?? '') ?? '').toLowerCase().replace(/;.*$/gm, '');
@@ -219,6 +220,28 @@ test('finding 1553: who shared a quest\'s enemies out with a friend, and has the
   const five = { 'mol gro-shat': 1, 'mazorn gro-gar': 1, 'mus roscius': 1, sorian: 1 };
   assert.deepEqual(run({ journal: { bm_smugglers: 93 }, kills: { ...five, 'gualtierus spurius': 1 } }), [[1553], { smugdead: 5 }]);
   assert.deepEqual(run({ journal: { bm_smugglers: 93 }, kills: { ...five, sorian: 3 } }), [[], undefined], 'four of them, one twice');
+});
+
+test('finding 2742: a werewolf who has killed the eight trolls and is short of their count has it back, and Krish is the ninth', () => {
+  const siege = (kills: number, trolls: number, count: number, stage = 50): PlayerDoc =>
+    ({ journal: { BM_FrostGiant2: stage }, kills: { bm_icetroll_fg_uni: kills }, globals: { TrollsDead: trolls, KrishCount: count } });
+  const run = (d: PlayerDoc): unknown[] => { const n = repairStuck(T, d, 1).map((r) => r.finding), g = d.globals!; return [n, ci(g, 'trollsdead'), ci(g, 'krishcount')]; };
+  assert.deepEqual(run(siege(8, 6, 6)), [[1553, 1553], 8, 8]);
+  assert.deepEqual(run(siege(8, 6, 7)), [[1553, 1553], 8, 8], 'Krish counted, two trolls lost: he falls once more');
+  assert.deepEqual(run(siege(8, 8, 8)), [[], 8, 8]);
+  assert.deepEqual(run(siege(8, 8, 9)), [[2742], 8, 9], 'nothing is missing but the stage (below)');
+  for (const [kills, stage] of [[7, 50], [8, 0], [8, 70]] as const) assert.deepEqual(run(siege(kills, 6, 6, stage)), [[], 6, 6]);
+  // What the repair leaves is what `krishNeeded` waits for.
+  assert.equal(krishNeeded(0, 50, 8, 8), true);
+  // All nine counted and no 70: a page that closed in that moment, or a count that went past the nine the script asks for.
+  const done = (count: number, stage = 50): PlayerDoc => ({ ...siege(8, 8, count, stage), journalLog: [{ q: 'BM_FrostGiant2', i: stage, d: 3, m: 7, dm: 3 }] });
+  for (const count of [9, 10]) {
+    const d = done(count);
+    assert.deepEqual(repairStuck(T, d, 1).map((r) => r.finding), [2742]);
+    assert.deepEqual([d.journal, d.journalLog!.map((e) => e.i)], [{ BM_FrostGiant2: 70 }, [50, 70]]);
+    assert.deepEqual(repairStuck(T, d, 1), [], 'once');
+  }
+  for (const d of [done(8), done(9, 10), done(9, 70), done(9, 100)]) { const was = structuredClone(d.journal); repairStuck(T, d, 1); assert.deepEqual(d.journal, was); }
 });
 
 test('finding 1553: where only the dead ones\' script writes the stage, the last death is owed to them once more', () => {

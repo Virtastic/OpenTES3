@@ -33,7 +33,7 @@ test('the shader: at 2 the light stops at 1, indoors (0) and on a lamp-only day 
 test('the engine: both kinds of effect and the bolts carry the value, with the particles\' switch', opts, () => {
   const lm = read('components', 'sceneutil', 'lightmanager.cpp');
   const fn = lm.slice(lm.indexOf('void capEffectLight('), lm.indexOf('LightManager* findLightManager('));
-  srcMatch(fn, /#ifdef __EMSCRIPTEN__[\s\S]*if \(Settings::shaders\(\)\.mWebParticleClamp\)\s*stateset->getOrCreateUniform\("webDayCap", osg::Uniform::FLOAT\)->set\(2\.f\);[\s\S]*#endif/);
+  srcMatch(fn, /#ifdef __EMSCRIPTEN__[\s\S]*if \(Settings::shaders\(\)\.mWebParticleClamp\)\s*stateset->getOrCreateUniform\("webDayCap", osg::Uniform::FLOAT\)->set\(sFlameGlow \? WebClamps::sSpellGlow : 2\.f\);[\s\S]*#endif/);
   for (const f of ['effectmanager.cpp', 'animation.cpp'])
     srcMatch(read('apps', 'openmw', 'mwrender', f), /if \(useAmbientLight\)\s*\{[^}]*configureSunAmbientOverride\([^;]*;\s*SceneUtil::capEffectLight\(node->getOrCreateStateSet\(\)\);\s*\}/, f);
   const pm = read('apps', 'openmw', 'mwworld', 'projectilemanager.cpp');

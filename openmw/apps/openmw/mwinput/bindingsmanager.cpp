@@ -1,6 +1,7 @@
 #include "bindingsmanager.hpp"
 
 #include <filesystem>
+#include <fstream>
 
 #include <MyGUI_EditBox.h>
 
@@ -21,6 +22,14 @@ namespace MWInput
 {
     static const int sFakeDeviceId = 1; // As we only support one controller at a time, use a fake deviceID so we don't
                                         // lose bindings when switching controllers
+
+#ifdef __EMSCRIPTEN__
+    // Beside the stored keys: they were written by a build that has Sneak on C (finding 1740).
+    static std::filesystem::path sneakMark(const std::filesystem::path& userFile)
+    {
+        return userFile.parent_path() / "sneak_on_c";
+    }
+#endif
 
     void clearAllKeyBindings(ICS::InputControlSystem* inputBinder, ICS::Control* control)
     {
@@ -180,8 +189,27 @@ namespace MWInput
         mListener = std::make_unique<BindingsListener>(mInputBinder.get(), this);
         mInputBinder->setDetectingBindingListener(mListener.get());
 
+#ifdef __EMSCRIPTEN__
+        // Finding 1740 (OT3-2804): Ctrl + W, sneaking forward, closes the tab on Windows and Linux, and no page can stop it. In
+        // the browser Sneak is on C. Keys stored before that have it moved from the left Ctrl once; saveBindings leaves the
+        // mark, so whoever puts it back on Ctrl keeps it there.
+        const bool moveSneak = userFileExists && !std::filesystem::exists(sneakMark(mUserFile));
+#endif
         loadKeyDefaults();
         loadControllerDefaults();
+#ifdef __EMSCRIPTEN__
+        if (moveSneak)
+        {
+            ICS::Control* sneak = mInputBinder->getChannel(A_Sneak)->getAttachedControls().front().control;
+            if (mInputBinder->getKeyBinding(sneak, ICS::Control::INCREASE) == SDL_SCANCODE_LCTRL
+                && !mInputBinder->isKeyBound(SDL_SCANCODE_C))
+            {
+                clearAllKeyBindings(mInputBinder.get(), sneak);
+                mInputBinder->addKeyBinding(sneak, SDL_SCANCODE_C, ICS::Control::INCREASE);
+            }
+            saveBindings();
+        }
+#endif
 
         for (int i = 0; i < A_Last; ++i)
         {
@@ -267,7 +295,11 @@ namespace MWInput
         defaultKeyBindings[A_QuickKeysMenu] = SDL_SCANCODE_F1;
         defaultKeyBindings[A_Console] = SDL_SCANCODE_GRAVE;
         defaultKeyBindings[A_Run] = SDL_SCANCODE_LSHIFT;
+#ifdef __EMSCRIPTEN__
+        defaultKeyBindings[A_Sneak] = SDL_SCANCODE_C; // finding 1740
+#else
         defaultKeyBindings[A_Sneak] = SDL_SCANCODE_LCTRL;
+#endif
         defaultKeyBindings[A_AutoMove] = SDL_SCANCODE_Q;
         defaultKeyBindings[A_Jump] = SDL_SCANCODE_E;
         defaultKeyBindings[A_Journal] = SDL_SCANCODE_J;
@@ -714,6 +746,9 @@ namespace MWInput
             {
                 std::filesystem::rename(Files::pathFromUnicodeString(newFileName), mUserFile);
                 Log(Debug::Info) << "Saved input bindings: " << mUserFile;
+#ifdef __EMSCRIPTEN__
+                std::ofstream(sneakMark(mUserFile)) << "1\n";
+#endif
             }
             else
             {

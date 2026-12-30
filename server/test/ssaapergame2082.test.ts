@@ -36,7 +36,7 @@ test('finding 2082: before the engine is up the new size is what its window is m
   const canvas = { width: 2560, height: 1440 };
   const win: Record<string, unknown> = { devicePixelRatio: 1, innerWidth: 1280, innerHeight: 720, __baseScale: 1, __ssaaCurrent: 2, __guiScale: 2, __canvasSnap: 1 };
   Object.assign(box, { window: win, canvas, append: () => {}, localStorage: { setItem: (k: string, v: string) => { win[k] = v; } }, omwCanvasSnap: (w: number, h: number) => ({ w, h }) });
-  vm.runInNewContext(html.slice(at, end), box);
+  vm.runInNewContext(`${pageFn(html, 'omwScreenBox')}\n${pageFn(html, 'omwGuiScale')}\n${html.slice(at, end)}`, box);
   (win.__omwSetSSAA as (f: number) => void)(1);
   assert.deepEqual([win.__renderW, win.__renderH, win.__guiScale, canvas.width, canvas.height, win.opentes3_ss], [1280, 720, 1, 1280, 720, '1']);
 });

@@ -174,6 +174,29 @@ int main(int argc, char** argv)
     check(threw, "a rule naming an unknown class is refused");
     check(MaterialTable::parse("").lookup("textures/anything.dds").mClass == "default", "no file: everything is the default");
 
+    // OT3-3645: old black iron, with the switch alone.
+    {
+        const MaterialTable aged = MaterialTable::parse(text, true);
+        const auto same = [&](const char* name) { return aged.lookup(name).mClass == t.lookup(name).mClass; };
+        const Material was = t.lookup("textures/tx_metal_strip_01.dds"), now = aged.lookup("textures/tx_metal_strip_01.dds");
+        check(was.mClass == "arch-metal" && now.mClass == "old-iron", "aged iron: the bands of doors, with the switch alone",
+            was.mClass + " " + now.mClass);
+        bool rest = same("tx_wood_brown_posts_02") && same("tx_dwrv_wall60") && same("tx_a_steel_helmet") && same("tx_w_iron_dagger");
+        for (const char* name : { "tx_metal_silver", "tx_metal_silver_strip_01", "tx_metal_pewter_01", "tx_metal_brass_01",
+                 "tx_metal_6th_strip", "tx_daed_metal_01", "tx_mh_metal_01", "tx_metal_key_01" })
+            rest = rest && same(name);
+        rest = rest && same("tx_metal ring_01"); // brass by its colour
+        check(rest && aged.lookup("tx_s_metal_strip").mClass == "old-iron" && aged.lookup("tx_s_metal_lock").mClass == "old-iron",
+            "aged iron: silver, pewter, brass and the metal of ruins and gear stay");
+        check(now.mNormal == was.mNormal && now.mWet == was.mWet, "aged iron: the same relief");
+        check(aged.hash() != t.hash() && t.hash() == MaterialTable::parse(text, false).hash(), "aged iron: another table, another number");
+        // Seen from the front, what it mirrors of the horizon (0.89 on a clear day), against its paint (0.16) in the shade of a clear morning (0.7).
+        const auto mirrored = [](const Material& m) { return P::envBRDF(m.mF0[0], m.mRoughness, 1.f) * (1.f - m.mRoughness) * 0.89f; };
+        const float paint = 0.16f * 0.7f;
+        check(mirrored(was) > 1.2f * paint && mirrored(now) < 0.35f * paint, "aged iron: its own paint is what one sees",
+            str(mirrored(was)) + " " + str(mirrored(now)) + " " + str(paint));
+    }
+
     // PBR-lite maths (OT3-1199): GGX is normalised -- the projected lobe integrates to 1.
     for (float rough : { 0.2f, 0.5f, 0.85f })
     {
@@ -218,6 +241,16 @@ int main(int argc, char** argv)
         }
     }
     check(near(P::schlick(0.04f, 1.f), 0.04f) && near(P::schlick(0.04f, 0.f), 1.f), "Schlick: f0 head-on, 1 at grazing");
+    {
+        // OT3-2885: a mossy rock (the default class, roughness 0.85) against a low sun, seen at a flat angle.
+        const float rock = 0.85f * 0.85f, metal = 0.35f * 0.35f;
+        const auto grazing = [](float alpha, float f0, bool dull) { return P::specular(0.99f, 0.15f, 0.15f, 0.1f, alpha, f0, dull); };
+        check(near(P::grazing(0.04f, rock), 0.15f) && near(P::grazing(0.9f, metal), 0.9f), "dull edges: 1 - roughness, never under f0");
+        check(grazing(rock, 0.04f, true) < 0.25f * grazing(rock, 0.04f, false), "dull edges: rough stone keeps its colour against a low sun",
+            str(grazing(rock, 0.04f, true)) + " of " + str(grazing(rock, 0.04f, false)));
+        check(P::specular(1.f, 1.f, 1.f, 1.f, rock, 0.04f, true) == P::specular(1.f, 1.f, 1.f, 1.f, rock, 0.04f), "dull edges: head-on nothing changes");
+        check(grazing(0.15f * 0.15f, 0.04f, true) > 0.8f * grazing(0.15f * 0.15f, 0.04f, false), "dull edges: soaked ground still shines");
+    }
     // OT3-2213: whole names only, any path and case; what shows a small copy of itself is not in it.
     check(t.grainCount() > 150 && t.hasGrain("Textures\\Tx_AI_Grass_01.dds") && t.hasGrain("textures/tx_stucco_old00.tga"),
         "grain: even ground and plaster", std::to_string(t.grainCount()));

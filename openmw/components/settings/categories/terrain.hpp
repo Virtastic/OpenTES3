@@ -39,6 +39,10 @@ namespace Settings
             "object paging min size cost multiplier", makeMaxStrictSanitizerFloat(0) };
         SettingValue<bool> mObjectPagingScriptState{ mIndex, "Terrain", "object paging script state" };
         SettingValue<bool> mObjectPagingLamps{ mIndex, "Terrain", "object paging lamps" };
+        SettingValue<bool> mObjectPagingPose{ mIndex, "Terrain", "object paging pose" }; // OT3-1408
+        SettingValue<bool> mObjectPagingEaseMotion{ mIndex, "Terrain", "object paging ease motion" }; // OT3-1408
+        SettingValue<bool> mWebGroundOnePass{ mIndex, "Terrain", "web ground one pass" }; // OT3-1073
+        SettingValue<bool> mObjectPagingNearestUse{ mIndex, "Terrain", "object paging nearest use" }; // OT3-3718
         SettingValue<bool> mWaterCulling{ mIndex, "Terrain", "water culling" };
         SettingValue<bool> mWebCompositeCheck{ mIndex, "Terrain", "web composite check" };
     };

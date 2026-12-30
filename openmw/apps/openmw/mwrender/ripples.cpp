@@ -13,6 +13,8 @@
 #include <components/sceneutil/color.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/glextensions.hpp>
+#include <components/sceneutil/rendertargets.hpp>
+#include <components/sceneutil/teststill.hpp>
 #include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
 
@@ -64,7 +66,7 @@ namespace MWRender
 
             stateset->addUniform(new osg::Uniform("offset", osg::Vec2f()));
             stateset->addUniform(new osg::Uniform("positionCount", 0));
-            stateset->addUniform(new osg::Uniform(osg::Uniform::Type::FLOAT_VEC3, "positions", 100));
+            stateset->addUniform(new osg::Uniform(osg::Uniform::Type::FLOAT_VEC4, "positions", 100));
             stateset->addUniform(new osg::Uniform("rippleReset", 0)); // OT3-1174
             stateset->setAttributeAndModes(new osg::Viewport(0, 0, static_cast<int>(mLayout.mSize), static_cast<int>(mLayout.mSize)));
             mState[i].mStateset = stateset;
@@ -180,8 +182,28 @@ namespace MWRender
         const float size = static_cast<float>(mLayout.mSize);
 
         const double simulationTime = frameStamp.getSimulationTime();
-        const double frameDuration = simulationTime - mLastSimulationTime;
+        double frameDuration = simulationTime - mLastSimulationTime;
         mLastSimulationTime = simulationTime;
+
+#ifdef OMW_TEST_HOOKS
+        // OT3-1193: a hold begins with a flat map, and one wake of its own stirs it instead of whoever is in the water.
+        if (const auto& still = SceneUtil::TestStill::clock(); still.held())
+        {
+            static int sStillRun = 0;
+            if (sStillRun != still.run())
+            {
+                sStillRun = still.run();
+                mAsleep = true;
+                mRemainingWaveTime = 0;
+                frameDuration = 1.5 / updateFrequency; // the one step that clears the map
+            }
+            mPositionCount = 0;
+            const osg::Vec3f from = MWMechanics::getPlayer().getRefData().getPosition().asVec3();
+            if (SceneUtil::TestStill::Spot spot; still.wake(spot))
+                emit(osg::Vec3f(from.x() + spot.mX, from.y() + spot.mY, 0.f), 12.f, 1.f);
+            mLastStampTime = simulationTime; // the map does not fall asleep
+        }
+#endif
 
         // OT3-1174 (WR1): every exterior has water, so the two full-map passes ran on every
         // exterior frame, away from any water too. With no stamp for kSleepAfter seconds the
@@ -234,11 +256,12 @@ namespace MWRender
 
         for (std::size_t i = 0; i < mPositionCount; ++i)
         {
-            osg::Vec3f pos = mPositions[i]
+            const osg::Vec4f& stamp = mPositions[i];
+            osg::Vec3f pos = osg::Vec3f(stamp.x(), stamp.y(), stamp.z())
                 - osg::Vec3f(mCurrentPlayerPos.x() * worldScale, mCurrentPlayerPos.y() * worldScale, 0.0)
                 + osg::Vec3f(size * worldScale / 2, size * worldScale / 2, 0.0);
             pos /= worldScale;
-            positions->setElement(static_cast<unsigned>(i), pos);
+            positions->setElement(static_cast<unsigned>(i), osg::Vec4f(pos, stamp.w()));
         }
         positions->dirty();
 
@@ -292,6 +315,10 @@ namespace MWRender
             }
         };
         const GLuint groups = static_cast<GLuint>(mLayout.mSize / 16);
+
+        if (!mUseCompute)
+            for (const osg::ref_ptr<osg::Texture2D>& texture : mTextures)
+                SceneUtil::makeTarget(state, texture.get()); // OT3-3289: not by the framebuffers below
 
         state.pushStateSet(frameState.mStateset);
         // OT3-1180: one step = the blobber (texture 0 -> 1) and the simulation (1 -> 0), so the
@@ -356,7 +383,7 @@ namespace MWRender
         return mTextures[0];
     }
 
-    void RipplesSurface::emit(const osg::Vec3f pos, float sizeInCellUnits)
+    void RipplesSurface::emit(const osg::Vec3f pos, float sizeInCellUnits, float strength)
     {
         // Emitted positions are reset every frame, don't bother wrapping around when out of buffer space
         if (mPositionCount >= mPositions.size())
@@ -364,7 +391,7 @@ namespace MWRender
             return;
         }
 
-        mPositions[mPositionCount] = osg::Vec3f(pos.x(), pos.y(), sizeInCellUnits);
+        mPositions[mPositionCount] = osg::Vec4f(pos.x(), pos.y(), sizeInCellUnits, strength);
 
         mPositionCount++;
     }
@@ -402,9 +429,9 @@ namespace MWRender
         return mRipples->getColorTexture();
     }
 
-    void Ripples::emit(const osg::Vec3f pos, float sizeInCellUnits)
+    void Ripples::emit(const osg::Vec3f pos, float sizeInCellUnits, float strength)
     {
-        mRipples->emit(pos, sizeInCellUnits);
+        mRipples->emit(pos, sizeInCellUnits, strength);
     }
 
     void Ripples::setPaused(bool paused)

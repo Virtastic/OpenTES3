@@ -49,6 +49,8 @@ type Inbox = { json: JsonMsg[]; events: EventMsg[]; batches: BatchMsg[]; actorBa
 export class TestClient {
   // Overridden before hello() by callers that model a non-simulating participant.
   simulatesActors = true;
+  /** Finding 2501: a page whose engine turns a werewolf back unseen. */
+  quietTurn = false;
   // Phase H: a headless sim peer sets this; the server then keeps it out of the player
   // list, playerCount and maxPlayers. Default false = an ordinary human client.
   system = false;
@@ -209,6 +211,7 @@ export class TestClient {
       t: 'SessionHello', proto: 3, engineHash, lserVersion: 0, manifest,
       simulatesActors: this.simulatesActors,
       ...(this.system ? { system: true } : {}),
+      ...(this.quietTurn ? { quietTurn: true } : {}),
     });
   }
 

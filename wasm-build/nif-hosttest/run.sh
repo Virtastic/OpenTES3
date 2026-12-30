@@ -57,6 +57,16 @@ $CXX -Wall -Wextra -c "${INC[@]}" "$O/components/nif/meshfixes.cpp" -o "$OBJ/mes
 $CXX -c "${INC[@]}" -DOPENMW_MESHFIXES_YAML="\"$O/files/data/meshfixes/meshfixes.yaml\"" \
   "$O/apps/components_tests/nif/testmeshfixes.cpp" -o "$OBJ/testmeshfixes.o"
 $CXX -Wall -Wextra -c "${INC[@]}" "$O/components/nif/cleanup.cpp" -o "$OBJ/cleanup.o"
+# OT3-1123: smooth normals (cleanup.cpp calls them), over the shapes a file draws.
+for f in drawnshapes smoothnormals; do $CXX -Wall -c "${INC[@]}" "$O/components/nif/$f.cpp" -o "$OBJ/$f.o"; done
+$CXX -c "${INC[@]}" "$O/apps/components_tests/nif/testsmoothnormals.cpp" -o "$OBJ/testsmoothnormals.o"
+# OT3-2609: normals of buildings weighed by face size.
+for f in weldedmesh facenormals; do $CXX -Wall -c "${INC[@]}" "$O/components/nif/$f.cpp" -o "$OBJ/$f.o"; done
+$CXX -c "${INC[@]}" "$O/apps/components_tests/nif/testfacenormals.cpp" -o "$OBJ/testfacenormals.o"
+# OT3-2501: rounder outlines, and the finer shapes of gear and creatures.
+for f in roundshape roundfile finershape; do $CXX -Wall -c "${INC[@]}" "$O/components/nif/$f.cpp" -o "$OBJ/$f.o"; done
+$CXX -c "${INC[@]}" "$O/apps/components_tests/nif/testroundshape.cpp" -o "$OBJ/testroundshape.o"
+$CXX -Wall -Wextra -c "${INC[@]}" "$O/apps/components_tests/nif/testfinershape.cpp" -o "$OBJ/testfinershape.o"
 # OT3-1131: the node-collapse test checks collision transforms bit for bit against osg::Matrixf's
 # own multiplication, so it links OSG's matrix sources (deps/src/osg, from wasm-build/fetch-deps.sh)
 # when they are there. GLES2/gl2.h is stubbed (osg/GL includes it; nothing here calls GL).
@@ -80,5 +90,27 @@ $CXX -c "${INC[@]}" "$ROOT/wasm-build/nif-hosttest/stubs.cpp" -o "$OBJ/stubs.o"
 $CXX -Wall -Wextra -c "${INC[@]}" "$O/components/resource/s3tcdecode.cpp" -o "$OBJ/s3tcdecode.o"
 $CXX -c "${INC[@]}" "$O/apps/components_tests/resource/tests3tcdecode.cpp" -o "$OBJ/tests3tcdecode.o"
 ${CXX%% *} -o "$OBJ/meshfixes-test" "$OBJ/meshfixes.o" "$OBJ/testmeshfixes.o" "$OBJ/cleanup.o" "$OBJ/testcleanup.o" \
+  "$OBJ/drawnshapes.o" "$OBJ/smoothnormals.o" "$OBJ/testsmoothnormals.o" \
+  "$OBJ/roundshape.o" "$OBJ/roundfile.o" "$OBJ/testroundshape.o" \
+  "$OBJ/weldedmesh.o" "$OBJ/facenormals.o" "$OBJ/testfacenormals.o" \
+  "$OBJ/finershape.o" "$OBJ/testfinershape.o" \
   "$OBJ/s3tcdecode.o" "$OBJ/tests3tcdecode.o" "$OBJ/stubs.o" "${OSGOBJ[@]}" "$OBJ"/libs/*.o -lpthread
 "$OBJ/meshfixes-test" "$@"
+# OT3-2612: the swap of the weapon in hand (components/nifosg/finergeometry.cpp) needs OSG's scene graph:
+# OSGLIB=<a host build of deps/src/osg's osg and OpenThreads>, GLES=<Khronos's GLES headers>. Left out without them.
+if [ -f "${OSGLIB:-}" ]; then
+  GLES="${GLES:-$ROOT/wasm-build/webgpu/.tools/gles/include}"
+  G=(-include "$ROOT/wasm-build/include/gl_compat.h" -I"$GLES" "${INC[@]}" -ffunction-sections)
+  FINER=()
+  for f in components/nifosg/finergeometry components/sceneutil/riggeometry \
+    components/sceneutil/morphgeometry components/sceneutil/skeleton apps/components_tests/nifosg/testfinergeometry; do
+    $CXX -Wall -c "${G[@]}" "$O/$f.cpp" -o "$OBJ/fg-$(basename "$f").o"
+    FINER+=("$OBJ/fg-$(basename "$f").o")
+  done
+  # Drawing is not linked and never called: those names stay open.
+  ${CXX%% *} -no-pie -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all -o "$OBJ/finergeometry-test" "${FINER[@]}" \
+    "$OBJ/finershape.o" "$OBJ/libs/gtest-all.o" "$OBJ/libs/gtest_main.o" "$OSGLIB" -lpthread
+  "$OBJ/finergeometry-test" "$@"
+else
+  echo "nif-hosttest: no OSGLIB: the test of nifosg/finergeometry.cpp is left out" >&2
+fi

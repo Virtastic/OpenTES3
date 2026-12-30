@@ -58,7 +58,7 @@ export function rendererPolicy(cfg: RendererPolicy, dir: string, exists: (p: str
 /** Finding 2074: while this file exists, `exact` is on the [fx] off list: every browser fetches whole pieces again from its next page
  *  load on. As for webgpu-off: no restart, one look per listing, a change is logged once. */
 export const EXACT_OFF_FILE = 'exact-off';
-export function fxPolicy(off: readonly string[], dir: string, exists: (p: string) => boolean = existsSync): () => { off: string[] } {
+export function fxPolicy(off: readonly string[], dir: string, exists: (p: string) => boolean = existsSync, on: readonly string[] = []): () => { off: string[]; on?: string[] } {
   let was: boolean | undefined;
   return () => {
     const now = exists(join(dir, EXACT_OFF_FILE));
@@ -66,7 +66,7 @@ export function fxPolicy(off: readonly string[], dir: string, exists: (p: string
       if (now || was !== undefined) log(now ? 'warn' : 'info', 'gateway.exact_switch', { off: now, file: join(dir, EXACT_OFF_FILE) });
       was = now;
     }
-    return { off: now && !off.includes('exact') ? [...off, 'exact'] : [...off] };
+    return { off: now && !off.includes('exact') ? [...off, 'exact'] : [...off], ...(on.length ? { on: [...on] } : {}) };
   };
 }
 
@@ -101,8 +101,8 @@ interface DirectoryDeps {
    *  (rendererPolicy below). Published on GET /worlds as `renderer`; absent = not published, and
    *  the page keeps its baked default (WebGL2 unless the player opted in). */
   renderer?: () => RendererPolicy;
-  /** OT3-1743: [fx] off, the live per-effect kill list, published on GET /worlds as `fx`. */
-  fx?: () => { off: string[] };
+  /** OT3-1743: [fx] off, the live per-effect kill list, published on GET /worlds as `fx`; with `on` (OT3-1127) when it names anything. */
+  fx?: () => { off: string[]; on?: string[] };
   /** Bearer for GET /metrics. Absent/empty leaves the route indistinguishable from any other
    *  unknown path, exactly as the world server's does. */
   metricsToken?: string;
@@ -521,13 +521,28 @@ export async function startDirectory(deps: DirectoryDeps): Promise<RunningDirect
     let gone = false;
     socket.once('close', () => { gone = true; });
     socket.on('error', () => { gone = true; });
+    // OT3-3844: it has to be READ while it waits, or its end is never seen: the page hangs up a dial nobody answers
+    // and makes a new one, and all of them were spliced to the world once it was up, each a socket of that address.
+    const early: Buffer[] = head?.length ? [head] : [];
+    let earlyBytes = early[0]?.length ?? 0;
+    const onEarly = (b: Buffer): void => { early.push(b); if ((earlyBytes += b.length) > 65_536) { gone = true; socket.destroy(); } };
+    const onEnd = (): void => { gone = true; socket.destroy(); };
+    socket.on('data', onEarly);
+    socket.on('end', onEnd);
     void (async () => {
       const until = Date.now() + (deps.bootHoldMs ?? BOOT_HOLD_MS);
       while (!gone && Date.now() < until) {
         await pollShared();
         const w = deps.worlds.get(id);
         if (!w) break;
-        if (w.up) { if (!gone) splice(req, socket, head, w.port); return; }
+        if (w.up) {
+          if (gone) return;
+          socket.off('data', onEarly);
+          socket.off('end', onEnd);
+          socket.pause(); // until the splice pipes it
+          splice(req, socket, Buffer.concat(early), w.port);
+          return;
+        }
         await new Promise((r) => setTimeout(r, BOOT_HOLD_POLL_MS));
       }
       if (gone) return;

@@ -128,7 +128,7 @@ test('OT3-1063 finding 266: a browser listing WGSL language features without the
   // the modules that need it really read a storage texture
   for (const m of ['ripples_blobber', 'ripples_simulate']) {
     const u = new URL(`../../wasm-build/webgpu/wgsl/templates/core/${m}.comp.wgsl`, import.meta.url);
-    if (!existsSync(u)) continue;
+    if (!existsSync(new URL('../../wasm-build/', import.meta.url))) continue; // not here at all; a module gone from it is a failure
     assert.match(readFileSync(u, 'utf8'), /texture_storage_2d<\w+, read>/, m);
   }
 });

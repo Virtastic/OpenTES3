@@ -40,6 +40,9 @@ namespace MWRender
     /// OT3-1185 (FP1): the objects.vert viewmodelDepth of the first-person root ((0, 0) = unchanged).
     osg::Vec2f viewmodelDepthOf(bool enabled, bool reverseZ);
 
+    /// OT3-1211: the objects.vert viewmodelShade of the first-person root (0 = the shade where the arms are).
+    float viewmodelShadeOf();
+
     class NpcAnimation : public ActorAnimation, public WeaponAnimation, public MWWorld::InventoryStoreListener
     {
     public:
@@ -52,10 +55,13 @@ namespace MWRender
         {
             VM_Normal,
             VM_FirstPerson,
-            VM_HeadOnly
+            VM_HeadOnly,
+            VM_ShadowOnly // OT3-1211: a second body of the player beside the first (OwnShadow): it lights and changes nothing
         };
 
     private:
+        friend class OwnShadow; // OT3-1211: it follows what this one does and wears
+
         static const PartBoneMap sPartList;
 
         // Bounded Parts
@@ -93,6 +99,11 @@ namespace MWRender
         float mAimingFactor;
 
         void updateNpcBase();
+
+        // OT3-1211, for OwnShadow: how often the gear was put on, and what setWeaponGroup was told.
+        unsigned int mGearWorn = 0;
+        std::string mWeaponGroup;
+        bool mWeaponGroupRelative = false;
 
         bool mKitHeld = false; // finding 928: new gear is worn and its files are not here yet
         bool holdKit();
@@ -172,6 +183,7 @@ namespace MWRender
         void showWeapon(bool show) override { showWeapons(show); }
 
         void setViewMode(ViewMode viewMode);
+        ViewMode getViewMode() const { return mViewMode; }
 
         void updateParts();
 

@@ -17,7 +17,7 @@
 //              wants five of) stays an ordinary item, or every chest of it would be bottomless.
 //              Finding 484: more copies count as unique when a quest wants EVERY one of them and
 //              only bodies hold them, one each (HR_LostBanner's four tagged shields).
-// Finding 1163: beside them HANDED OUT, `handedOut` (not bound: that is OT3-2360's question): a line or a script gives it to the player and there is no copy anywhere, so the
+// Findings 1163, 791: beside them HANDED OUT, `handedOut` (item -> its quests; bound only with [economy] bindHandedOut): a line or a script gives it to the player and there is no copy anywhere, so the
 //              bound above, which wants at least one, left it off: the writs, the letters, the pieces of Trueflame. It
 //              counts when somebody else asks for it: a filter, a GetItemCount or RemoveItem (with a journal beside it
 //              or not), the lock of a door. Not when only its own script knows it (the vampire clans' amulets), when
@@ -26,7 +26,8 @@
 // table already lists. Also written, for the per-character loot paths:
 //   soldKept        - what a merchant never throws away when it was sold to them (finding 1163): `handedOut`, and whatever
 //                     else a quest asks for that is on no levelled list and has FEW_COPIES at most (the four Darts of
-//                     Judgement, a letter a line puts into a chest)
+//                     Judgement, a letter a line puts into a chest), or that a script asks for with no journal beside it (the
+//                     Propylon indices, finding 2593);
 //   questCarriers   - actor record id -> the quest items it carries (corpse loot);
 //   itemAsks        - item a carrier has -> [quest, stage, from]: the stages its possession leads to, by a line that asks for it
 //                     (`from`: the least stage at which the line is there) or by its own script when it is taken (finding 1849);
@@ -71,6 +72,7 @@ export function newState() {
     checked: new Set(),
     giving: new Map(), asking: new Map(), // OT3-2360: item -> who gives it to the player, who asks for it ('line', or the script's id)
     itemScript: new Map(), // OT3-2360: item -> its own script
+    itemQuests: new Map(), // finding 791: item -> the quests that go on where it is given or asked for
     wanted: new Map(), // finding 484: item -> the most of it one INFO filter asks for
     placedRefs: new Map(), // object id -> placed reference count
     inventories: new Map(), // NPC_/CREA/CONT id -> Map(item -> count)
@@ -105,8 +107,11 @@ function noteDeadAsked(state, id, n, exact) {
 
 /** OT3-2360: what this text (`who`: a script's id, or 'line') gives the player and asks for, comments left out. */
 function handsIn(text, who, state) {
-  const code = text.replace(/;[^\r\n]*/g, '');
-  for (const [re, into] of [[REWARD_CALL, state.giving], [ITEM_CALL, state.asking]]) for (const m of code.matchAll(re)) note(into, m[1] ?? m[2], who);
+  const code = text.replace(/;[^\r\n]*/g, ''), quests = stagesIn(text).map(([q]) => q);
+  for (const [re, into] of [[REWARD_CALL, state.giving], [ITEM_CALL, state.asking]]) for (const m of code.matchAll(re)) {
+    const id = note(into, m[1] ?? m[2], who);
+    if (id) for (const q of quests) note(state.itemQuests, id, q);
+  }
 }
 /** Finding 1849: the journal stages a text writes, comments left out. */
 const stagesIn = (text) => [...text.replace(/;[^\r\n]*/g, '').matchAll(JOURNAL_CALL)].map((m) => [(m[1] ?? m[2]).trim().toLowerCase(), Number(m[3])]);
@@ -128,6 +133,7 @@ function asksIn(rec, result, state) {
 function note(into, item, who) {
   const id = String(item ?? '').trim().toLowerCase();
   if (id) into.set(id, (into.get(id) ?? new Set()).add(who));
+  return id;
 }
 
 function itemsCalledIn(text, into, rewarded) {
@@ -175,7 +181,7 @@ export function collect(state, rec) {
       filter = undefined;
       const s = zs(v);
       dead = s[1] === '6' ? { id: s.slice(5), cmp: s[4] } : undefined;
-      if (s[1] === '5') { const id = s.slice(5).toLowerCase(); if (id) { state.checked.add(id); note(state.asking, id, 'line'); filter = { id, cmp: s[4] }; } }
+      if (s[1] === '5') { const id = s.slice(5).toLowerCase(); if (id) { state.checked.add(id); note(state.asking, id, 'line'); for (const [q] of stagesIn(result)) note(state.itemQuests, id, q); filter = { id, cmp: s[4] }; } }
     }
     return;
   }
@@ -260,6 +266,10 @@ export function finish(state, keep = []) {
   const set = new Set(questItems);
   const soldKept = [...new Set([...handedOut, ...[...state.checked].filter((id) => !/^gold_/.test(id) && !set.has(id) && !state.levelled.has(id) && !rewardArtifacts.includes(id)
     && (copies.get(id) ?? 0) <= FEW_COPIES)])].sort();
+  // Finding 2593: and what a script asks for that writes no journal, so that nothing above knows it: the ten Propylon indices, one each.
+  for (const [id, by] of state.asking) if (!/^gold_/.test(id) && !set.has(id) && !state.levelled.has(id) && !rewardArtifacts.includes(id) && !soldKept.includes(id)
+    && copies.get(id) > 0 && copies.get(id) <= FEW_COPIES && [...by].some((who) => who !== state.itemScript.get(id))) soldKept.push(id);
+  soldKept.sort();
   const questCarriers = {}, questContainers = {};
   for (const [owner, inv] of state.inventories) {
     if ((state.placedRefs.get(owner) ?? 0) === 0) continue;
@@ -286,5 +296,8 @@ export function finish(state, keep = []) {
   }
   const keyItems = [...state.keys].filter((id) => carried.has(id) && !set.has(id)).sort();
   const loneItems = [...carried].filter((id) => copies.get(id) === 1 && !state.levelled.has(id)).sort();
-  return { loneItems, questItems, handedOut, soldKept, questCarriers, questContainers, itemAsks, respawnQuestActors, killedOnce, rewardArtifacts, keyItems, derived: derived.length };
+  const handedOutQuests = Object.fromEntries(handedOut.map((id) => [id, [...(state.itemQuests.get(id) ?? [])].sort()]));
+  // Finding 3853: the quests of whatever is bound: with every one of them finished it is its holder's to drop and sell (binding.ts).
+  const boundQuests = Object.fromEntries([...new Set([...questItems, ...rewardArtifacts])].sort().filter((id) => state.itemQuests.has(id)).map((id) => [id, [...state.itemQuests.get(id)].sort()]));
+  return { boundQuests, loneItems, questItems, handedOut, handedOutQuests, soldKept, questCarriers, questContainers, itemAsks, respawnQuestActors, killedOnce, rewardArtifacts, keyItems, derived: derived.length };
 }

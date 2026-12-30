@@ -5,7 +5,8 @@
 // page that ran the line has it on the record whatever happens to that page next.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupWorld, until, eventsOf, type Friend, type GroupWorld } from './partygroup';
+import { GROUP_CELL, contentRef, groupWorld, settle, until, eventsOf, type Friend, type GroupWorld } from './partygroup';
+import { LINE_HOLD_MS } from '../src/core/owedgives';
 // @ts-expect-error -- an untyped .mjs tool
 import { parseScript } from '../tools/scan-quests.mjs';
 import { buildEffectTables } from '../src/phase/effectcheck';
@@ -120,6 +121,72 @@ test('736: a stage a closed page never got through: the new page is told', async
   stage(a, 'bowl', 100, { stored: true });
   await until(() => eventsOf(a.c, 'SelfRaise').length === 1, 'told');
   assert.deepEqual([rep(w, a), merc(w, a)], [15, 31]);
+});
+
+// Finding 2220: both stand before the same person and choose the same line in the same moment.
+async function sameLine(t: test.TestContext) {
+  const { w, fs: [a, b] } = await world(t, ['Avis', 'Brannoc']) as { w: GroupWorld; fs: [Friend, Friend] };
+  w.party(a, b);
+  w.awake(a); w.awake(b);
+  b.c.sendEvent('DialogueLock', { ref: contentRef(777), cellKey: GROUP_CELL, want: true });
+  await until(() => w.server.quests.talkingOrJustTalked(b.id), 'Brannoc talks');
+  return { w, a, b };
+}
+const OWN = { actor: 'sigvatr' };
+const said = (f: Friend) => f.c.sendEvent('JournalEntry', { questId: 'bowl', index: 100, ...OWN });
+const credited = (w: GroupWorld, b: Friend) => until(() => doc(w, b).journal?.['bowl'] === 100, 'Brannoc is credited');
+
+test('2220: both say the line, the friend is heard first: the raise is there once, and the page is told nothing', async (t) => {
+  const { w, a, b } = await sameLine(t);
+  said(a);
+  await credited(w, b);
+  assert.deepEqual([rep(w, b), merc(w, b)], [15, 31], 'on the record at once');
+  said(b);
+  level(b, 15);
+  b.c.sendEvent('PlayerSkills', { mercantile: 31, axe: 21 });
+  await settle(LINE_HOLD_MS + 400);
+  assert.equal(eventsOf(b.c, 'SelfRaise').length, 0);
+  assert.deepEqual([rep(w, b), merc(w, b)], [15, 31]);
+});
+
+test('2220: the same, and their numbers were heard before their step', async (t) => {
+  const { w, a, b } = await sameLine(t);
+  said(a);
+  await credited(w, b);
+  level(b, 15);
+  b.c.sendEvent('PlayerSkills', { mercantile: 31, axe: 21 });
+  said(b);
+  await settle(LINE_HOLD_MS + 400);
+  assert.equal(eventsOf(b.c, 'SelfRaise').length, 0);
+  assert.deepEqual([rep(w, b), merc(w, b)], [15, 31]);
+});
+
+test('2220: talking, and no line of their own, or only a script of theirs wrote the stage: told a moment later, once', async (t) => {
+  const { w, a, b } = await sameLine(t);
+  said(a);
+  await credited(w, b);
+  stage(b, 'bowl', 100); // no speaker: a script
+  level(b, 10);
+  b.c.sendEvent('PlayerSkills', { mercantile: 30, axe: 21 });
+  await until(() => doc(w, b).stats?.skills?.['axe'] === 21, 'the older totals');
+  assert.deepEqual([rep(w, b), merc(w, b)], [15, 31]);
+  assert.equal(eventsOf(b.c, 'SelfRaise').length, 0, 'not yet');
+  await until(() => eventsOf(b.c, 'SelfRaise').length === 1, 'told');
+  assert.deepEqual(eventsOf(b.c, 'SelfRaise')[0]!['add'], { reputation: 5, 'skills:mercantile': 1 });
+  level(b, 15);
+  b.c.sendEvent('PlayerSkills', { mercantile: 31, axe: 22 });
+  await until(() => doc(w, b).stats?.skills?.['axe'] === 22, 'the new totals');
+  assert.deepEqual([rep(w, b), merc(w, b)], [15, 31]);
+});
+
+test('2220: gone while it is held: the record has it, and names it for the page that comes back', async (t) => {
+  const { w, a, b } = await sameLine(t);
+  said(a);
+  await credited(w, b);
+  await left(w, b);
+  const d = (await w.server.playerStore.get(b.charId))!;
+  assert.deepEqual([d.stats?.reputation, d.stats?.skills?.['mercantile']], [15, 31]);
+  assert.deepEqual(d.raises?.map((r) => r.add), [{ reputation: 5, 'skills:mercantile': 1 }]);
 });
 
 test('736: the scanner: the player\'s own numbers only, and the loader keeps what it knows', () => {

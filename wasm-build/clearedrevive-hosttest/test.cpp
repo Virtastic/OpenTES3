@@ -15,6 +15,9 @@ namespace Debug { enum Level { Info, Warning }; }
 struct Log { explicit Log(Debug::Level) {} template <class T> Log& operator<<(const T&) { return *this; } };
 
 struct CellStore {};
+namespace MWWorld { struct Ptr; }
+namespace MWMP { inline bool isSimPeer() { return false; } } // a player's own engine
+struct ActiveSpellsT { void unloadActor(const MWWorld::Ptr&) {} }; // finding 3849: the simulator's side of deleteObject
 struct CreatureStats
 {
     bool dead = false, animDone = false;
@@ -22,6 +25,7 @@ struct CreatureStats
     bool isDead() const { return dead; }
     bool isDeathAnimationFinished() const { return animDone; }
     double getTimeOfDeath() const { return died; }
+    ActiveSpellsT getActiveSpells() const { return {}; }
 };
 struct Body
 {
@@ -52,11 +56,12 @@ namespace MWWorld
             RefIdT getRefId() const { return b->id; }
         };
         CellRefT getCellRef() const { return { mRef }; }
-        struct RefDataT { Body* b; bool isEnabled() const { return b->enabled; } };
+        struct RefDataT { Body* b; bool isEnabled() const { return b->enabled; } const void* getCustomData() const { return b; } };
         RefDataT getRefData() const { return { mRef }; }
         struct ClassT
         {
             CreatureStats& getCreatureStats(const Ptr& p) const { return p.mRef->stats; }
+            bool isActor() const { return true; }
             bool isPersistent(const Ptr& p) const { return p.mRef->persistent; }
             const RefIdT& getScript(const Ptr& p) const { return p.mRef->script; }
         };

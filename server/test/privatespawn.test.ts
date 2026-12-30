@@ -145,3 +145,49 @@ test('finding 121: a summon of a private spawn is private to its world, shown to
   const net2 = ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 923)).value as { netId: number }).netId;
   await x.c.waitEvent('ObjectPlace', (v) => (v as { netId: number }).netId === net2);
 });
+
+// Finding 2940: after the release from jail one stands in the same cell again (Seyda Neen): the page is told anew who is near,
+// their own assassin among them, and told where they are when the tab shows again.
+test('finding 2940: a jump within the cell tells the page anew who is near, one\'s own attacker included', async (t) => {
+  const { a, x, peer } = await rig(t);
+  a.c.sendEvent('ObjectSpawnRequest', sleepSpawn);
+  await peer.waitEvent('QuestSpawn');
+  peer.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, tempId: 931, forId: a.id });
+  const netId = ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 931)).value as { netId: number }).netId;
+  await settle();
+  const shown = async (who: typeof a): Promise<number[]> => {
+    who.c.inbox.events.length = 0;
+    who.c.sendCellChange(CELL, 400, 300, 0); // the jail's door
+    const st = (await who.c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL)).value as { placed: { netId: number }[] };
+    return st.placed.map((p) => p.netId);
+  };
+  assert.ok((await shown(a)).includes(netId), 'their attacker is in the list');
+  assert.ok(!(await shown(x)).includes(netId), 'and in nobody else\'s');
+});
+
+// Finding 2941: the one who interrupts a rest stands up to 220 units from the sleeper, and a cell's border may lie between. The
+// simulator names them in the cell they stand in; the ask was filed under the sleeper's: "nobody asked for this".
+test('finding 2941: an ambusher over the cell\'s border is the sleeper\'s, not everybody\'s', async (t) => {
+  const { a, b, x, peer } = await rig(t);
+  peer.sendCellChange('1,0', 8200, 0, 0);
+  a.c.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, x: 8300 }); // the sleeper lies in 0,0, close to 1,0
+  await peer.waitEvent('QuestSpawn');
+  const unasked = metrics.privateSpawns.get({ result: 'unasked' }) ?? 0;
+  for (const c of [a.c, b.c, x.c]) c.inbox.events.length = 0;
+  peer.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, cellKey: '1,0', x: 8300, tempId: 941, forId: a.id });
+  const netId = ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 941)).value as { netId: number }).netId;
+  await settle();
+  assert.deepEqual(placesOf(a.c), [netId], 'the sleeper is shown who came');
+  assert.deepEqual([...placesOf(b.c), ...placesOf(x.c)], [], 'who shares nothing with them is not');
+  assert.equal(metrics.privateSpawns.get({ result: 'unasked' }) ?? 0, unasked);
+  // The ask is spent: a second body under it is nobody's.
+  peer.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, cellKey: '1,0', x: 8300, tempId: 942, forId: a.id });
+  await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 942);
+  assert.equal(metrics.privateSpawns.get({ result: 'unasked' }) ?? 0, unasked + 1);
+  // Nor does an ask far away count.
+  a.c.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, recordId: 'db_assassin2' });
+  await peer.waitEvent('QuestSpawn', (v) => (v as { recordId: string }).recordId === 'db_assassin2');
+  peer.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, recordId: 'db_assassin2', cellKey: '3,0', x: 24600, tempId: 943, forId: a.id });
+  await settle();
+  assert.equal(metrics.privateSpawns.get({ result: 'unasked' }) ?? 0, unasked + 2);
+});

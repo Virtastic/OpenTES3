@@ -101,7 +101,7 @@ namespace MWSound
         return sfx;
     }
 
-    SoundBuffer* SoundBufferPool::load(const ESM::RefId& soundId)
+    SoundBuffer* SoundBufferPool::find(const ESM::RefId& soundId)
     {
         if (mBufferNameMap.empty())
         {
@@ -114,19 +114,25 @@ namespace MWSound
                 insertSound(sound.mId, sound);
         }
 
-        SoundBuffer* sfx;
         const auto it = mBufferNameMap.find(soundId);
         if (it != mBufferNameMap.end())
-            sfx = it->second;
-        else
-        {
-            const ESM::Sound* sound = MWBase::Environment::get().getESMStore()->get<ESM::Sound>().search(soundId);
-            if (sound == nullptr)
-                return {};
-            sfx = insertSound(soundId, *sound);
-        }
+            return it->second;
+        const ESM::Sound* sound = MWBase::Environment::get().getESMStore()->get<ESM::Sound>().search(soundId);
+        if (sound == nullptr)
+            return nullptr;
+        return insertSound(soundId, *sound);
+    }
 
-        return loadSfx(sfx);
+    SoundBuffer* SoundBufferPool::load(const ESM::RefId& soundId)
+    {
+        SoundBuffer* const sfx = find(soundId);
+        return sfx == nullptr ? nullptr : loadSfx(sfx);
+    }
+
+    const VFS::Path::Normalized* SoundBufferPool::toRead(const ESM::RefId& soundId)
+    {
+        const SoundBuffer* const sfx = find(soundId);
+        return sfx == nullptr || sfx->getHandle() != nullptr ? nullptr : &sfx->getResourceName();
     }
 
     SoundBuffer* SoundBufferPool::load(VFS::Path::NormalizedView fileName)

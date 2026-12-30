@@ -34,14 +34,22 @@ test('the weather places the light after the unseen sun, and the shadow gate get
   const s = readFileSync(wx, 'utf8');
   const at = (x: string) => { const i = s.indexOf(x); assert.ok(i > 0, x); return i; };
   // setSunDirection and setSunColour write the same light: the moon's must come last, the gate after both.
-  assert.ok(at('mRendering.setSunDirection(sunDir);') < at('mRendering.setMoonLight('));
+  assert.ok(at('mRendering.setSunDirection(sunDir,') < at('mRendering.setMoonLight('));
   assert.ok(at('mRendering.setSunColour(mResult.mSunColor') < at('mRendering.setMoonLight('));
   assert.ok(at('mRendering.setMoonLight(') < at('mRendering.setSunDirectness(directness);'));
   srcMatch(s, /if \(Settings::shaders\(\)\.mWebMoonLight\)/);
   srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb moon light = false\n/, 'a native build and the peer keep today\'s night');
   // Never darker than before on open ground (nightlight.hpp keepGround): it repeats the shader's sky share.
   srcMatch(read('openmw', 'files', 'shaders', 'lib', 'light', 'skylight.glsl'), /#define SKYLIGHT_FILL 0\.75\n/);
-  srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /const float lift = MWWorld::NightLight::keepGround\(unseenUp, glare, toMoon\.z\(\), directness\);/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /const float lift = MWWorld::NightLight::keepGround\(unseenUp, glare, toMoon\.z\(\), directness, mSkyShare\);/);
+});
+
+test('OT3-3617: with ?moonsoft=1 the ground and the shadows are told the smaller beam, the highlights the whole shine; off, both are one number', there ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
+  const s = readFileSync(wx, 'utf8'), rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
+  srcMatch(s, /if \(night\)\s*\{[^}]*?const float shine = directness \* light\.mDirectness;[^}]*?const bool soft = Settings::shaders\(\)\.mWebMoonSoft && Settings::shaders\(\)\.mWeatherLight;\s*directness = soft \? shine \* NightLight::sSoftBeam : shine;[^}]*?directness, shine, mResult\.mGlareView\);/);
+  // The sea reads the colour and the fourth number (water.frag): both keep the shine through setSunDirectness.
+  srcMatch(rm, /specular\.w\(\) = 0\.15f \* shine;[^}]*?if \(directness > 0\.f && shine != directness\)\s*for \(int i = 0; i < 3; \+\+i\)\s*specular\[i\] \*= shine \/ directness;/);
+  srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb moon soft = false\n/);
 });
 
 test('the direction is the one the moon\'s disc is drawn at', there ? {} : { skip: 'openmw/ is not part of the server image' }, () => {

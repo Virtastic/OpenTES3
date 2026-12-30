@@ -45,6 +45,8 @@ export interface ChatContext {
   onWhisper?(from: string, to: string): void;
   /** Friends, or in one party or fellowship. */
   knowEachOther?(a: string, b: string): boolean;
+  /** Finding 2863: `to` is not to be reached by strangers, and `from` is one (account keys). */
+  shutTo?(from: string, to: string): boolean;
   // OT3-67: may this player read and post on the Novice channel? Absent = nobody may.
   noviceOk?(player: Player): boolean;
   // OT3-185: the public-channel filter (makeChatFilter). Absent = no filtering.
@@ -198,6 +200,11 @@ function nearRefused(ctx: ChatContext, player: Player, line: string): boolean {
   return true;
 }
 
+/** Has `from` whispered to `to` in the last ten minutes? */
+export function hasWritten(ctx: ChatContext, from: string, to: string): boolean {
+  return Date.now() - (ctx.whispered?.get(`${from}>${to}`) ?? -Infinity) < ANSWERED_MS;
+}
+
 function whisperRefused(ctx: ChatContext, player: Player, to: string, line: string): boolean {
   const now = Date.now(), from = player.accountKey;
   const sent = ctx.whispered ??= new Map();
@@ -312,6 +319,12 @@ export function serverWhisper(player: Player, m: Msg): void {
   player.peer.sendEvent('ChatMessage', serverLine(m));
 }
 
+/** Finding 2837: the same to somebody who may still be in creation, where the page shows whispers only (OT3-370): a
+ *  server line waited there until creation was over. As a whisper without a sender it is seen at once. */
+export function creationWhisper(player: Player, m: Msg): void {
+  player.peer.sendEvent('ChatMessage', { ...serverLine(m), ...(player.inChargen === true ? { channel: 'whisper' } : {}) });
+}
+
 /** Finding 1111: a chat line that is not delivered. The page emptied its field when it sent the line, so
  *  the refusal brings it back (`line`) and the page puts it in the field again. */
 export function refuseLine(player: Player, m: Msg, line: string): void {
@@ -373,6 +386,10 @@ function deliverWhisper(
       log('info', 'chat.whisper', { from: player.name, to: relayed, chars: line.length, relayed: true });
       return;
     }
+    refuseLine(player, tr('srv.chat.whisper_nobody', { name: toAcct }), line);
+    return;
+  }
+  if (ctx.shutTo?.(player.accountKey, target.accountKey)) { // finding 2863: as if they were not here
     refuseLine(player, tr('srv.chat.whisper_nobody', { name: toAcct }), line);
     return;
   }

@@ -18,6 +18,7 @@ type M = {
   mustCome: (far: number) => number; farEnd: (p: P) => P;
   STREET: [P, P]; HALL: Place; MAZE: Place; WILD: Place; HOUSE: Place; SHOP: { cell: string; at: P; who: string }; CLAIMS: Record<string, string>; serverRules: string;
   ERRAND: { quest: string; open: number; done: number; topic: string; info: string; shirt: string; n: number; belt: string };
+  SIP: { id: string; had: number; left: number };
   DREAM: { script: string; quest: string; dreamt: number; ritual: number; end: number; siege: [string, number] };
 };
 const load = async (): Promise<M> => await scenarioExports(FILE!) as unknown as M;
@@ -27,7 +28,7 @@ const reader = async () => await import('../tools/esm-reader.mjs' as string) as 
 test('s2036: on the managed peer, with a JOURNEY.md row, a death that waits and a night of one\'s own', { skip: gone }, async () => {
   const m = await load();
   srcMatch(journeyText(), journeyRow('s2036'), 'JOURNEY.md has the s2036 row');
-  assert.deepEqual(Object.keys(m.CLAIMS).map(Number).sort((a, b) => a - b), [695, 767, 801, 808, 986, 1159]);
+  assert.deepEqual(Object.keys(m.CLAIMS).map(Number).sort((a, b) => a - b), [695, 767, 801, 808, 986, 1159, 11592]);
   srcMatch(m.serverRules, /scriptClasses = true/);
   srcMatch(m.serverRules, /\[rules\]\ndowned = false\nrespawnDelaySeconds = [1-9]\d*\nrestSky = "personal"/);
 });
@@ -102,6 +103,13 @@ test('1159: Bivale\'s line takes the shirts, pays the belt and writes the stage'
   srcMatch(does, new RegExp(`Player->AddItem "${e.belt}",? 1\\b`, 'i'));
   assert.ok(placesOf(db, m.SHOP.who).some((p) => p.cell === m.SHOP.cell.toLowerCase()));
   assert.ok(arrivalsInto(doors, m.SHOP.cell).some((a) => dist(a, m.SHOP.at) < 5));
+});
+
+test('11592: the potion is one, a plain one, and neither the shop nor the errand gives another', { skip }, async () => {
+  const m = await load(), { files } = await retail(), { readRecords, zstr, sub } = await reader();
+  assert.deepEqual(files.flatMap((f) => [...readRecords(f)].filter((r) => zstr(sub(r, 'NAME')).toLowerCase() === m.SIP.id).map((r) => [r.type, zstr(sub(r, 'SCRI'))])), [['ALCH', '']]);
+  assert.ok(m.SIP.had > m.SIP.left && m.SIP.left > 0, 'one is left: none at all could be a pack that was lost');
+  assert.ok(![m.ERRAND.shirt, m.ERRAND.belt].includes(m.SIP.id));
 });
 
 test('986: the dream, the script\'s own number and the end of it; nobody lives in the house', { skip }, async () => {

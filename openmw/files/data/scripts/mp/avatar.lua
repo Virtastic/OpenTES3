@@ -476,7 +476,7 @@ local function rebindAmmo(now)
         local eq, changed = nil, false
         for slot, rid in pairs(ownerSlots) do
             local cur = types.Actor.getEquipment(self, slot)
-            if not (cur and (cur.count or 0) > 0) then
+            if not (cur and (cur.count or 0) > 0) and not shared.brokeOff(types, wornKeep, slot, now) then -- finding 2787
                 local best = nil
                 for _, item in ipairs(types.Actor.inventory(self):getAll()) do
                     if item.recordId == rid and (not best or (item.count or 1) > (best.count or 1))
@@ -485,6 +485,7 @@ local function rebindAmmo(now)
                 if best then
                     if not eq then eq = {}; for s, it in pairs(types.Actor.getEquipment(self)) do eq[s] = it end end
                     eq[slot] = best; changed = true
+                    shared.wore(wornKeep, slot, best)
                 end
             end
         end
@@ -1000,6 +1001,7 @@ return guard.script({
             local nth = nil
             for slot, k in pairs(type(data.nth) == 'table' and data.nth or {}) do nth = nth or {}; nth[tonumber(slot) or slot] = tonumber(k) end
             pendingEquip, pendingNth = slots, nth
+            shared.wordOf(wornKeep, slots, nth)
             local said = {}
             for s, id in pairs(slots) do said[#said + 1] = tostring(s) .. '=' .. tostring(id) end
             -- OT3-1063 (live log read, pass 11): SAID ON CHANGE ONLY. Every MP_AvatarState re-applies

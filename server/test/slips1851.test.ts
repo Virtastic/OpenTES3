@@ -35,6 +35,9 @@ test('finding 1851: what one of two friends does wrong is not credited to the ot
     ['co_6', 40, 40, 100], ['co_12a', 30, 30, 150],
     ['eb_bone', 20, 20, 50], ['eb_bone', 40, 20, 50], ['eb_bone', 40, 50, 55], ['eb_bone', 20, 50, 70], ['eb_bone', 40, 50, 70], ['eb_bone', 60, 50, 70], // finding 2294: Jeanne saw the writer; at 40 the friend's bone is in her chest
     ['ms_estatesale', 20, 20, 25], // finding 2294: the writer's lie to the widow
+    ['tg_ss_generosity2', 10, 10, 30], // finding 2581: the deed given back to Velanda Omani
+    ['tg_ss_generosity1', 10, 10, 30], ['tg_ss_yngling', 10, 10, 50], // finding 2586: the locket to Bolvyn Venim, the ledger to Yngling
+    ['a1_6_addhiranirrinformant', 12, 12, 53], ['a1_6_addhiranirrinformant', 30, 12, 53], ['a1_6_addhiranirrinformant', 45, 12, 53], // and her place told to the agent
     ['mg_spycatch', 10, 10, 110], ['mg_spycatch', 80, 80, 110], // finding 1857: the writer lied to Trebonius about Ranis
   ] as const) assert.equal(friend(q, have, from, to), have, `${q}: the writer goes ${from} -> ${to}, the friend stays at ${have}`);
 
@@ -57,6 +60,9 @@ test('finding 1851: what one of two friends does wrong is not credited to the ot
     ['tt_sanctusshrine', 20, 20, 50], ['tt_sanctusshrine', 50, 50, 100], ['da_azura', 10, 10, 20], ['da_azura', 20, 20, 30],
     ['da_mephala', 40, 40, 50], ['da_mephala', 50, 50, 60], ['hh_disguisedarmor', 50, 50, 100], ['ms_adulterer', 20, 20, 30],
     ['mg_spycatch', 10, 10, 80], ['mg_spycatch', 80, 80, 100],
+    ['tg_ss_generosity2', 10, 10, 50], ['tg_ss_generosity2', 10, 10, 55], ['tg_ss_generosity2', 50, 50, 100],
+    ['tg_ss_generosity1', 10, 10, 50], ['tg_ss_generosity1', 10, 10, 55], ['tg_ss_generosity1', 50, 50, 100],
+    ['a1_6_addhiranirrinformant', 12, 12, 15], ['a1_6_addhiranirrinformant', 15, 15, 30], ['a1_6_addhiranirrinformant', 30, 30, 45],
   ] as const) assert.equal(friend(q, have, from, to), to, `${q}: the writer goes ${from} -> ${to}, and so does the friend`);
 
   // And the two go on together: the friend finishes, and who went wrong is taken along unless their own quest has ended.

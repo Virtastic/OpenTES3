@@ -84,6 +84,13 @@ test('OT3-1077: the engine feeds the table (onHit, spell ticks, the fork\'s firs
     srcMatch(glue, /betterBody\(can == 1, d, s\.fightable == 1, s\.dist\)/);
     // Finding 2251: a Calm or a Command ends the fight and leaves the wounds, as in the original.
     srcMatch(glue, /const bool calmed = [^;]*CalmHumanoid[^;]*CalmCreature[^;]*;[\s\S]{0,900}?reset\(actor, seq, end == MWMP::Aggro::End::Left\);/);
+    // OT3-3409: the friends of a commanded one stop as well, and keep their wounds; a summon fights on for a player who lies dead or is through a door.
+    assert.equal((seq.match(/Threat::noteTruce\(ally\);[^\n]*\n\s*ally\.getClass\(\)\.getCreatureStats\(ally\)\.getAiSequence\(\)\.stopCombat\(/g) ?? []).length, 2, 'said before the fight is taken off');
+    srcMatch(glue, /onlySummons\(p, side->second\.summon && !side->second\.other\);\s+p = MWMP::Aggro::withPet\(/);
+    srcMatch(glue, /summonerOf\(body\.getCellRef\(\)\.getRefNum\(\)\);\s+return master\.isSet\(\) && [^;]* == owner;/);
+    // ...and a hireling the server names, by the record; everybody else who follows may be needed by a quest.
+    srcMatch(glue, /for \(const std::string& id : tunables\(\)\.hired\)\s+v\.push_back\(ESM::RefId::stringRefId\(id\)\);/);
+    srcMatch(glue, /\(isSummonOf\(targets\[i\], owner\) \|\| isHired\(targets\[i\]\) \? s\.summon : s\.other\) = true;/);
     const cmake = read('CMakeLists.txt');
     srcMatch(cmake, /inbounddecode aggro/);
     srcMatch(cmake, /summoning\s+threat/);

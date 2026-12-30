@@ -17,7 +17,8 @@
 - **While a release is going out:** an old page is as before. A new page with an old server is right, but for the one who went through a door or far off: that take is
   refused, and the thing lies where it was. Nothing is doubled or lost.
 - **Left:** a page that was closed or reloaded on the dead line has not picked it up: the thing is where it lay, and not in the pack.
-- **Left, as before:** the take heard, the report behind it not, and the page reloaded in that instant: the thing is gone from the world and in no pack.
+- **Left at first, narrowed since (OT3-3124, 25 December):** the take heard, the report behind it not, and the page reloaded in that instant: the thing is gone from the world
+  and in no pack. The page looked at its pack four times a second; it now does so in the frame of the take, as for a quest line's gift (1382). What is left is a frame or two.
 - **A choice:** in the first minute back the distance to such a thing is noted and not refused for every take of this kind, not only for one said again. It
   still has to lie in a place the player can see or has just left.
 - **Proof:** `nativetake2002.test.ts`: twenty stories on the wire with a model of the page, everything counted afterwards, the line, the page or the server dying at

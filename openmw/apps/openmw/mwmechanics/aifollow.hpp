@@ -4,6 +4,7 @@
 #include "aitemporarybase.hpp"
 #include "typedaipackage.hpp"
 
+#include <cmath>
 #include <string>
 #include <string_view>
 
@@ -84,6 +85,21 @@ namespace MWMechanics
                 return osg::Vec3f(0, 0, 0);
 
             return target.getRefData().getPosition().asVec3();
+        }
+
+        /// OpenTES3 finding 1064: where the walk ends (AiFollow player 0 x y z, AiFollowCell). getDestination() is the one it follows.
+        /// False: it has no end: not a script's, or to 0 0 0 with no cell, which is how the scripts say "for good", or to no
+        /// place at all (a record's package without one has the largest float there).
+        bool getEnd(osg::Vec3f& place, float& duration, std::string_view& cell) const
+        {
+            constexpr float noPlace = 1e7f;
+            if (mAlwaysFollow || std::abs(mX) >= noPlace || std::abs(mY) >= noPlace || std::abs(mZ) >= noPlace
+                || (mX == 0 && mY == 0 && mZ == 0 && mCellId.empty()))
+                return false;
+            place = osg::Vec3f(mX, mY, mZ);
+            duration = mDuration;
+            cell = mCellId;
+            return true;
         }
 
     private:

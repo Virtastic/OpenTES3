@@ -40,6 +40,26 @@
   holds the page, and asks the page which file it was reading, its last long reads, the cell and the heap
   (`wasm-build/stall-evidence.mjs`). No answer after that means that the page was inside a browser call. Tried on a real
   Chrome with an endless loop in JavaScript and in wasm: both end, and the page answers.
+- **Since 24 December (OT3-2708) it also asks what needs no answer from the page**, 12 s at most: the script the main thread is in (V8's own
+  profiler, which a trace starts by an interrupt, with the engine's function names), the same for every worker that is busy, the tasks of the GPU
+  process, the file worker's open requests (asked on its own thread), the memory of page and GPU process. "No script was seen running" means inside a
+  browser call. In the quest matrix a question open for 12 s asks this without touching the page, so a stop that ends by itself is caught too; once
+  a minute, six times a browser, in the client's log. Elsewhere `HARNESS_STALL_LOOK_MS=12000`. Read in Chromium's and V8's source, **not tried on a real Chrome**.
 - A killed tab is not asked again; the quest matrix keeps the evidence in the row and gives that browser up.
 - `StreamFS.stats().reading` names the piece the game waits for (`play/streamfs.js`).
 - Tests: `harness-stall.test.ts`, `harness-hangbound.test.ts`, `qm-crew.test.ts`. Not run in the harness itself yet.
+
+## Do the mends since then explain it? (read 24 December)
+
+The build was fa9f1157. None is proved, two could have been it, and both are mended:
+
+| mend | could it be this? |
+|---|---|
+| [1514](1514-stopped-file-worker-costs-four-seconds-a-piece.md) (OT3-2737), a stopped file worker costs 4 s a piece | **fits best**: silent, ends by itself, comes again with the next new files; 13 and 11 pieces would do. The page names a read of 0.3 s and more, thirty times a page: by the eighth plan these may have been used up. Why the worker should have stopped nobody knows |
+| [1664](1664-the-games-reads-waited-for-the-disk-to-confirm-each-stored-piece.md) (OT3-2896) and [1342](1342-reads-wait-for-the-disk.md) (OT3-2574), reads behind the disk | possible on a very busy disk: up to 1.1 s a flush and 5.6 s a close were measured, so a minute needs a dozen of the worst in a row |
+| [2213](2213-the-simulator-stood-still-for-a-minute.md) (OT3-3438), the simulator stood still for 67 s | no: a browser never waits for the walking map, and the fault came a day later (097f42964) |
+| 2084 to 2087 (OT3-3182), the memory runs out | no: such a page dies and does not go on |
+| OT3-1526, OT3-3253, the local map and the border in steps | no: parts of a second |
+
+**A run must show:** the matrix with `b2_ahemmusasafe` and its neighbours in one browser. Without a line "no answer from the page for 12 s" in some
+hundred plans this can be closed; with one, the line names the place.

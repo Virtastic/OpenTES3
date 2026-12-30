@@ -23,6 +23,13 @@ test('finding 2036: one image without its commit beside one with it is no pair e
   h.revision(NEW, 'aaaa11112222', ''); assert.equal(h.deploy().status, 1);
   h.revision(NEW, 'aaaa11112222'); const r = h.deploy(); assert.equal(r.status, 0, r.out); srcMatch(r.out, /both images are commit aaaa11112222/);
 });
+test('OT3-3656: two images that both say "unknown", or were built from changed files, are not one known release', skip, () => {
+  for (const c of ['unknown', 'unknown-dirty', 'aaaa11112222-dirty']) {
+    const h = new FakeHost(); h.revision(NEW, c); const r = h.deploy(); assert.equal(r.status, 1, r.out);
+    srcMatch(r.out, /nobody can say what they were built from/); srcNoMatch(r.calls, /docker\[host\] (tag|load)| stop /);
+    assert.equal(h.deploy([], { ALLOW_DIRTY: '1' }).status, 0, 'on purpose');
+  }
+});
 test('finding 2036: build-prod.sh writes the commit into both images', skip, () => {
   const h = new FakeHost();
   const r = spawnSync('bash', [join(import.meta.dirname, '..', '..', 'deploy', 'build-prod.sh'), '--dry-run'], { encoding: 'utf8', env: { ...process.env, MWDATA_DIR: h.dir } });

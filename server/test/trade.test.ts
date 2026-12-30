@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
 import { Trades, parseOffer, type Item, type LedgerEntry } from '../src/core/trade';
+import { departures } from '../src/core/departures';
 import type { Player } from '../src/core/players';
 
 type Sent = { to: number; event: string; body: Record<string, unknown> };
@@ -143,7 +144,7 @@ test('charge (OT3-450): a server fare leaves the doc, the ledger and a TradeAppl
   assert.equal(w.ledger[0]!.b.char, 'server:party_fare');
   assert.deepEqual(w.ledger[0]!.a.gave, [{ id: 'gold_001', n: 120 }]);
   const apply = w.sent.filter((x) => x.event === 'TradeApply' && x.to === 1).at(-1)!.body;
-  assert.deepEqual(apply, { id: 0, remove: [{ id: 'gold_001', n: 120 }], add: [] });
+  assert.deepEqual(apply, { id: 0, remove: [{ id: 'gold_001', n: 120 }], add: [], seq: 1 });
   assert.ok(a!.tradeHoldUntil !== undefined, 'declarations wait for the apply');
   // More than the purse: refused, nothing moves.
   assert.equal(w.trades.charge(a!, [{ id: 'gold_001', n: 381 }], 'party_fare'), 'short');
@@ -156,6 +157,19 @@ test('charge (OT3-450): a server fare leaves the doc, the ledger and a TradeAppl
   assert.equal(w.trades.charge(a!, [{ id: 'gold_001', n: 100 }], 'party_fare'), 'short');
   assert.equal(w.trades.charge(a!, [{ id: 'gold_001', n: 80 }], 'party_fare'), 'ok');
   assert.equal(w.trades.charge(a!, [], 'party_fare'), 'ok', 'nothing to take is not a refusal');
+});
+
+test('OT3-3807: a fare given back: the doc, the ledger, the engine, and no departure is left, after a crash either', () => {
+  const w = world(1), [a] = w.players, out = () => departures.outstanding(a!, 'gold_001', Date.now()), before = out();
+  assert.equal(w.trades.charge(a!, [{ id: 'gold_001', n: 120 }], 'party_fare'), 'ok');
+  assert.equal(w.trades.refund(a!, [{ id: 'gold_001', n: 120 }], 'fare'), true);
+  assert.deepEqual(w.docs.get('c1')!.find((i) => i.id === 'gold_001'), { id: 'gold_001', n: 500 });
+  assert.deepEqual(w.sent.filter((x) => x.event === 'TradeApply').at(-1)!.body, { id: 0, remove: [], add: [{ id: 'gold_001', n: 120 }], seq: 2 });
+  assert.equal(a!.serverCredited?.get('gold_001'), 120);
+  assert.equal(out(), before);
+  const d = new (departures.constructor as new () => typeof departures)();
+  d.rebuild(w.ledger.map((e) => ({ ...e, ts: Date.now() })));
+  assert.equal(d.outstanding(a!, 'gold_001', Date.now()), 0);
 });
 
 test('OT3-941: an offer refused inside an open trade is told as open, the state is sent again, and the trade stays', () => {

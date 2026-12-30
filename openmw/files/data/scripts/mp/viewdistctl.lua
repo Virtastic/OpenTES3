@@ -80,6 +80,12 @@ local M = {}
 M.TARGET = 1 / 50      -- long frames: the frame estimate above this
 M.DOWN_OVER = 0.10     -- OT3-978: a step down needs the estimate over TARGET by more than this...
 M.DOWN_LINE = M.TARGET * (1 + M.DOWN_OVER) -- ...i.e. over this (22 ms)
+-- OT3-2295: the low tier is made for 30 fps. Aimed at 50 like the others, a laptop at 28 ms a frame gave up half its land for 4 ms.
+-- Known by its ceiling (play/index.html TIER.low vd), so a player's own 8192 on another tier counts too.
+-- Its step-down line lies over a steady 30 fps (33.3 ms: what a 60 Hz screen makes of 28), or it would step down there for nothing.
+M.LOW_CEILING = 8192
+M.LOW_TARGET = 1 / 36
+M.LOW_DOWN_OVER = 0.26 -- 35.0 ms; 0.25 is five steps of a 144 Hz screen to the hair, and noise would decide
 M.HEADROOM = 1 / 58    -- clear headroom: below this
 M.WINDOW_S = 1.0       -- the frame estimate covers this much play
 M.EVAL_S = 0.25        -- and is re-evaluated this often
@@ -106,6 +112,10 @@ M.MIN_FLOOR = 4096
 -- 1024 is so small a share of the land that it gains under GAIN: two of them, "futile", and a slow box kept the whole distance.
 function M.stepDown(ceiling)
     return math.max(M.STEP_DOWN, math.floor(ceiling / 12 / 1024 + 0.5) * 1024)
+end
+
+function M.targetOf(ceiling)
+    return ceiling <= M.LOW_CEILING and M.LOW_TARGET or M.TARGET
 end
 
 function M.floorOf(ceiling)
@@ -221,6 +231,35 @@ function M.place(s, outdoors)
     return s.vd
 end
 
+-- OT3-1127: THE GRAPHICS CARD IS THE LIMIT and the page answers with a coarser picture (play/index.html omwDynRes*). Less
+-- land spares the processor, hardly the card, so the distance stays out of it: what this descent took comes back, nothing
+-- is judged by frames whose size another hand changes, and afterwards it starts on fresh frames. When the picture has no
+-- step left to give, the page says false and the distance may try its own way. Returns the distance to apply, else nil.
+-- `dt`: seconds since the last call. One good second makes the page say false, the next bad ones true again: only when it
+-- has said false for CARD_HOLD_S is that believed, or the land would come back and go with every turn of the head.
+M.CARD_HOLD_S = 5
+function M.card(s, limit, dt)
+    limit = limit or nil
+    if limit or not s.card then s.cardFree = 0 end
+    if limit == s.card then return nil end
+    if not limit then
+        s.cardFree = s.cardFree + (dt or 0)
+        if s.cardFree < M.CARD_HOLD_S then return nil end
+    end
+    s.card = limit
+    if s.pinned then return nil end
+    local back = limit and s.descent and s.descent.from or nil
+    s.judging, s.probing, s.returning, s.descent = nil, nil, nil, nil
+    s.futile, s.futileFrom = 0, nil
+    forget(s)
+    s.settleFrom, s.lastStep = s.clock, s.clock
+    s.why = limit and 'card' or 'card-done'
+    if not back or back <= s.vd then return nil end
+    s.vd = back
+    s.ups = s.ups + 1
+    return s.vd
+end
+
 -- One frame. `dt` real seconds (0 while paused), `ceiling` the tier's distance. Returns the
 -- distance to apply when it changes, else nil.
 function M.update(s, dt, ceiling)
@@ -233,7 +272,8 @@ function M.update(s, dt, ceiling)
         end
         return nil
     end
-    local floor = M.floorOf(ceiling)
+    local floor, target = M.floorOf(ceiling), M.targetOf(ceiling)
+    local downLine = target * (1 + (ceiling <= M.LOW_CEILING and M.LOW_DOWN_OVER or M.DOWN_OVER))
     -- The ceiling moved (settings menu): never above it, at once.
     if s.vd > ceiling or s.vd < floor then
         s.vd = clamp(s.vd, floor, ceiling)
@@ -241,7 +281,7 @@ function M.update(s, dt, ceiling)
         s.why = 'ceiling'
         return s.vd
     end
-    if not dt or dt <= 0 then return nil end
+    if not dt or dt <= 0 or s.card then return nil end
     if dt > M.HITCH_S then
         -- Not frame time (a cell load, a long streamed read, a tab in the background): forget the
         -- window, settle again, and judge any pending step on fresh frames.
@@ -261,7 +301,7 @@ function M.update(s, dt, ceiling)
     if s.probing and s.clock - s.probing.at >= M.STEP_S then
         local from, before = s.probing.from, s.probing.frame
         s.probing = nil
-        if f > M.TARGET then
+        if f > (ceiling <= M.LOW_CEILING and downLine or target) then -- low: a climb it can hold stays
             s.stepCost, s.stepCostAt = math.max(0, f - before), s.clock
             s.upCap, s.upCapUntil = from, s.clock + M.UP_REST_S
             s.lastStep = s.clock
@@ -327,12 +367,12 @@ function M.update(s, dt, ceiling)
     end
 
     -- OT3-978: slow enough to step down = over DOWN_LINE, not just over TARGET (20-22 ms holds)
-    if f > M.DOWN_LINE then s.slowSince = s.slowSince or s.clock else s.slowSince = nil end
+    if f > downLine then s.slowSince = s.slowSince or s.clock else s.slowSince = nil end
     if f < M.HEADROOM then s.headroomSince = s.headroomSince or s.clock else s.headroomSince = nil end
-    if f <= M.TARGET then s.underSince = s.underSince or s.clock else s.underSince = nil end
+    if f <= target then s.underSince = s.underSince or s.clock else s.underSince = nil end
     -- frames under target: the descent did its job; a later one (and its futile count) starts
     -- from where it is then
-    if f <= M.TARGET and not s.judging then s.descent, s.futile, s.futileFrom = nil, 0, nil end
+    if f <= target and not s.judging then s.descent, s.futile, s.futileFrom = nil, 0, nil end
     -- OT3-986: under target for a while: whatever bound the frames is gone, and so is the backoff
     if s.futileRuns > 0 and s.underSince and s.clock - s.underSince >= M.UP_PROBE_S then
         s.futileRuns, s.restS = 0, 0
@@ -359,7 +399,7 @@ function M.update(s, dt, ceiling)
     local clear = s.headroomSince and s.clock - s.headroomSince >= M.UP_HOLD_S
     local roomy = s.underSince and s.clock - s.underSince >= M.UP_PROBE_S
     local cost = (s.stepCost and s.clock - s.stepCostAt < M.COST_TTL_S) and s.stepCost or 0
-    if (clear or roomy) and s.vd < cap and f + cost <= M.TARGET then
+    if (clear or roomy) and s.vd < cap and f + cost <= target then
         local from = s.vd
         s.vd = math.min(cap, s.vd + M.STEP_UP)
         s.lastStep = s.clock

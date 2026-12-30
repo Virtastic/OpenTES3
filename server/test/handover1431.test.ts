@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { groupWorld, settle, until, contentRef, eventsOf, GROUP_CELL as CELL, type Friend, type GroupWorld } from './partygroup';
 import { TestClient } from './helpers';
 import { HandOvers } from '../src/core/handovers';
+import { SLAVE_SALES } from '../src/core/stuckrepair';
 import { MW } from './esmfacts';
 
 const GIVES = [
@@ -155,4 +156,59 @@ test('finding 1431: the scanner finds the four in the retail data, and where the
   const by = (r: { actor: string }, s: { actor: string }) => r.actor.localeCompare(s.actor);
   assert.deepEqual(g.gives.map((x) => ({ ...x, ...(x.held ? { held: [...x.held].sort() } : {}) })).sort(by), GIVES.map((x) => ({ ...x, ...(x.held ? { held: [...x.held].sort() } : {}) })).sort(by));
   assert.deepEqual(Object.values(g.speakers).flatMap((r) => Object.values(r)).sort(), GIVES.map((x) => x.speaker).sort());
+});
+
+// Finding 709: who paid for a slave and never got them. 80: his; 81: a slave still for sale.
+const SLAVES = { [CELL]: { 'c:80:0': { id: 'manilian scerius', ops: ['positioncell'] }, 'c:81:0': { id: 'davina', ops: ['positioncell'] } } };
+test('finding 709: a slave who was paid for and stayed behind comes along at the buyer\'s next visit, once', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, SLAVES);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  const MAN = 'c:80:1', DAV = 'c:81:1', spot = { t: 'moved', cell: CELL, pos: [1030, -2660, 180], rot: [0, 0, 3.1] };
+  const visit = async (): Promise<void> => { for (const f of [a, b]) { await w.walk(f, FAR); await w.walk(f, CELL); } await settle(1000); };
+  const status = (f: Friend, ref: string, slaveStatus: number, doOnce: number) => w.server.playerStore.update(f.charId, (d) => {
+    ((d.memberVars ??= {})[CELL] ??= {})[ref] = { slaveStatus, doOnce };
+    ((d.facts ??= {})[CELL] ??= {})[ref] = { ...spot } as never;
+  });
+  status(a, MAN, 2, 0); // bought, and his script has not said it yet: it will, by itself
+  status(b, MAN, 3, 1); // bought and set free
+  status(a, DAV, 1, 0);
+  await visit();
+  assert.equal(live(w, 80).filter((v) => v.follow !== undefined).length, 0, 'nobody is given what is not owed');
+  status(a, MAN, 2, 1);
+  await visit();
+  assert.deepEqual(live(w, 80).map((v) => v.follow).filter((x) => x !== undefined), [a.id], 'he walks with the one who paid');
+  assert.equal(live(w, 81).filter((v) => v.follow !== undefined).length, 0);
+  assert.deepEqual(doc(w, a).given, ['manilian scerius']);
+  assert.equal(doc(w, b).given, undefined);
+  w.server.world.onEscortOrderEnd?.(a.me, MAN, true);
+  await visit();
+  assert.equal(live(w, 80).filter((v) => v.follow !== undefined).length, 0, 'told to stay, he stays');
+});
+
+test('finding 709: wherever the bought slave stands with nobody to walk with, he comes along: nothing in the game tells him to wait', async (t) => {
+  quick(t);
+  for (const [where, fact] of [
+    ['his place was never recorded', undefined],
+    ['in the pit, further on', { t: 'moved', cell: CELL, pos: [1400, -2300, 180], rot: [0, 0, 1], here: true }],
+    ['where the sale set him down', { t: 'moved', cell: CELL, pos: [1030, -2660, 180], rot: [0, 0, 3.1] }],
+  ] as const) {
+    const w = await groupWorld(t, {}, SLAVES), a = await w.join('Avis'), MAN = 'c:80:1';
+    w.server.playerStore.update(a.charId, (d) => {
+      ((d.memberVars ??= {})[CELL] ??= {})[MAN] = { slaveStatus: 2, doOnce: 1 };
+      if (fact) ((d.facts ??= {})[CELL] ??= {})[MAN] = fact as never;
+    });
+    await w.walk(a, FAR); await w.walk(a, CELL);
+    await settle(1000);
+    assert.deepEqual(live(w, 80).map((v) => v.follow).filter((x) => x !== undefined), [a.id], where);
+    assert.deepEqual(doc(w, a).given, ['manilian scerius'], where);
+  }
+});
+
+test('finding 709: in the retail files no line can tell a bought slave to wait', { skip: MW === undefined && 'no retail data' }, async () => {
+  const { load } = await import('../tools/scan-quests.mjs' as string) as { load: (f: string[]) => { dials: Map<string, { infos: Map<string, { actor?: string; result?: string }> }> } };
+  const db = load(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => `${MW}/${f}`));
+  const walks = [...db.dials.entries()].flatMap(([topic, d]) => [...d.infos.values()].filter((i) => /\bai(?:wander|follow|escort)/i.test(i.result ?? '')).map((i) => ({ topic, actor: (i.actor ?? '').toLowerCase() })));
+  assert.ok(walks.length > 50, String(walks.length));
+  assert.deepEqual(walks.filter((l) => l.actor === '' || l.actor in SLAVE_SALES).slice(0, 5), []);
 });

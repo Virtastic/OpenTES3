@@ -57,6 +57,14 @@ test('OT3-2405 page: the land, paging, objects, bodies and the place left are na
   assert.equal(tel(a, b), ' crossN=1 crossMs=2400 crossSfs=0 crossNif=400 crossTex=100 crossPhys=200 crossLand=300 crossPage=600 crossObj=200 crossAct=300 crossScr=100');
 });
 
+test('OT3-3253 page: the parts before a change are reported in their own window, also when no change follows', pageOpts, () => {
+  const { snap, tel } = lib();
+  const a = snap({ n: 2, ms: 1000 }, ''), b = snap({ n: 2, parts: 3, ms: 1240, obj: 90 }, ''), c = snap({ n: 3, parts: 4, ms: 1400, obj: 120 }, '');
+  assert.equal(tel(a, b), ' crossN=0 crossMs=240 crossSfs=0 crossNif=0 crossTex=0 crossPhys=0 crossObj=90 crossParts=3');
+  assert.equal(tel(b, c), ' crossN=1 crossMs=160 crossSfs=0 crossNif=0 crossTex=0 crossPhys=0 crossObj=30 crossParts=1');
+  assert.equal(tel(c, c), '');
+});
+
 const CPP = `
 #include <components/misc/crosstiming.hpp>
 #include <cstdio>

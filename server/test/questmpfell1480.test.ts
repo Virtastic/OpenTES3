@@ -175,9 +175,9 @@ for (const along of [false, true]) test(`finding 1480: a third one was in that f
 });
 
 test('finding 1481: the script had not read the death yet: it is played for them once they are out of the leader\'s world', async (t) => {
-  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] as const;
-  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = [1500, 200, 100];
-  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = was; });
+  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] as const;
+  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] = [1500, 200, 200, 100];
+  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] = was; });
   const w = await start(t);
   const ada = await w.join('Ada'), bo = await w.join('Bo');
   bo.c.sendEvent('JournalEntry', { questId: QUEST, index: 10 });
@@ -195,9 +195,9 @@ test('finding 1481: the script had not read the death yet: it is played for them
 });
 
 test('finding 1481: the same with one opponent alone', async (t) => {
-  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] as const;
-  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = [2500, 200, 100];
-  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = was; });
+  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] as const;
+  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] = [2500, 200, 200, 100];
+  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] = was; });
   const w = await start(t);
   const ada = await w.join('Ada'), bo = await w.join('Bo');
   assert.equal(await w.blow(bo, FIRST), 'forked');

@@ -8,7 +8,7 @@
 //   1. A puts the ring on, answers Yes and becomes the wolf; the record holds the ring's `usering` 5;
 //   2. A relogs: still the wolf (the form was always restored), and the page says the ring's locals came back;
 //   3. A's clock runs on past the ring's hour: A is human again and stays so;
-//   4. the recorded maximum health is twice the man's for the wolf and the man's again after (finding 595).
+//   4. the recorded maximum health is twice the man's for the wolf and the man's again after (finding 595), as the attributes make it.
 // THE HOOKS, plainly: equip: grants the ring and wears it through the engine's setEquipment (which sets
 // OnPCEquip as the hand does); rest: moves A's clock only (a wolf cannot sleep).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: bot:msgbox presses the ring's box; the change's video
@@ -75,7 +75,12 @@ export default async function run(ctx) {
   await until(async () => !(await isWolf()), 60_000, `A is a werewolf for good (began at ${start}, now ${await hour()})`);
   await ctx.sleep(20_000);
   assert.equal(await isWolf(), false, 'the wolf came back');
-  assert.ok(Math.abs((await maxHealth()) - man) <= 1, `A was ${man} at most before the ring and is ${await maxHealth()} after it`);
+  // The harness's character starts with the page's own 35, and each login gives a level-1 character what the attributes make
+  // (playerstore.ts repairBases: 30 here, 60 for the wolf). So that is the man's figure after the relog; halved once too often it is 15.
+  const { attributes: at, level } = (await doc()).stats;
+  const own = level === 1 ? Math.floor((at.strength + at.endurance) / 2) : man;
+  assert.ok(own >= 20, `A's attributes make ${own} health: nothing could be told`);
+  assert.ok(Math.abs((await maxHealth()) - own) <= 1, `A's maximum health is ${await maxHealth()} after the ring, a man's is ${own} (${man} before it)`);
   noLuaErrors(a);
   ctx.log('PASS: the ring let go of A after a relog');
 }

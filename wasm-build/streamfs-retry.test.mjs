@@ -284,10 +284,10 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   assert.equal(vm.runInContext("(() => { const p = StreamFS.warmPlan('all'); return StreamFS.warm(p.re, p.first); })()", ctx), 8, 'all: eight files queued');
   // ...and it starts at release, not 20 s later (prod 2026-10-23: the first steps in town cold).
   assert.ok(/StreamFS\.warm\(plan\.re, plan\.first, share\);\s+\}\s+\} catch \(e\) \{\}\s+\}, 2000\);/.test(html), 'the warm-up starts 2 s after release');
-  // THE BOOT PRELOAD names the logo and intro movies; the splash screens go to the background prefetch.
+  // THE BOOT PRELOAD names the game's logo and the intro; the splash screens go to the background prefetch.
   const movies = new RegExp(html.match(/var BOOT_MOVIES = \/(.*)\/i;/)[1], 'i');
   assert.deepEqual(['Video/bethesda logo.bik', 'video/MW_Logo.bik', 'Video/mw_intro.bik', 'Video/mw_credits.bik', 'Video/mw_menu.bik']
-    .map((p) => movies.test('/mwdata/' + p)), [true, true, true, false, false]);
+    .map((p) => movies.test('/mwdata/' + p)), [false, true, true, false, false], 'the company logo is never shown (finding 2110)');
   // Explore music goes to the background prefetch by VFS path (finding 1667 gave the list a name and put battle tracks behind it).
   const pfBg = html.match(/var music = StreamFS\.mounted\(\/(\^.*?)\/i\);/);
   assert.ok(pfBg && new RegExp(pfBg[1], 'i').test('/mwdata/Music/Explore/mx_explore_2.mp3') && '/mwdata/'.length === 8, 'explore music prefetched by VFS path');

@@ -149,13 +149,20 @@ namespace OMW::PhaseSplit
         return ms;
     }
 
-    // Adds the time since the last call to the part that has just ended. Nothing in the browser.
+    // The rest of Lua's time: the synchronized update (input, onFrame, actions), which is no part of LuaManager::update.
+    inline double luaSyncMs()
+    {
+        double ms = totals().mMs[Lua];
+        for (const double part : luaParts())
+            ms -= part;
+        return std::max(ms, 0.0);
+    }
+
+    // Adds the time since the last call to the part that has just ended. In the browser too (OT3-3484): nine clock
+    // reads a frame.
     class LuaLap
     {
     public:
-#ifdef __EMSCRIPTEN__
-        void ended(LuaPart) {}
-#else
         void ended(LuaPart part)
         {
             if (!enabled())
@@ -167,7 +174,6 @@ namespace OMW::PhaseSplit
 
     private:
         Clock::time_point mLast = Clock::now();
-#endif
     };
 
     // The line of the last `Every` frames, in ms per frame; empty on every other frame.

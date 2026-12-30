@@ -4,7 +4,7 @@
 // it SKIPS unless MEASURE_ON=1. The plan is wasm-build/light-looks.mjs (LOOKS: the pairs, the three that wait for a yes
 // first; VIEWS: exact place, camera, hour; BOOTS: the page switches); server/test/lightlooks.test.ts pins it.
 //
-// Per renderer pass, one retail client per boot (nineteen for everything): the settings it wrote read back; outdoors the
+// Per renderer pass, one retail client per boot (twenty-one for everything): the settings it wrote read back; outdoors the
 // clock frozen and rested to the view's hour, Clear forced and arrived; indoors in through the shop's own door; first
 // person, view distance pinned, the scene settled, one shot. Then per look and view before | after | what changed on
 // harness-out/s2005/light-looks.html, both renderers under each other. `index.html` beside it pairs WebGL2 with WebGPU.
@@ -26,6 +26,10 @@
 //   MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 HARNESS_RENDERER=both [S2005_LOOKS=moonlight,indoorshadow] [S2005_QUERY=gputime=0] \
 //     SCENARIOS=s2005 ENGINE_TAG=... PEER_TAG=... bash ci/jenkins/run-harness.sh
 //
+// S2005_LOOKS=farflame (OT3-1195, only when asked for): eight frames more a side of a hall with small flames near and far: do the far ones crawl and wink?
+// S2005_LOOKS=cleanhair (OT3-1190, only when asked for): the 16 repaired hair models on one's own head, from before and from behind, 32 pictures a side.
+// S2005_SCREEN=1440x790x2 with S2005_LOOKS=fullres: a dense screen (OT3-1521); without it the pair is refused.
+// S2005_UP=x,y,z with fromroom or midfromroom: the height to look up from, when the run says "not shown" (OT3-3500; z = where the fall to the ground starts).
 // S2005_QUERY=gputime=0 on an engine without finding 831 (OT3-2457): there the reading of the GPU's time breaks WebGPU frames.
 // WHAT MOONLIGHT COSTS: S2005_LOOKS=moonlight (high) or lowmoonlight (low, where it is off) on an idle machine, the "LOOK moonlight <view> [webgpu]" lines: frame p50 and the
 // GPU's own ms, the shadow pass by itself. At balmora-moonless the pass must fall to 0; at the three -moon views it is the
@@ -57,14 +61,21 @@ import { CLEAR, placeNamed, settingsSections } from '../drawup.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
 import { castAt, prepareCast } from './_spell.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
-import { bootSummary } from '../renderer-ab.mjs';
-import { SPELLS, VIEWS, castsNow, cfgProblems, costNote, countTriangles, lightMinutes, lightPlan, longestNote, lookSheet, medianPerf, meshListProblem, packProblem, partsNote, shadowProblem, slowFrames, turnsOf } from '../light-looks.mjs';
+import { bootSummary, keptNote } from '../renderer-ab.mjs';
+import { SPELLS, VIEWS, castsNow, cfgProblems, costNote, countTriangles, lightMinutes, lightPlan, longestNote, lookSheet, lookUpProblem, medianPerf, meshListProblem, nightAmbProblem, opposite, packProblem, partsNote, roomOf, shadowProblem, slowFrames, turnsOf } from '../light-looks.mjs';
 
 let PLAN = null, PLAN_ERROR = null;
 try { PLAN = lightPlan((process.env.S2005_LOOKS ?? '').split(',').map((s) => s.trim()).filter(Boolean)); } catch (e) { PLAN_ERROR = errMsg(e); }
 if (PLAN && process.env.S2005_REVERSE === '1') PLAN.boots.reverse(); // the pairs stay before | after
 
 export const windowSize = process.env.S2005_WINDOW || '1920,1080';
+/** S2005_SCREEN=1440x790x2: the page as on a screen of that size and pixel ratio (the look fullres, OT3-1521). null = the window as it is. */
+export const screenOf = (s) => { const m = /^(\d+)x(\d+)x([\d.]+)$/.exec(s ?? ''); return m ? { width: +m[1], height: +m[2], dpr: +m[3] } : null; };
+const SCREEN = screenOf(process.env.S2005_SCREEN);
+/** S2005_UP=x,y,z: another height for the look up of OT3-3500, when balmora-over says "not shown". null = balmora-over. */
+export const upOf = (s) => { const m = /^(-?\d+),(-?\d+),(-?\d+)$/.exec(s ?? ''); return m ? { x: +m[1], y: +m[2], z: +m[3], slip: 60 } : null; };
+const UP = upOf(process.env.S2005_UP);
+const CANVAS = '(function(){var k=document.getElementById("canvas");return k.width+"x"+k.height;})()';
 export const managedPeer = true; // the peer follows the client to Balmora and Vivec
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = (PLAN ? lightMinutes(PLAN) : 10) * 60_000;
@@ -91,9 +102,27 @@ export default async function run(ctx) {
   const { failures, out: OUT, renderer: R } = pass;
   ctx.log(`pass ${R}: ${[...PLAN.looks.map((l) => l.name), ...(PLAN.stops.length ? ['meshes'] : []), ...(PLAN.spells.length ? ['spells'] : [])].join(', ')}; ${PLAN.boots.length} boots; budget ${Math.round(timeoutMs / 60_000)} min${EXTRA ? `; every page with ${EXTRA_QUERY}` : ''}`);
   const MESH_LIST = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../openmw/files/data/meshfixes/meshfixes.yaml'), 'utf8');
-  const got = {}; // got[boot][view] = { file, casts, stats }
+  assert.ok(!PLAN.looks.some((l) => l.name === 'cleanhair') || /^ .*switch: hair\}/m.test(MESH_LIST), 'cleanhair: the mesh fix list has no hair entry yet (OT3-1190): both sides would be the same');
+  const got = {}, drawn = {}; // got[boot][view] = { file, casts, stats }; drawn[boot] = '1920x1080'
 
+  // A room behind a room (the council hall behind its entrance): the nearest door leads from the one to the other and back
+  // again, never outdoors. So out by the doors one came in by, from the place each of them put one.
+  const wayIn = new Map(); // client -> [{ cell, at }], the outer room first
+  const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""').catch(() => '')).toLowerCase();
+  const cameIn = async (c) => { await ctx.sleep(1500); wayIn.get(c).push({ cell: await cellOf(c), at: await poseNow(c) }); };
   async function toOutdoors(c) {
+    const rooms = wayIn.get(c) ?? [];
+    wayIn.set(c, []);
+    for (let i = rooms.length - 1; i > 0; i--) {
+      if (await cellOf(c) !== rooms[i].cell) continue;
+      await c.cmd(snapCommand(rooms[i].at));
+      await ctx.sleep(1500);
+      await c.cmd('door:enter');
+      await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(rooms[i - 1].cell)}`, 60_000, `${c.name} back in ${rooms[i - 1].cell}`);
+      await ctx.sleep(1500);
+      await c.cmd(snapCommand(rooms[i - 1].at));
+      await ctx.sleep(1500);
+    }
     if (await c.eval(OUTDOORS).catch(() => false)) return;
     await c.cmd('door:enter');
     await c.waitFor(OUTDOORS, 60_000, `${c.name} back outdoors`);
@@ -130,6 +159,41 @@ export default async function run(ctx) {
     if (!VIEWS[name].interior) await ctx.sleep(Math.max(0, until - Date.now()) + 1000); // the shield is off the next picture
   }
 
+  /** The doors after the first (OT3-1195): to a place beside each, and through. */
+  async function goThrough(c, doors = []) {
+    wayIn.set(c, []);
+    if (doors.length) await cameIn(c);
+    for (const d of doors) {
+      await c.cmd(snapCommand(d.at));
+      await ctx.sleep(1500);
+      await c.cmd('door:enter');
+      await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(d.cell.toLowerCase())}`, 60_000, `through the door to ${d.cell}`);
+      await cameIn(c);
+    }
+  }
+
+  /** One's own body with each head and hair in turn (OT3-1190), from before and from behind. The look is this engine's only: the server keeps its own. */
+  async function figuresHere(c, name, boot) {
+    const v = VIEWS[name];
+    for (const [i, f] of v.figures.entries()) {
+      await c.cmd(`applyrace:${f.race}:${f.head}:${f.hair}`);
+      await ctx.sleep(3000);
+      const yaw = [];
+      for (const [side, turn] of [['before', 180], ['behind', 0]]) {
+        await c.cmd(`cam:round:${turn}:${v.far}`);
+        await ctx.sleep(1500);
+        await c.screenshot(join(OUT, `${R}-${boot}-${name}-${side}-${i}.png`));
+        yaw.push((await poseNow(c))?.cam?.yaw);
+      }
+      if (!opposite(...yaw)) throw new Error(`the camera did not go round ${f.hair}: it looks along ${yaw.join(' and ')}, so before and behind are the same side`);
+    }
+    const mode = (await poseNow(c))?.cam?.mode;
+    if (mode !== 'Preview') throw new Error(`the camera is ${mode}, not beside the body: these are no pictures of hair (an engine without cam:round:)`);
+    const lost = c.logMatches(/Error adding NPC part|unknown race|Failed to load body part|Mesh fixes meshes\/b\/.*(did not match|hash differs)/);
+    if (lost.length) throw new Error(`a figure is not what it should be: ${lost[0].trim().slice(0, 200)}`);
+    ctx.log(`FIGURES ${boot} ${name} [${R}]: ${v.figures.map((f, i) => `${i} ${f.hair}`).join(', ')}`);
+  }
+
   /** Three windows of the engine's clocks: each is a new object, five seconds after the last. */
   async function perfWindows(c) {
     const out = [];
@@ -155,7 +219,22 @@ export default async function run(ctx) {
       if (off.length) ctx.log(`  ${boot.name}: the server has switched off ${off.join(', ')} ([fx] off)`);
       for (const p of cfgProblems(boot, settingsSections(await c.eval(READ_CFG).catch(() => '')), off)) fail(p);
       await c.eval(HIDE_PAGE_NOTES).catch(() => {});
+      if (SCREEN) {
+        await c.cdp('Emulation.setDeviceMetricsOverride', { width: SCREEN.width, height: SCREEN.height, deviceScaleFactor: SCREEN.dpr, mobile: false, screenWidth: SCREEN.width, screenHeight: SCREEN.height });
+        await ctx.sleep(4000); // the page's own resize
+      }
+      drawn[boot.name] = await c.eval(CANVAS).catch(() => null);
+      ctx.log(`  ${boot.name}: the picture is ${drawn[boot.name]} pixels${SCREEN ? ` on a screen of ${SCREEN.width}x${SCREEN.height} at ${SCREEN.dpr}` : ''}`);
       await setupCamera(ctx, c);
+      if (boot.via) { // OT3-3500: the shadows of a small room first
+        const r = VIEWS[boot.via];
+        await enterDoor(ctx, c, r.interior);
+        const at = await poseNow(c);
+        await reachPose(ctx, c, { x: at.x, y: at.y, z: at.z, yaw: r.yaw, pitch: r.pitch }, { snap: false });
+        const first = await stats(c);
+        await ctx.sleep(5000);
+        if (!castsNow(first, await stats(c))) fail(`no shadow map was drawn in ${r.interior.cell}: the pair would prove nothing`);
+      }
       const start = placeNamed('seyda-street');
       let hour = null, home = null; // home: where the last door put one
       const health = boot.views.some((n) => VIEWS[n].foes) ? await toughen(ctx, c, 3) : 0;
@@ -163,7 +242,7 @@ export default async function run(ctx) {
         const v = VIEWS[name];
         for (let go = 1; go <= 2; go++) try {
           // A stop with a place of its own needs no second way in when the view before it was in the same room.
-          const here = v.stand && home && String(await c.eval('window.omw.state.cell||""').catch(() => '')).toLowerCase() === v.interior.cell.toLowerCase();
+          const here = v.stand && home && String(await c.eval('window.omw.state.cell||""').catch(() => '')).toLowerCase() === roomOf(v).toLowerCase();
           if (!here) await toOutdoors(c);
           if (v.foes) {
             await c.cmd(`sethp:${health}`);
@@ -174,7 +253,7 @@ export default async function run(ctx) {
           if (v.interior) {
             // The shadow light eases to the lamps in these 3 s; a stop with a place of its own waits there, not at the door (Eddard Barrow's
             // burial by the door can wake a wolf skeleton, spawned from a list, so no mwscript: line finds it to calm it).
-            if (!here) { await enterDoor(ctx, c, v.interior); await ctx.sleep(v.stand ? 500 : 3000); home = await poseNow(c); }
+            if (!here) { await enterDoor(ctx, c, v.interior); await goThrough(c, v.through); await ctx.sleep(v.stand ? 500 : 3000); home = await poseNow(c); }
             want = { ...(v.stand ?? { x: home.x, y: home.y, z: home.z }), yaw: v.yaw, pitch: v.pitch };
             await reachPose(ctx, c, want, { snap: !!v.stand });
             if (!here && v.stand) await ctx.sleep(3000);
@@ -199,13 +278,17 @@ export default async function run(ctx) {
             await ctx.sleep(2000); // the arm comes up
           }
           const { shot } = await pass.shot(c, `${boot.name}-${name}`, { what: `${boot.query}: ${v.what}`, night: !!v.night, dim: !!v.interior });
-          if (v.interior && shot.cell.toLowerCase() !== v.interior.cell.toLowerCase()) throw new Error(`the player is in ${shot.cell}, not in ${v.interior.cell}: killed or moved while the picture was taken`);
+          if (v.interior && shot.cell.toLowerCase() !== roomOf(v).toLowerCase()) throw new Error(`the player is in ${shot.cell}, not in ${roomOf(v)}: killed or moved while the picture was taken`);
+          for (let i = 0; i < (v.frames ?? 0); i++) { await c.screenshot(join(OUT, `${R}-${boot.name}-${name}-${i}.png`)); await ctx.sleep(100); } // OT3-1195: what flickers
+          if (v.figures) await figuresHere(c, name, boot.name);
           const first = await stats(c);
           await ctx.sleep(1500);
           const second = await stats(c);
           (got[boot.name] ??= {})[name] = { file: shot.file, casts: castsNow(first, second), stats: second, frame: shot.frame.p50, p95: shot.frame.p95,
             perf: JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf||null)').catch(() => 'null')) || 'null') };
-          ctx.log(`  ${boot.name} ${name}: shadow light ${castsNow(first, second) ? `from ${second.elev} degrees up, into (${second.dx}, ${second.dy}, ${second.dz})` : 'none'}`);
+          ctx.log(`  ${boot.name} ${name}: shadow light ${castsNow(first, second) ? `from ${second.elev} degrees up, into (${second.dx}, ${second.dy}, ${second.dz}); near map ${second.width0} of ${second.width} units, ends at ${second.split}` : 'none'}`);
+          const kept = keptNote(got[boot.name][name].perf, c.logMatches(/\[gpu\] perf frame /));
+          if (kept) ctx.log(`  KEPT ${boot.name} ${name}: ${kept}`);
           if (priced) {
             got[boot.name][name].cost = medianPerf(await perfWindows(c));
             const n = JSON.parse(String(await c.evalAsync(countTriangles()).catch(() => 'null')) || 'null');
@@ -222,6 +305,19 @@ export default async function run(ctx) {
             ctx.log(`  walk under the lamps: ${seen.length} readings, the shadow light turned at most ${turns.most.toFixed(1)} degrees between two (${Math.round(turns.ms)} ms)`);
             if (seen.length < 10) fail(`the walk gave ${seen.length} readings of the shadow light`);
             for (const j of turns.jumps) fail(`the shadow light jumped ${j.deg.toFixed(1)} degrees in ${Math.round(j.ms)} ms while walking`);
+          }
+          const size = PLAN.looks.find((l) => l.shadow === 'size' && l.b === boot.name && l.views.at(-1) === name);
+          if (size) { // OT3-3500, the second way: up at the hills round Balmora, all four ways, so that nothing near is in view, and level again
+            // Level in the street, both times: on the height medium goes a step coarser by itself.
+            const over = UP ?? VIEWS['balmora-over'].pose, seen = [];
+            for (const [pose, snap] of [[want, false], ...[0, 90, 180, 270].map((yaw) => [{ ...over, yaw, pitch: -32 }, yaw === 0]), [want, true]]) {
+              await reachPose(ctx, c, pose, { snap });
+              await ctx.sleep(2000);
+              seen.push(await stats(c));
+            }
+            ctx.log(`  ${boot.name}: near map level, up to the north, east, south, west, level again: ${seen.map((x) => `${x?.width0} units wide, ends at ${x?.split}`).join('; ')}`);
+            const wrong = lookUpProblem([seen[0], seen.at(-1)], seen.slice(1, -1), size.near);
+            if (wrong) fail(`${size.name}, the look up: ${wrong}`);
           }
           if (PLAN.spells.some(([n, w]) => n === boot.name && w === name)) await castHere(c, name, fail);
           if (v.interior) { await c.cmd(snapCommand(home)).catch(() => {}); await ctx.sleep(1500); } // back at the door
@@ -246,7 +342,8 @@ export default async function run(ctx) {
           + `game ${mem?.heapMb ?? '?'} MB (most ${mem?.peakMb ?? '?'}), page ${heap ? Math.round(heap.usedSize / 1048576) : '?'} MB, card ${g?.drm ? `${g.drm.totalMb} MB` : 'not measured'}`);
       }
       const cfg = String(await c.eval(READ_CFG.replace('/settings.cfg', '/openmw.cfg')).catch(() => ''));
-      if (PLAN.looks.some((l) => l.name.startsWith('pack-'))) { const p = packProblem(cfg, boot.query); if (p) fail(p); }
+      if (PLAN.looks.some((l) => l.name.startsWith('pack'))) { const p = packProblem(cfg, boot.query); if (p) fail(p); }
+      if (PLAN.looks.some((l) => l.name.startsWith('nightamb'))) { const p = nightAmbProblem(cfg, boot.query); if (p) fail(p); }
       await pass.endClient(c);
       const list = meshListProblem(c.logMatches(/Mesh fix/), MESH_LIST, !packProblem(cfg, ''));
       if (list) fail(`the repaired meshes: ${list.slice(0, 300)}`);
@@ -260,14 +357,19 @@ export default async function run(ctx) {
   }
 
   const rows = [];
+  if (process.env.S2005_UP && !UP) failures.push(`S2005_UP=${process.env.S2005_UP} is not x,y,z: the look up was at balmora-over`);
+  if (PLAN.looks.some((l) => l.name === 'fullres')) {
+    const all = SCREEN && `${Math.round(SCREEN.width * SCREEN.dpr)}x${Math.round(SCREEN.height * SCREEN.dpr)}`;
+    if (!SCREEN || drawn.full !== all || !drawn.after || drawn.after === all) failures.push(`fullres: ${drawn.after} pixels on the left, ${drawn.full} on the right; wanted fewer on the left and ${all ?? 'the size of S2005_SCREEN, which is missing,'} on the right (is the card a strong one to the page?)`);
+  }
   for (const l of PLAN.looks) for (const view of l.views) {
     const a = got[l.a]?.[view], b = got[l.b]?.[view];
     const diff = `diff-${R}-${l.name}-${view}.png`;
     const cmp = comparePngs(a && join(OUT, a.file), b && join(OUT, b.file), join(OUT, diff));
-    const problem = a && b ? shadowProblem(l.shadow, view, a, b) : 'one of the two pictures is missing';
+    const problem = a && b ? shadowProblem(l.shadow, view, a, b, l.near) : 'one of the two pictures is missing';
     if (problem) failures.push(`${l.name} at ${view}: ${problem}`);
     const note = cmp.error ?? `${(cmp.diffShare * 100).toFixed(1)}% of the picture changed, brightness ${cmp.lumShift >= 0 ? '+' : ''}${cmp.lumShift}; frame p50 ${a.frame} -> ${b.frame} ms, p95 ${a.p95} -> ${b.p95}; ${costNote(a.perf, b.perf)}`;
-    rows.push({ look: l.name, view, renderer: R, a: a?.file ?? null, b: b?.file ?? null, diff: cmp.error ? null : diff, notes: [note, ...(problem ? [problem] : [])] });
+    rows.push({ look: l.name, view, renderer: R, a: a?.file ?? null, b: b?.file ?? null, diff: cmp.error ? null : diff, notes: [note, ...(problem ? [problem] : []), ...(VIEWS[view].figures ? [`the figures: ${R}-${l.a}-${view}-<before|behind>-<0 to ${VIEWS[view].figures.length - 1}>.png and ${R}-${l.b}-${view}-...`] : []), ...(VIEWS[view].frames ? [`frame by frame: ${R}-${l.a}-${view}-0 to ${VIEWS[view].frames - 1}.png and ${R}-${l.b}-${view}-0 to ${VIEWS[view].frames - 1}.png`] : [])] });
     ctx.log(`LOOK ${l.name} ${view} [${R}]: ${note}${problem ? `; ${problem}` : ''}`);
     if (l.cost) ctx.log(`COST ${l.name} ${view} [${R}]: frame p50 ${a?.frame} -> ${b?.frame} ms, p95 ${a?.p95} -> ${b?.p95}; ${partsNote(a?.cost, b?.cost)}; triangles ${a?.tris ?? '?'} -> ${b?.tris ?? '?'}`);
     if (l.cost && !(a?.cost && b?.cost)) failures.push(`${l.name} at ${view}: no GPU time on one of the two sides`);

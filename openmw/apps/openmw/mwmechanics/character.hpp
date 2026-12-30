@@ -6,6 +6,7 @@
 #include <components/esm3/loadweap.hpp>
 #include <components/sceneutil/ghostshell.hpp>
 
+#include "../mwmp/bodyslope.hpp"
 #include "../mwworld/ptr.hpp"
 
 #include "../mwrender/animation.hpp"
@@ -202,6 +203,14 @@ namespace MWMechanics
 
         bool mIsMovingBackward{ false };
         osg::Vec2f mSmoothedSpeed;
+        float mLegTurn{ 0.f }, mChestTurn{ 0.f }; // OT3-3787, radians
+
+        // OT3-3786
+        MWMP::Slope mGround, mLies; // under the feet when last looked for, and as the body is drawn
+        osg::Vec3f mLookedAt;
+        float mSinceLook{ 0.f };
+        int mLooksLeft{ 0 }; // for ground that was not there yet
+        bool mLooked{ false }, mWasSeen{ false };
 
         std::string_view getMovementBasedAttackType() const;
 
@@ -231,6 +240,9 @@ namespace MWMechanics
         void playAnimQueue(bool useLoopStart = false);
 
         void updateHeadTracking(float duration);
+        void lieAlongGround(float duration);
+        bool lookForGround();
+        void turnLegs(float target, float duration, bool atOnce = false);
 
         void updateMagicEffects() const;
 

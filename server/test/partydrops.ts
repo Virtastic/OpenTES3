@@ -66,16 +66,15 @@ const REWORD: Record<string, Record<number, Partial<Step> & Record<string, unkno
   // The plan begins with Carnius (10); the road played is Falco's, who sends you himself at 20.
   co_11: { 10: { stage: 20, npc: 'falco galenus', cell: '-25,19', pos: [-197322, 160351, 869], expectInfo: '13854314421121627306', seams: [{ k: 'global', name: 'colonyside', value: 1 }, { k: 'journal', quest: 'co_10', value: 100 }] } },
   // What the leader fetched before a step the friend was credited with, and the friend still needs when they hand in alone: Senilia's report,
-  // Heler's death (he stands again for whoever wants him), and the money of the errand out of their own purse (credit gives no gold).
+  // Heler's death (he stands again for whoever wants him), and the rest of what Ranis asks to see: 2000 gold, of which she takes the 1000 that
+  // came with the credit (finding 2685). The money of the other errands is theirs already.
   mg_excavation: { 100: { seams: [{ k: 'item', id: 'bk_seniliasreport', n: 1 }] } },
   // Codus writes Cienne's entry only while he likes the player less than 70 (from there on his own): she is asked herself.
   ic10_cienne: { 1: { npc: 'cienne sintieve', cell: 'ald-ruhn, cienne sintieve: alchemist', pos: [-643, -374, -503], expectInfo: '30324210782742519402' } },
   ic16_haunting: { 50: { seams: [{ k: 'dead', npc: 'ancestor_guardian_heler', cell: 'heleran ancestral tomb', pos: [5504, 3904, 14496], refKey: 'c:333306:0' }] } },
-  hh_rentcollector: { 100: { seams: [{ k: 'item', id: 'gold_001', n: 100 }] } },
   mg_paydues: { 100: { seams: [{ k: 'item', id: 'gold_001', n: 2000 }] } },
   // Stacey talks of the locket only to somebody who has put her gloves on.
   tg_ss_generosity1: { 100: { seams: [{ k: 'worn', id: 'common_glove_r_balmolagmer', name: 'tgglove' }] } },
-  fg_deseledebt: { 100: { seams: [{ k: 'item', id: 'gold_001', n: 200 }] } },
   // His feet are on the border of the cell: whoever walks up to him stands in the next one.
   bm_bearhunt1: Object.fromEntries([45, 50, 60].map((i) => [i, { pos: [-172500, 196100, 984] }])),
 };

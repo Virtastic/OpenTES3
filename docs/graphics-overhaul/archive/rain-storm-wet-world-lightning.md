@@ -83,11 +83,17 @@ read):
   and down every street, behind the near drops, at the cost of two transparent draws. On low: none (today's look).
   - The streak texture is ours: a procedural 256 x 512 single-channel texture of thin vertical streaks, generated at
     startup. No art or licence.
+  **As written on 2026-12-25 (OT3-1228, `?farrain=1` with `?shelter=1`, off, not run):** the two rings, but the streaks are a rule in the
+  shader instead of a texture. No fade by depth: the rings are cut by what stands there. Nothing under a roof within the map, which is
+  widened to 1,900 units for it (more objects in the map's pass each 0.5 s, and its step grows from 3 to 8 units). The rings go
+  along with the player, so a runner sees them fall straight. Estimate 0.1 to 0.25 ms on the card on medium and high, only in rain.
 - **R2: lamps light the rain (all tiers).** For the rain system only, a user value `rainPointLighting` that lets the
   vertex shader run the light loop (`pointLighting` without the early return), with a forward-scatter boost so drops
   between the eye and a lamp glint: `diffuse *= 1 + 2 x pow(max(dot(-viewDir, toLight), 0), 8)`. It is vertex work on
   1,300-2,600 quads (4 vertices each), at most `max lights` per drop: negligible. Rain then shows as bright streaks
   around every lantern at night, the look of rain in a lit street.
+  **As written on 2026-12-25 (OT3-1232, `?rainlamps=1`, off, not run):** as above, but a drop has no side: the lamp's light does not go by
+  the drop's one fixed normal (half the drops round a lantern would have stayed dark). The far rain and the splashes do not take lamplight.
 - **R3: shelter for wetness (with `materials-pbr-lite.md` step 4).** Wet only where the sky is open: inside the
   occlusion map's box, `sky = depth test of the surface against orthoDepthMap` (the same test `applyOcclusionDiscard`
   does for drops), with 2 PCF taps for soft edges; outside the box, `sky = 1` (rely on the up-facing factor; the
@@ -104,6 +110,11 @@ read):
   in the 600-unit box, reseeded every 0.25 s; the vertex shader reads `orthoDepthMap` for the height of the surface
   below (vertex texture fetch is fine on WebGL2 and WebGPU) and plays a 4-frame crown splash there; quads over water
   are dropped (the water has its rings). No CPU simulation and no readback. Needs OT3-1148.
+  **As written on 2026-12-25 (OT3-1256, `?splash=1` with `?shelter=1`, off, not run):** the crown is not generated: the original has one,
+  `meshes/rainsplash.nif`, 32 triangles with the raindrop's picture. 200 on medium, 300 on high. Each stays where it is in the world
+  while the player walks. 19,000 to 29,000 small corners in one draw: estimate under 0.1 ms on the card, nothing on the CPU, only in rain.
+  The map held no land, so with splashes it does: some 1 to 4 chunks of land, each once per group of its layers, into 256 x 256 pixels, every
+  0.5 s or 64 units and not every frame. Estimate under 0.05 ms in the frames that draw it.
 - **R6: lightning that lights the sky, not the sun (all tiers).** Keep the game's timing, odds, sounds and flash
   values (the storm stays the storm Morrowind players know); change where the light goes and its shape:
   - the flash adds to the fog and cloud colour in full and to the ambient at 0.6x, and **not to the sun colour**, so

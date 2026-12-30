@@ -128,6 +128,10 @@ systems of size 100 and over (72 systems: interior mist, steam, Akulakhan, Red M
 `mFalloffDepth = size`, so walking through a steam vent fades it instead of filling the screen. Smaller systems
 keep `mFalloff = false` (a torch's smoke should stay visible up close).
 
+**SP4 as written on 2026-12-25 (OT3-1266, `?steamfade=1`, off, not seen).** Two things above were wrong. The limit of 100 leaves out the steam a player walks through: the fumarole is 75, the lava vents 38 and 47.
+And `mFalloff = true` alone multiplies by the angle to a normal that does not face the camera (OT3-2838), so it would thin the steam at every distance. Written: every blended system of 30 and more outside `meshes/e/`,
+by the distance alone, within 1.5 times its size and at most 300 units.
+
 **SP5. No sort for additive systems (every tier, CPU, P3).** At load, a particle system whose blend destination is
 `ONE` (after the `DST_ALPHA` rewrite) is order-independent: set `NO_SORT` on it. 481 of 678 systems; per visible
 system it saves one depth pass and one `std::sort` a frame (tens to hundreds of particles; up to 5,000). Small, but

@@ -105,6 +105,18 @@ namespace MWMP::Aggro
                 ok = setNum(out.decay, v, 0.f, 10.f);
             else if (k == "forget")
                 ok = setNum(out.forget, v, 0.f, 3600.f);
+            else if (k == "hired") // "id,id"
+            {
+                out.hired.clear();
+                for (std::string_view rest = v; !rest.empty();)
+                {
+                    const std::size_t comma = rest.find(',');
+                    if (const std::string_view id = trim(rest.substr(0, comma)); !id.empty())
+                        out.hired.emplace_back(id);
+                    rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+                }
+                ok = true;
+            }
             if (ok)
                 ++applied;
         }
@@ -119,7 +131,10 @@ namespace MWMP::Aggro
             "meleeRange=%g;leash=%g;decay=%g;forget=%g;resetHeal=%d",
             t.enabled ? 1 : 0, t.damage, t.magic, t.heal, t.buff, t.first, t.nearBonus, t.pull, t.melee, t.ranged,
             t.meleeRange, t.leash, t.decay, t.forget, t.resetHeal ? 1 : 0);
-        return buf;
+        std::string out = buf;
+        for (std::size_t i = 0; i < t.hired.size(); ++i)
+            out += (i == 0 ? ";hired=" : ",") + t.hired[i];
+        return out;
     }
 
     const char* dropName(Drop d)
@@ -352,7 +367,7 @@ namespace MWMP::Aggro
             return End::None;
         Table& table = it->second;
         const bool ended = !table.empty() && table.fought();
-        if (ended && !table.spared() && (calmed || led))
+        if (ended && !table.spared() && (calmed || led || table.truce()))
         {
             table.noteSpared();
             return End::Spell;

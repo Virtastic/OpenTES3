@@ -89,6 +89,20 @@ effect colour again, not white. Vanilla intensity (gain 1.0). Cost: none on any 
 
 ### G2 (P2): no compile on first glow
 
+**2026-12-24 (OT3-1177), what is left of this.** The numbers of the old text are of the time when WebGL2 was the default.
+- *WebGPU, the default now.* The glow's shaders are baked (40 and more combinations, `permutations.mjs`), and what a first
+  visit is likely to draw is prepared in the background from the shipped list (finding 830). Counted in the list of 24 December
+  against that bake: 2 entries with a glow for low and for built-in graphics, 4 for high, 6 for high with HDR. That is a weapon
+  and the hands of first person. The flash of a cast over a whole body was in none: each new kind of it is made on the spot, two
+  a frame, and past that a part of the body is missing for a moment. s2096 casts in third person now (`glow`), so the next
+  recording has them. **They help only after that recording.**
+- *WebGL2, the fallback.* Still a link on the main thread at the first glow. Not built: nobody has measured it, a program made
+  at the loading screen costs every player the same time there, and the unit of the glow follows from the whole body
+  (`FindLowestUnusedTexUnitVisitor`), so a fixed list would miss. The `[telemetry]` line says it already: a window in play with
+  `programsNew=` and a high `linkMaxMs=`. Build it if live windows over 50 ms are common there.
+- *For the rebuild of the WebGPU renderer:* the hitch goes for good if a mesh whose state changes is drawn with the pipeline
+  it had until the new one has landed. A flash that begins two frames late is not seen; a hole is.
+
 Measure first (step 7 below); if a first spell flash or drawn enchanted weapon costs a frame over 50 ms on the Arc,
 compile the glow variants of the scene's actor and weapon programs during the loading screen (the define sets already
 in use, plus `glowMap=1`), and add the skinned and normal-mapped glow keys to the WebGPU permutation set.

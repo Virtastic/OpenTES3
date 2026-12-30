@@ -81,7 +81,10 @@ test('1669: a screen somebody else puts up meanwhile is not taken down, and only
 
 test('1669: why the page has to wait: the device is asked for in the call that loads the first area', opts, () => {
   const start = html.indexOf('window.omwRendererEngineReady(Module)');
-  assert.ok(start > html.indexOf('onRuntimeInitialized: function(){') && !/noInitialRun\s*[:=]/.test(html), 'main() follows in the same task');
+  assert.ok(start > html.indexOf('onRuntimeInitialized: function(){'));
+  // OT3-3339: main() follows in the same task unless ?wgprepare= makes it wait for the device (firstload3339.test.ts).
+  assert.equal((html.match(/noInitialRun\s*[:=]/g) ?? []).length, 1, 'one place holds main() back');
+  assert.match(html.slice(start), /if \(prep\) omwMainWithDevice\(/);
   const cpp = join(root, 'wasm-build', 'webgpu', 'omw_webgpu.cpp');
   if (existsSync(cpp)) assert.match(readFileSync(cpp, 'utf8'), /cb\.mode = WGPUCallbackMode_AllowSpontaneous;\s*cb\.callback = onAdapter;/, 'answered by an event of the browser');
 });
